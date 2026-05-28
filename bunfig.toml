@@ -1,0 +1,6 @@
+[install]
+exact = false
+auto = "auto"
+
+[test]
+preload = ["./tests/setup.ts"]

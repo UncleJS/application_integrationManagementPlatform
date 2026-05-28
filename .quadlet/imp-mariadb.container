@@ -1,0 +1,23 @@
+[Unit]
+Description=IMP MariaDB
+After=imp-pod-pod.service
+Requires=imp-pod-pod.service
+
+[Container]
+Image=docker.io/library/mariadb:11.4
+ContainerName=imp-mariadb
+Pod=imp-pod.pod
+Volume=imp-mariadb-data.volume:/var/lib/mysql:Z
+EnvironmentFile=@REPO_DIR@/.env
+Environment=MARIADB_ROOT_HOST=%
+HealthCmd=mariadb-admin ping -h localhost -p${MARIADB_ROOT_PASSWORD}
+HealthInterval=10s
+HealthRetries=10
+HealthStartPeriod=30s
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target

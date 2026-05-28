@@ -1,0 +1,73 @@
+import React, { useState } from "react";
+import { useParams } from "react-router-dom";
+import { api } from "../api.ts";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
+
+export function Validate(): JSX.Element {
+  const { projectId } = useParams();
+  const [report, setReport] = useState<any | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run() {
+    setBusy(true); setErr(null);
+    try { setReport(await api.post<any>(`/api/v1/projects/${projectId}/validate`)); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div className="space-y-3">
+      <ScreenHeader title="Validate readiness" subtitle="Checks every required field + referential link, plus per-flow readiness gates."
+        actions={<Button onClick={run} disabled={busy}>{busy ? "Running…" : "Run check"}</Button>} />
+      {err && <ErrorBox>{err}</ErrorBox>}
+      {report && (
+        <>
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <span>Status:</span>
+                {report.status === "ready" && <Pill tone="success">ready</Pill>}
+                {report.status === "warnings" && <Pill tone="warning">warnings</Pill>}
+                {report.status === "blocked" && <Pill tone="danger">blocked</Pill>}
+                <span className="ml-2 text-sm text-foreground">
+                  errors: <b className="tabnum">{report.counts.errors}</b> · warnings: <b className="tabnum">{report.counts.warnings}</b>
+                </span>
+              </div>
+            </CardHeader>
+            <CardBody>
+              {report.findings.length === 0 ? (
+                <div className="text-foreground">No findings — project looks good.</div>
+              ) : (
+                <ul className="space-y-1">
+                  {report.findings.map((f: any, i: number) => (
+                    <li key={i} className="flex items-start gap-2 text-sm">
+                      <Pill tone={f.severity === "error" ? "danger" : "warning"}>{f.severity}</Pill>
+                      <span className="text-foreground">
+                        <code className="text-foreground/90">{f.rule}</code> — {f.message}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader>Per-flow readiness</CardHeader>
+            <CardBody>
+              <ul className="space-y-1">
+                {report.flows.map((f: any) => (
+                  <li key={f.flowId} className="flex items-center gap-2 text-sm">
+                    <Pill tone={f.ready ? "success" : "danger"}>{f.ready ? "ready" : "blocked"}</Pill>
+                    <span className="tabnum text-foreground">{f.flowStableId}</span>
+                    {!f.ready && <span className="text-foreground">— {f.reasons.join("; ")}</span>}
+                  </li>
+                ))}
+              </ul>
+            </CardBody>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}

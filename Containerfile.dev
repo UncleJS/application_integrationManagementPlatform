@@ -1,0 +1,25 @@
+FROM registry.access.redhat.com/ubi10/ubi-minimal
+
+RUN microdnf install -y curl tar gzip ca-certificates shadow-utils gawk procps-ng iputils bind-utils nmap-ncat unzip \
+    && microdnf clean all
+
+ENV BUN_INSTALL=/usr/local/bun
+ENV PATH="${BUN_INSTALL}/bin:${PATH}"
+
+RUN mkdir -p "${BUN_INSTALL}" \
+    && curl -fsSL https://bun.sh/install | bash \
+    && chmod -R a+rx "${BUN_INSTALL}"
+
+WORKDIR /workspace
+
+COPY package.json bunfig.toml tsconfig.json tsconfig.base.json drizzle.config.ts ./
+COPY src ./src
+COPY tests ./tests
+COPY docs ./docs
+COPY scripts ./scripts
+
+RUN bun install --no-progress
+
+ENV IMP_NODE_ENV=development
+
+CMD ["bash", "scripts/dev-entrypoint.sh"]

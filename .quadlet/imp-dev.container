@@ -1,0 +1,18 @@
+[Unit]
+Description=IMP dev container (api + worker + web + bootstrap + migrate)
+After=imp-pod-pod.service imp-mariadb.service imp-stub-crm.service imp-stub-billing.service
+Requires=imp-pod-pod.service imp-mariadb.service
+
+[Container]
+Image=localhost/imp-dev:latest
+ContainerName=imp-dev
+Pod=imp-pod.pod
+Volume=imp-workspace.volume:/workspace-state:Z
+EnvironmentFile=@REPO_DIR@/.env
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target

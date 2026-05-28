@@ -1,0 +1,18 @@
+[Unit]
+Description=IMP stub CRM service
+After=imp-pod-pod.service
+Requires=imp-pod-pod.service
+
+[Container]
+Image=localhost/imp-dev:latest
+ContainerName=imp-stub-crm
+Pod=imp-pod.pod
+Exec=bun run src/stubs/crm/index.ts
+Environment=IMP_STUB_PORT=9101
+Environment=IMP_STUB_NAME=CRM
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

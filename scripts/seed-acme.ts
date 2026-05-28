@@ -1,0 +1,309 @@
+#!/usr/bin/env bun
+import { ImpClient } from "../src/seed/client.ts";
+
+// Seeds the sample "ACME Sync" project by calling the public REST API only.
+// Idempotent-ish: re-running creates a new project, which is fine for demo.
+// In tests we wipe the DB first.
+
+const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+const EMAIL = process.env.IMP_BOOTSTRAP_ADMIN_EMAIL ?? "admin@example.com";
+const PASS = process.env.IMP_BOOTSTRAP_ADMIN_PASSWORD ?? "admin";
+const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:9101";
+const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:9102";
+
+async function main(): Promise<void> {
+  const c = new ImpClient(BASE);
+  await c.login(EMAIL, PASS);
+
+  const project = await c.post<any>("/api/v1/projects", {
+    name: `ACME Sync ${Date.now()}`,
+    status: "draft",
+    problemStatement: "Customers in CRM are not synced to Billing; finance manually re-keys.",
+    desiredOutcome: "Nightly idempotent sync from CRM → Billing; webhook for new orders.",
+    scope: "Customer master + Order events between CRM and Billing.",
+    outOfScope: "Anything to do with the marketing system.",
+  });
+
+  const projId = project.id as number;
+  console.log(`[seed] created project #${projId} (${project.stable_id})`);
+
+  // People
+  const people = [];
+  for (const p of [
+    { fullName: "Ada Sponsor", role: "sponsor", email: "ada.sponsor@acme.test", org: "ACME", notes: "Funds the program; ultimate sign-off." },
+    { fullName: "Bob Lead",    role: "lead_engineer", email: "bob@acme.test", org: "ACME", notes: "End-to-end technical owner." },
+    { fullName: "Cara CRM SME", role: "system_sme",   email: "cara@acme.test", org: "ACME", notes: "Owns the CRM side." },
+    { fullName: "Dan Billing SME", role: "system_sme", email: "dan@acme.test", org: "ACME", notes: "Owns the Billing side." },
+    { fullName: "Eve Net Eng", role: "firewall_engineer", email: "eve@acme.test", org: "ACME", notes: "Approves FW changes." },
+    { fullName: "Frank Sec",   role: "security_approver", email: "frank@acme.test", org: "ACME", notes: "Security sign-off." },
+  ]) {
+    const created = await c.post<any>(`/api/v1/projects/${projId}/people`, {
+      fullName: p.fullName, email: p.email, org: p.org, notes: p.notes,
+    });
+    people.push({ ...p, id: created.id as number });
+  }
+  console.log(`[seed] created ${people.length} people`);
+
+  // Project-level role bindings (free-text role label)
+  for (const p of people) {
+    await c.post(`/api/v1/projects/${projId}/project-people`, { personId: p.id, role: p.role });
+  }
+
+  // Systems
+  const sysCRM = await c.post<any>(`/api/v1/projects/${projId}/systems`, {
+    name: "ACME CRM", role: "source",
+    vendor: "ACME Inc.", product: "ACME CRM", version: "2026.5",
+    hosting: "saas", authMethod: "api_key",
+    baseUrl: CRM_URL, apiDocUrl: "https://acme.test/crm/docs",
+    rateLimitNotes: "60 req/min per token", sandboxAvailable: true,
+    sorFor: "Customer",
+    notes: "System of record for customer master data.",
+  });
+  const sysBILL = await c.post<any>(`/api/v1/projects/${projId}/systems`, {
+    name: "ACME Billing", role: "target",
+    vendor: "ACME Inc.", product: "ACME Billing", version: "2026.4",
+    hosting: "saas", authMethod: "api_key",
+    baseUrl: BILLING_URL,
+    sorFor: "Invoice",
+    notes: "Receives customer + order events.",
+  });
+  const sysNOTIFY = await c.post<any>(`/api/v1/projects/${projId}/systems`, {
+    name: "ACME Notifier", role: "target",
+    vendor: "ACME Inc.", product: "ACME Notifier", version: "2026.1",
+    hosting: "saas", authMethod: "api_key",
+    baseUrl: "http://nonexistent.acme.test",  // deliberately broken for the failing flow
+    notes: "Sends notifications; intentionally unreachable in this seed to demonstrate dead-letter.",
+  });
+  console.log(`[seed] systems: ${sysCRM.stable_id} ${sysBILL.stable_id} ${sysNOTIFY.stable_id}`);
+
+  // Per-system people
+  for (const [systemId, pid, resp] of [
+    [sysCRM.id, people.find((p) => p.role === "system_sme" && p.fullName.includes("Cara"))!.id, "technical_sme"],
+    [sysBILL.id, people.find((p) => p.role === "system_sme" && p.fullName.includes("Dan"))!.id, "technical_sme"],
+  ] as const) {
+    await c.post(`/api/v1/systems/${systemId}/people`, { personId: pid, responsibility: resp, notes: "Per-system technical SME." });
+  }
+
+  // Endpoints
+  const epCRMcustomers = await c.post<any>(`/api/v1/systems/${sysCRM.id}/endpoints`, {
+    name: "List customers", mechanism: "rest", operation: "GET", pathOrResource: "/customers",
+    paginationModel: "none", deltaSupported: false,
+  });
+  const epCRMorderWebhook = await c.post<any>(`/api/v1/systems/${sysCRM.id}/endpoints`, {
+    name: "Order webhook in", mechanism: "webhook", operation: "SUBSCRIBE", pathOrResource: "/webhooks/orders",
+    idempotencyKeyJsonpath: "$.id",
+    notes: "Receives order-created webhooks from Billing.",
+  });
+  const epBILLcustomers = await c.post<any>(`/api/v1/systems/${sysBILL.id}/endpoints`, {
+    name: "Upsert customer", mechanism: "rest", operation: "POST", pathOrResource: "/customers",
+  });
+  const epBILLorders = await c.post<any>(`/api/v1/systems/${sysBILL.id}/endpoints`, {
+    name: "Upsert order", mechanism: "rest", operation: "POST", pathOrResource: "/orders",
+  });
+  const epNOTIFYorders = await c.post<any>(`/api/v1/systems/${sysNOTIFY.id}/endpoints`, {
+    name: "Notify order", mechanism: "rest", operation: "POST", pathOrResource: "/orders",
+  });
+  console.log(`[seed] endpoints created`);
+
+  // Connections
+  const connCRMtoBILL = await c.post<any>(`/api/v1/projects/${projId}/connections`, {
+    name: "CRM → Billing customers",
+    sourceEndpointId: epCRMcustomers.id, destEndpointId: epBILLcustomers.id,
+    sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
+    ports: "9102", protocol: "https", direction: "outbound",
+    notes: "Used by FLOW-01 (nightly Customer sync).",
+  });
+  const connBILLtoCRM = await c.post<any>(`/api/v1/projects/${projId}/connections`, {
+    name: "Billing → CRM order webhook",
+    sourceEndpointId: epBILLorders.id, destEndpointId: epCRMorderWebhook.id,
+    sourceHost: new URL(BILLING_URL).hostname, destHost: "localhost",
+    ports: "8080", protocol: "https", direction: "inbound",
+    notes: "Inbound webhook into IMP, then forwarded to CRM. Demonstrates inbound direction.",
+  });
+  const connCRMtoNOTIFY = await c.post<any>(`/api/v1/projects/${projId}/connections`, {
+    name: "CRM → Notifier orders",
+    sourceEndpointId: epCRMcustomers.id, destEndpointId: epNOTIFYorders.id,
+    sourceHost: new URL(CRM_URL).hostname, destHost: "nonexistent.acme.test",
+    ports: "443", protocol: "https", direction: "outbound",
+    notes: "Used by FLOW-03 (intentionally failing).",
+  });
+
+  // Attach people to connections
+  await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
+    personId: people.find((p) => p.fullName.includes("Eve"))!.id,
+    responsibility: "firewall_engineer", side: "network", notes: "Owns the egress allow-list.",
+  });
+  await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
+    personId: people.find((p) => p.fullName.includes("Frank"))!.id,
+    responsibility: "security_approver", side: "both", notes: "Approves cross-system change.",
+  });
+  await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
+    personId: people.find((p) => p.fullName.includes("Cara"))!.id,
+    responsibility: "source_sme", side: "source", notes: "Owns the CRM endpoint.",
+  });
+  await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
+    personId: people.find((p) => p.fullName.includes("Dan"))!.id,
+    responsibility: "destination_sme", side: "destination", notes: "Owns the Billing endpoint.",
+  });
+
+  // Credential locations (env var names only, never values)
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    connectionId: connCRMtoBILL.id, secretType: "api_key",
+    storeLocation: "env:IMP_SYS_A_API_KEY", envVarName: "IMP_SYS_A_API_KEY",
+    rotationCadence: "90 days", notes: "CRM API key (source).",
+  });
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    connectionId: connCRMtoBILL.id, secretType: "api_key",
+    storeLocation: "env:IMP_SYS_B_API_KEY", envVarName: "IMP_SYS_B_API_KEY",
+    rotationCadence: "90 days", notes: "Billing API key (target).",
+  });
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    connectionId: connBILLtoCRM.id, secretType: "shared_secret",
+    storeLocation: "env:IMP_WEBHOOK_SHARED_SECRET", envVarName: "IMP_WEBHOOK_SHARED_SECRET",
+  });
+
+  // Per-endpoint env vars used by the engine's resolveCredentialForConnection
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    endpointId: epCRMcustomers.id, secretType: "api_key",
+    storeLocation: "env:IMP_SYS_A_API_KEY", envVarName: "IMP_SYS_A_API_KEY",
+  });
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    endpointId: epBILLcustomers.id, secretType: "api_key",
+    storeLocation: "env:IMP_SYS_B_API_KEY", envVarName: "IMP_SYS_B_API_KEY",
+  });
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    endpointId: epBILLorders.id, secretType: "api_key",
+    storeLocation: "env:IMP_SYS_B_API_KEY", envVarName: "IMP_SYS_B_API_KEY",
+  });
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    endpointId: epCRMorderWebhook.id, secretType: "shared_secret",
+    storeLocation: "env:IMP_WEBHOOK_SHARED_SECRET", envVarName: "IMP_WEBHOOK_SHARED_SECRET",
+  });
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    endpointId: epNOTIFYorders.id, secretType: "api_key",
+    storeLocation: "env:IMP_SYS_C_API_KEY", envVarName: "IMP_SYS_C_API_KEY",
+  });
+
+  // Firewall rule
+  const fw01 = await c.post<any>(`/api/v1/projects/${projId}/firewall-rules`, {
+    sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
+    ports: "9102", protocol: "tcp", device: "edge-fw-01", status: "verified",
+    notes: "Allow egress CRM → Billing.",
+  });
+  await c.post(`/api/v1/firewall-rules/${fw01.id}/connections`, { connectionId: connCRMtoBILL.id });
+
+  // SoR
+  await c.post(`/api/v1/projects/${projId}/sor-entries`, {
+    entity: "Customer", systemId: sysCRM.id, conflictPolicy: "source_wins",
+    notes: "CRM is the canonical source of customer master data.",
+  });
+  await c.post(`/api/v1/projects/${projId}/sor-entries`, {
+    entity: "Order", systemId: sysBILL.id, conflictPolicy: "source_wins",
+    notes: "Billing is the canonical source for orders; CRM mirrors them.",
+  });
+
+  // Mapping (Customer)
+  const mapCustomer = await c.post<any>(`/api/v1/projects/${projId}/mappings`, {
+    entity: "Customer",
+    sourceEndpointId: epCRMcustomers.id, targetEndpointId: epBILLcustomers.id,
+    direction: "one_way", uniqueKeyStrategy: "source_field", sourceUniqueField: "id",
+    unmappedFieldPolicy: "ignore",
+    enumLookupsJson: { status: { A: "active", I: "inactive" } },
+    notes: "Customer master data CRM → Billing.",
+  });
+  for (const fr of [
+    { ordinal: 1, sourceField: "id", targetField: "externalId", transform: "copy", required: true },
+    { ordinal: 2, sourceField: "email", targetField: "email", transform: "trim" },
+    { ordinal: 3, sourceField: "fullName", targetField: "fullName", transform: "trim" },
+    { ordinal: 4, sourceField: "status", targetField: "status", transform: "enum_lookup",
+      transformArgs: { table: "status" }, defaultIfEmpty: "active" },
+  ]) {
+    await c.post(`/api/v1/mappings/${mapCustomer.id}/field-rules`, fr);
+  }
+
+  // Mapping for FLOW-02 (Order webhook): payload key is `id`; payload field renames
+  const epCRMorderUpsert = await c.post<any>(`/api/v1/systems/${sysCRM.id}/endpoints`, {
+    name: "Upsert order", mechanism: "rest", operation: "POST", pathOrResource: "/orders",
+  });
+  await c.post(`/api/v1/projects/${projId}/credential-locations`, {
+    endpointId: epCRMorderUpsert.id, secretType: "api_key",
+    storeLocation: "env:IMP_SYS_A_API_KEY", envVarName: "IMP_SYS_A_API_KEY",
+  });
+  const mapOrder = await c.post<any>(`/api/v1/projects/${projId}/mappings`, {
+    entity: "Order",
+    sourceEndpointId: epCRMorderWebhook.id, targetEndpointId: epCRMorderUpsert.id,
+    direction: "one_way", uniqueKeyStrategy: "source_field", sourceUniqueField: "id",
+    unmappedFieldPolicy: "ignore",
+    notes: "Inbound order webhook → CRM order upsert.",
+  });
+  for (const fr of [
+    { ordinal: 1, sourceField: "id", targetField: "id", transform: "copy", required: true },
+    { ordinal: 2, sourceField: "customerId", targetField: "customerId", transform: "copy" },
+    { ordinal: 3, sourceField: "total", targetField: "total", transform: "coerce", transformArgs: { type: "number" } },
+    { ordinal: 4, sourceField: "currency", targetField: "currency", transform: "upper" },
+    { ordinal: 5, sourceField: "status", targetField: "status", transform: "copy" },
+  ]) {
+    await c.post(`/api/v1/mappings/${mapOrder.id}/field-rules`, fr);
+  }
+
+  // Mapping for failing flow: writes to broken NOTIFY endpoint
+  const mapNotify = await c.post<any>(`/api/v1/projects/${projId}/mappings`, {
+    entity: "Customer", sourceEndpointId: epCRMcustomers.id, targetEndpointId: epNOTIFYorders.id,
+    direction: "one_way", uniqueKeyStrategy: "source_field", sourceUniqueField: "id",
+  });
+  await c.post(`/api/v1/mappings/${mapNotify.id}/field-rules`, {
+    ordinal: 1, sourceField: "id", targetField: "id", transform: "copy", required: true,
+  });
+
+  // Flows
+  const flow01 = await c.post<any>(`/api/v1/projects/${projId}/flows`, {
+    name: "Nightly Customer sync", direction: "a_to_b", triggerType: "schedule",
+    triggerCron: "@daily", operationTypes: "upsert", deletePropagation: "none",
+    expectedVolume: 1000, notes: "CRM Customer upsert into Billing.",
+  });
+  await c.post(`/api/v1/flows/${flow01.id}/mappings`, { id: mapCustomer.id, ordinal: 1 });
+  await c.post(`/api/v1/flows/${flow01.id}/connections`, { id: connCRMtoBILL.id, ordinal: 1 });
+  await c.post(`/api/v1/firewall-rules/${fw01.id}/flows`, { flowId: flow01.id });
+
+  const flow02 = await c.post<any>(`/api/v1/projects/${projId}/flows`, {
+    name: "Order webhook", direction: "b_to_a", triggerType: "webhook",
+    triggerEndpointId: epCRMorderWebhook.id, operationTypes: "upsert",
+    expectedVolume: 10, notes: "Order created in Billing → upsert into CRM.",
+  });
+  await c.post(`/api/v1/flows/${flow02.id}/mappings`, { id: mapOrder.id, ordinal: 1 });
+  await c.post(`/api/v1/flows/${flow02.id}/connections`, { id: connBILLtoCRM.id, ordinal: 1 });
+
+  const flow03 = await c.post<any>(`/api/v1/projects/${projId}/flows`, {
+    name: "Notify customers (intentionally failing)", direction: "a_to_b", triggerType: "on_demand",
+    operationTypes: "upsert", expectedVolume: 3,
+    notes: "Targets an unreachable system to populate dead-letter for demo.",
+  });
+  await c.post(`/api/v1/flows/${flow03.id}/mappings`, { id: mapNotify.id, ordinal: 1 });
+  await c.post(`/api/v1/flows/${flow03.id}/connections`, { id: connCRMtoNOTIFY.id, ordinal: 1 });
+
+  // RACI: Accountable on project, R/A/C/I on FLOW-01
+  await c.post(`/api/v1/projects/${projId}/raci`, {
+    workItemType: "project", workItemId: projId, role: "A",
+    personId: people.find((p) => p.fullName.includes("Ada"))!.id, notes: "Accountable on the program.",
+  });
+  await c.post(`/api/v1/projects/${projId}/raci`, {
+    workItemType: "flow", workItemId: flow01.id, role: "A",
+    personId: people.find((p) => p.fullName.includes("Bob"))!.id,
+  });
+  await c.post(`/api/v1/projects/${projId}/raci`, {
+    workItemType: "flow", workItemId: flow01.id, role: "R",
+    personId: people.find((p) => p.fullName.includes("Cara"))!.id,
+  });
+  await c.post(`/api/v1/projects/${projId}/raci`, {
+    workItemType: "flow", workItemId: flow01.id, role: "C",
+    personId: people.find((p) => p.fullName.includes("Frank"))!.id,
+  });
+
+  // Validate
+  const validateReport = await c.post<any>(`/api/v1/projects/${projId}/validate`);
+  console.log(`[seed] validate: status=${validateReport.status} errors=${validateReport.counts.errors} warnings=${validateReport.counts.warnings}`);
+
+  console.log(`[seed] ACME project ready: ${project.stable_id} #${projId}`);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,15 @@
+.git
+.gitignore
+planning
+node_modules
+dist
+build
+coverage
+*.log
+.env
+.bun
+bun.lockb
+.vite
+src/web/dist
+docs/openapi.generated.json
+README.md

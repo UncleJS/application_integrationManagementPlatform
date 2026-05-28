@@ -42,7 +42,10 @@ async function requireAdminForDocs(request: Request): Promise<void> {
   }
 }
 
-export const app = new Elysia()
+// Split before the /openapi.json handler so it can call baseApp.handle(...)
+// without forming a self-reference cycle in Elysia's chained type inference.
+// baseApp owns the swagger plugin, so /docs/json is reachable through it.
+const baseApp = new Elysia()
   .use(cors({ origin: true, credentials: true }))
   .onRequest(async ({ request }) => {
     if (!IS_PROD) return;
@@ -78,14 +81,16 @@ export const app = new Elysia()
     set.status = 500;
     return { error: "internal_server_error" };
   })
-  .get("/health", () => ({ ok: true }))
+  .get("/health", () => ({ ok: true }));
+
+export const app = baseApp
   // Serve the canonical /openapi.json directly (not a redirect) so codegen
-  // tools that don't follow 3xx still find it. We re-enter the app via
-  // app.handle() to reuse the swagger plugin's spec generator.
+  // tools that don't follow 3xx still find it. We re-enter baseApp via
+  // baseApp.handle() to reuse the swagger plugin's spec generator.
   .get("/openapi.json", async ({ request }) => {
     const url = new URL(request.url);
     url.pathname = "/docs/json";
-    const r = await app.handle(new Request(url, { headers: request.headers }));
+    const r = await baseApp.handle(new Request(url, { headers: request.headers }));
     const body = await r.text();
     return new Response(body, {
       status: r.status,

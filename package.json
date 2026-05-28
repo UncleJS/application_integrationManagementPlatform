@@ -10,7 +10,8 @@
     "build:web": "vite build --config src/web/vite.config.ts",
     "migrate": "bun run scripts/migrate.ts",
     "seed": "bun run scripts/seed-acme.ts",
-    "test": "bun test"
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@elysiajs/cors": "^1.1.1",

@@ -5,6 +5,7 @@ import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { reprocessDeadLetter } from "../../engine/lifecycle.ts";
 import { authPlugin } from "../auth.ts";
+import { parsePagination, pageClause } from "../pagination.ts";
 
 export const deadLetterRoutes = new Elysia({ name: "dead-letter" })
   .use(authPlugin())
@@ -13,10 +14,18 @@ export const deadLetterRoutes = new Elysia({ name: "dead-letter" })
     let sql = "SELECT * FROM dead_letter WHERE project_id = ?";
     if (query.archived !== "true") sql += " AND archived_at_UTC IS NULL";
     if (query.flowId) { sql += " AND flow_id = ?"; args.push(Number(query.flowId)); }
-    sql += " ORDER BY created_at_UTC DESC LIMIT 500";
+    sql += ` ORDER BY created_at_UTC DESC${pageClause(parsePagination(query, { default: 500, max: 5000 }))}`;
     const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
     return rows;
-  }, { query: t.Object({ flowId: t.Optional(t.String()), archived: t.Optional(t.String()) }), detail: { tags: ["dead-letter"], summary: "List dead letters for a project" } })
+  }, {
+    query: t.Object({
+      flowId: t.Optional(t.String()),
+      archived: t.Optional(t.String()),
+      limit: t.Optional(t.String()),
+      offset: t.Optional(t.String()),
+    }),
+    detail: { tags: ["dead-letter"], summary: "List dead letters for a project" },
+  })
   .post("/dead-letter/:id/reprocess", async ({ params, actor }) => {
     const id = Number(params.id);
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM dead_letter WHERE id = ?", [id]);

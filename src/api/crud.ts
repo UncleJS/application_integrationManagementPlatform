@@ -5,6 +5,7 @@ import { NotFoundError } from "../shared/errors.ts";
 import { withAudit } from "../repo/withAudit.ts";
 import { requireRole } from "./auth.ts";
 import type { Actor } from "../repo/context.ts";
+import { paginationQuery, parsePagination, pageClause } from "./pagination.ts";
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 function safeTable(name: string): string {
@@ -59,7 +60,7 @@ export function crudRoutes<TBody>(o: CrudOptions<TBody>): Elysia {
     return n;
   }
 
-  function listSql(parentId: number | null): { sql: string; params: unknown[] } {
+  function listSql(parentId: number | null, q: { limit?: string; offset?: string } | undefined): { sql: string; params: unknown[] } {
     let sql = `SELECT ${SELECT} FROM ${TABLE} WHERE 1=1`;
     const params: unknown[] = [];
     if (parentColumn && parentId != null) {
@@ -71,14 +72,14 @@ export function crudRoutes<TBody>(o: CrudOptions<TBody>): Elysia {
       sql += ` AND (${f.sql})`;
       params.push(...f.params);
     }
-    sql += ` ORDER BY id DESC LIMIT 1000`;
+    sql += ` ORDER BY id DESC${pageClause(parsePagination(q))}`;
     return { sql, params };
   }
 
-  async function buildInsertCols(params: { actor: Actor; conn: any; parentId: number | null; body: any }): Promise<Record<string, unknown>> {
+  async function buildInsertCols(params: { actor: Actor; conn: any; parentId: number | null; body: Record<string, unknown> }): Promise<Record<string, unknown>> {
     const row: Record<string, unknown> = {};
     for (const [bodyKey, col] of Object.entries(o.cols)) {
-      if (Object.prototype.hasOwnProperty.call(params.body, bodyKey)) row[col] = serializeForDb((params.body as any)[bodyKey]);
+      if (Object.prototype.hasOwnProperty.call(params.body, bodyKey)) row[col] = serializeForDb(params.body[bodyKey]);
     }
     if (parentColumn && params.parentId != null) row[parentColumn] = params.parentId;
     if (o.defaults) Object.assign(row, o.defaults(params.parentId));
@@ -89,13 +90,13 @@ export function crudRoutes<TBody>(o: CrudOptions<TBody>): Elysia {
   return new Elysia({ name: `crud:${o.entityType}` })
     .get(
       path,
-      async ({ params }) => {
+      async ({ params, query }) => {
         const parentId = resolveParentId(params as Record<string, unknown>);
-        const { sql, params: bind } = listSql(parentId);
+        const { sql, params: bind } = listSql(parentId, query as { limit?: string; offset?: string });
         const [rows] = await rawPool.query<RowDataPacket[]>(sql, bind);
         return rows;
       },
-      { detail: { tags, summary: `List ${o.entityType}` } },
+      { query: paginationQuery, detail: { tags, summary: `List ${o.entityType}` } },
     )
     .get(
       `${path}/:id`,
@@ -143,8 +144,9 @@ export function crudRoutes<TBody>(o: CrudOptions<TBody>): Elysia {
           actor, entityType: o.entityType, entityId: id, action: "update", table: o.table,
           run: async (conn) => {
             const set: Record<string, unknown> = {};
+            const b = body as Record<string, unknown>;
             for (const [bodyKey, col] of Object.entries(o.cols)) {
-              if (Object.prototype.hasOwnProperty.call(body, bodyKey)) set[col] = serializeForDb((body as any)[bodyKey]);
+              if (Object.prototype.hasOwnProperty.call(b, bodyKey)) set[col] = serializeForDb(b[bodyKey]);
             }
             const cols = Object.keys(set);
             if (cols.length === 0) {

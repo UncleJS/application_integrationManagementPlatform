@@ -27,6 +27,11 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
 /* Tabular numbers for ID columns + time columns make tables align. */
 .tabnum { font-variant-numeric: tabular-nums; }
 
+/* `text-secondary` is the one approved way to render slightly-less-prominent
+   text on this dark theme. Use it instead of `text-foreground/70` so the
+   opacity ramp lives in one place. Still high-contrast — derived from --fg. */
+.text-secondary { color: rgb(var(--fg) / 0.7); }
+
 /* Keyboard-only focus ring; high contrast against background. */
 *:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
 

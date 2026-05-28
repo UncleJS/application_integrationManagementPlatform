@@ -1,10 +1,11 @@
 import { Elysia } from "elysia";
 import { swagger } from "@elysiajs/swagger";
 import { cors } from "@elysiajs/cors";
-import { HttpError } from "../shared/errors.ts";
+import { HttpError, UnauthorizedError } from "../shared/errors.ts";
 import { log } from "../shared/log.ts";
 import { ping } from "../db/client.ts";
 import { authPlugin } from "./auth.ts";
+import { SESSION_COOKIE, loadActor } from "../auth/sessions.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { entityRoutes } from "./routes/entities.ts";
@@ -24,11 +25,32 @@ import { auditRoutes } from "./routes/audit.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 
 const PORT = Number(process.env.IMP_API_PORT ?? 8080);
+const IS_PROD = process.env.IMP_NODE_ENV === "production";
 
 await ping();
 
+// In prod, /docs and /openapi.json require an admin session. The OpenAPI spec
+// leaks the full entity surface, so we gate it the same way we gate write
+// endpoints. README promises "auth-protected in prod" — this is the enforcement.
+async function requireAdminForDocs(request: Request): Promise<void> {
+  const cookieHeader = request.headers.get("cookie") ?? "";
+  const m = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
+  const sid = m ? decodeURIComponent(m[1]!) : undefined;
+  const actor = await loadActor(sid);
+  if (!actor || actor.kind !== "user" || actor.role !== "admin") {
+    throw new UnauthorizedError("admin session required for API docs in production");
+  }
+}
+
 export const app = new Elysia()
   .use(cors({ origin: true, credentials: true }))
+  .onRequest(async ({ request }) => {
+    if (!IS_PROD) return;
+    const p = new URL(request.url).pathname;
+    if (p === "/docs" || p.startsWith("/docs/") || p === "/openapi.json") {
+      await requireAdminForDocs(request);
+    }
+  })
   .use(swagger({
     path: "/docs",
     documentation: {
@@ -57,9 +79,19 @@ export const app = new Elysia()
     return { error: "internal_server_error" };
   })
   .get("/health", () => ({ ok: true }))
-  // @elysiajs/swagger 1.3 serves the spec at `{path}/json` (here /docs/json);
-  // expose the canonical /openapi.json the global standard expects too.
-  .get("/openapi.json", ({ redirect }) => redirect("/docs/json"))
+  // Serve the canonical /openapi.json directly (not a redirect) so codegen
+  // tools that don't follow 3xx still find it. We re-enter the app via
+  // app.handle() to reuse the swagger plugin's spec generator.
+  .get("/openapi.json", async ({ request }) => {
+    const url = new URL(request.url);
+    url.pathname = "/docs/json";
+    const r = await app.handle(new Request(url, { headers: request.headers }));
+    const body = await r.text();
+    return new Response(body, {
+      status: r.status,
+      headers: { "content-type": "application/json" },
+    });
+  })
   .group("/api/v1", (g) =>
     g
       .use(authRoutes)
@@ -83,4 +115,4 @@ export const app = new Elysia()
   )
   .listen({ port: PORT, hostname: "0.0.0.0" });
 
-log.info("imp-api listening", { port: PORT });
+log.info("imp-api listening", { port: PORT, prod: IS_PROD });

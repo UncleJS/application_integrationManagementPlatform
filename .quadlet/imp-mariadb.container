@@ -10,7 +10,7 @@ Pod=imp-pod.pod
 Volume=imp-mariadb-data.volume:/var/lib/mysql:Z
 EnvironmentFile=@REPO_DIR@/.env
 Environment=MARIADB_ROOT_HOST=%
-HealthCmd=mariadb-admin ping -h localhost -p${MARIADB_ROOT_PASSWORD}
+HealthCmd=mariadb-admin ping -h localhost -p"${MARIADB_ROOT_PASSWORD}"
 HealthInterval=10s
 HealthRetries=10
 HealthStartPeriod=30s

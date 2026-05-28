@@ -64,9 +64,9 @@ export function SystemSorList({
           {rows.map((r) => (
             <Pill key={r.id}>
               <span className="text-foreground">{r.entity}</span>
-              <span className="ml-1 text-foreground/70 tabnum">#{r.id}</span>
+              <span className="ml-1 text-secondary tabnum">#{r.id}</span>
               {r.conflict_policy && (
-                <span className="ml-1 text-foreground/70">· {r.conflict_policy}</span>
+                <span className="ml-1 text-secondary">· {r.conflict_policy}</span>
               )}
             </Pill>
           ))}

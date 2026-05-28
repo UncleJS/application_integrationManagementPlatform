@@ -1,9 +1,10 @@
-import { Elysia, t } from "elysia";
+import { Elysia, type Static, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { ensureSingleAccountable } from "../../repo/raci.ts";
 import { authPlugin, requireRole } from "../auth.ts";
+import { parsePagination, pageClause } from "../pagination.ts";
 
 const raciBody = t.Object({
   workItemType: t.String({ minLength: 1, maxLength: 64 }),
@@ -12,6 +13,7 @@ const raciBody = t.Object({
   personId: t.Number(),
   notes: t.Optional(t.String()),
 });
+type RaciBody = Static<typeof raciBody>;
 
 export const raciRoutes = new Elysia({ name: "raci" })
   .use(authPlugin())
@@ -21,11 +23,16 @@ export const raciRoutes = new Elysia({ name: "raci" })
     let sql = "SELECT * FROM raci_assignment WHERE project_id = ?";
     if (query.workItemType) { sql += " AND work_item_type = ?"; args.push(String(query.workItemType)); }
     if (query.workItemId) { sql += " AND work_item_id = ?"; args.push(Number(query.workItemId)); }
-    sql += " ORDER BY work_item_type, work_item_id, role";
+    sql += ` ORDER BY work_item_type, work_item_id, role${pageClause(parsePagination(query))}`;
     const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
     return rows;
   }, {
-    query: t.Object({ workItemType: t.Optional(t.String()), workItemId: t.Optional(t.String()) }),
+    query: t.Object({
+      workItemType: t.Optional(t.String()),
+      workItemId: t.Optional(t.String()),
+      limit: t.Optional(t.String()),
+      offset: t.Optional(t.String()),
+    }),
     detail: { tags: ["raci"], summary: "List RACI assignments (optionally filtered)" },
   })
   .post("/projects/:projectId/raci", async ({ params, body, actor }) => {
@@ -34,7 +41,7 @@ export const raciRoutes = new Elysia({ name: "raci" })
     return withAudit({
       actor, entityType: "raci_assignment", action: "create", table: "raci_assignment",
       run: async (conn) => {
-        const b = body as any;
+        const b = body as RaciBody;
         await ensureSingleAccountable(conn, b.workItemType, b.workItemId, b.role);
         const [res] = await conn.query(
           `INSERT INTO raci_assignment (project_id, work_item_type, work_item_id, role, person_id, notes, created_at_UTC, updated_at_UTC)

@@ -20,6 +20,14 @@ COPY scripts ./scripts
 
 RUN bun install --no-progress
 
+# Run as an unprivileged user inside the container. The rootless pod already
+# isolates from the host; this is defense-in-depth so a runtime compromise
+# can't write to system paths.
+RUN useradd -m -u 10001 -d /home/bun -s /bin/bash bun \
+    && chown -R bun:bun /workspace "${BUN_INSTALL}"
+
+USER bun
+
 ENV IMP_NODE_ENV=development
 
 CMD ["bash", "scripts/dev-entrypoint.sh"]

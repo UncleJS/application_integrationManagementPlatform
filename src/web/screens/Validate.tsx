@@ -2,16 +2,19 @@ import React, { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
+import type { ReadinessReport, Finding } from "../../validate/readiness.ts";
+
+type FlowReadiness = ReadinessReport["flows"][number];
 
 export function Validate(): JSX.Element {
   const { projectId } = useParams();
-  const [report, setReport] = useState<any | null>(null);
+  const [report, setReport] = useState<ReadinessReport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function run() {
     setBusy(true); setErr(null);
-    try { setReport(await api.post<any>(`/api/v1/projects/${projectId}/validate`)); }
+    try { setReport(await api.post<ReadinessReport>(`/api/v1/projects/${projectId}/validate`)); }
     catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -40,8 +43,8 @@ export function Validate(): JSX.Element {
                 <div className="text-foreground">No findings — project looks good.</div>
               ) : (
                 <ul className="space-y-1">
-                  {report.findings.map((f: any, i: number) => (
-                    <li key={i} className="flex items-start gap-2 text-sm">
+                  {report.findings.map((f: Finding, i: number) => (
+                    <li key={`${f.rule}:${f.entityId ?? "_"}:${i}`} className="flex items-start gap-2 text-sm">
                       <Pill tone={f.severity === "error" ? "danger" : "warning"}>{f.severity}</Pill>
                       <span className="text-foreground">
                         <code className="text-foreground/90">{f.rule}</code> — {f.message}
@@ -56,7 +59,7 @@ export function Validate(): JSX.Element {
             <CardHeader>Per-flow readiness</CardHeader>
             <CardBody>
               <ul className="space-y-1">
-                {report.flows.map((f: any) => (
+                {report.flows.map((f: FlowReadiness) => (
                   <li key={f.flowId} className="flex items-center gap-2 text-sm">
                     <Pill tone={f.ready ? "success" : "danger"}>{f.ready ? "ready" : "blocked"}</Pill>
                     <span className="tabnum text-foreground">{f.flowStableId}</span>

@@ -5,16 +5,14 @@ import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
 import { rowToFormValues } from "../rowMap.ts";
+import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
+
+const opt = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
 
 const fields: FieldDef[] = [
   { key: "name", label: "Name", kind: "text", required: true },
-  { key: "direction", label: "Direction", kind: "select", options: [
-    { value: "a_to_b", label: "A → B" }, { value: "b_to_a", label: "B → A" }, { value: "bidirectional", label: "↔" },
-  ] },
-  { key: "triggerType", label: "Trigger", kind: "select", required: true, options: [
-    { value: "schedule", label: "Schedule" }, { value: "webhook", label: "Webhook" },
-    { value: "poll", label: "Poll" }, { value: "on_demand", label: "On demand" },
-  ] },
+  { key: "direction", label: "Direction", kind: "select", options: opt(FLOW_DIRECTION) },
+  { key: "triggerType", label: "Trigger", kind: "select", required: true, options: opt(FLOW_TRIGGER_TYPE) },
   { key: "triggerCron", label: "Cron (when schedule/poll)", kind: "text", placeholder: "@daily | @hourly | */5 * * * *" },
   { key: "triggerEndpointId", label: "Trigger endpoint (when webhook)", kind: "fk", fkKind: "endpoint" },
   { key: "operationTypes", label: "Operations", kind: "text", placeholder: "upsert" },
@@ -123,7 +121,7 @@ export function Flows(): JSX.Element {
             <div className="flex items-center gap-2">
               <span>Edit flow</span>
               {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
-              <span className="text-foreground/70 tabnum">#{editing.id}</span>
+              <span className="text-secondary tabnum">#{editing.id}</span>
               <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>

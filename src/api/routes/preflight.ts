@@ -5,6 +5,7 @@ import { NotFoundError } from "../../shared/errors.ts";
 import { runPreflight } from "../../engine/preflight.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { authPlugin } from "../auth.ts";
+import { paginationQuery, parsePagination, pageClause } from "../pagination.ts";
 
 export const preflightRoutes = new Elysia({ name: "preflight" })
   .use(authPlugin())
@@ -33,10 +34,10 @@ export const preflightRoutes = new Elysia({ name: "preflight" })
       },
     });
   }, { query: t.Object({ env: t.Optional(t.String()) }), detail: { tags: ["preflight"], summary: "Run preflight on a flow for an environment" } })
-  .get("/flows/:id/preflight-reports", async ({ params }) => {
+  .get("/flows/:id/preflight-reports", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT id, project_id, flow_id, environment_id, status, detail_json, created_at_UTC FROM preflight_report WHERE flow_id = ? ORDER BY created_at_UTC DESC LIMIT 50",
+      `SELECT id, project_id, flow_id, environment_id, status, detail_json, created_at_UTC FROM preflight_report WHERE flow_id = ? ORDER BY created_at_UTC DESC${pageClause(parsePagination(query, { default: 50, max: 500 }))}`,
       [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["preflight"], summary: "List recent preflight reports for a flow" } });
+  }, { query: paginationQuery, detail: { tags: ["preflight"], summary: "List recent preflight reports for a flow" } });

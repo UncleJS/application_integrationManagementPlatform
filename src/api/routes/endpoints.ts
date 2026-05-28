@@ -1,28 +1,28 @@
-import { Elysia, t } from "elysia";
+import { Elysia, type Static, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueEndpointLocalSeq } from "../../repo/ids.ts";
 import { authPlugin, requireRole } from "../auth.ts";
+import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { ENDPOINT_MECHANISM, ENDPOINT_PAGINATION_MODEL } from "../../shared/enums.ts";
 
 const endpointBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
   purpose: t.Optional(t.String()),
-  mechanism: t.Union([
-    t.Literal("rest"), t.Literal("soap"), t.Literal("graphql"), t.Literal("webhook"),
-    t.Literal("file_sftp"), t.Literal("message_queue"), t.Literal("db"),
-  ]),
+  mechanism: literalUnion(ENDPOINT_MECHANISM),
   operation: t.Optional(t.String({ maxLength: 32 })),
   pathOrResource: t.Optional(t.String({ maxLength: 512 })),
   authMethodOverride: t.Optional(t.String({ maxLength: 64 })),
   rateLimitNotes: t.Optional(t.String()),
-  paginationModel: t.Optional(t.Union([t.Literal("none"), t.Literal("offset"), t.Literal("cursor"), t.Literal("token"), t.Literal("link_header")])),
+  paginationModel: t.Optional(literalUnion(ENDPOINT_PAGINATION_MODEL)),
   deltaSupported: t.Optional(t.Boolean()),
   deltaField: t.Optional(t.String({ maxLength: 128 })),
   idempotencyKeyJsonpath: t.Optional(t.String({ maxLength: 512 })),
   notes: t.Optional(t.String()),
 });
+type EndpointBody = Static<typeof endpointBody>;
 
 const overlayBody = t.Object({
   environmentId: t.Number(),
@@ -32,12 +32,13 @@ const overlayBody = t.Object({
 
 export const endpointRoutes = new Elysia({ name: "endpoints" })
   .use(authPlugin())
-  .get("/systems/:systemId/endpoints", async ({ params }) => {
+  .get("/systems/:systemId/endpoints", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM endpoint WHERE system_id = ? ORDER BY local_seq", [Number(params.systemId)],
+      `SELECT * FROM endpoint WHERE system_id = ? ORDER BY local_seq${pageClause(parsePagination(query))}`,
+      [Number(params.systemId)],
     );
     return rows;
-  }, { detail: { tags: ["endpoints"], summary: "List endpoints in a system" } })
+  }, { query: paginationQuery, detail: { tags: ["endpoints"], summary: "List endpoints in a system" } })
   .get("/endpoints/:id", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM endpoint WHERE id = ?", [Number(params.id)]);
     if (!rows[0]) throw new NotFoundError(`endpoint #${params.id}`);
@@ -54,7 +55,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
         const projectId = sysRows[0].project_id as number;
         const sysStableId = String(sysRows[0].stable_id);
         const localSeq = await issueEndpointLocalSeq(conn, projectId, systemId);
-        const b = body as any;
+        const b = body as EndpointBody;
         const [res] = await conn.query(
           `INSERT INTO endpoint (system_id, project_id, local_seq, system_stable_id, name, purpose, mechanism, operation, path_or_resource, auth_method_override, rate_limit_notes, pagination_model, delta_supported, delta_field, idempotency_key_jsonpath, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
@@ -85,8 +86,9 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
           idempotencyKeyJsonpath: "idempotency_key_jsonpath", notes: "notes",
         };
         const sets: string[] = []; const vals: unknown[] = [];
+        const b = body as Partial<EndpointBody>;
         for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(body, k)) { sets.push(`\`${col}\` = ?`); vals.push((body as any)[k]); }
+          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
         }
         if (sets.length) await conn.query(`UPDATE endpoint SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
         const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM endpoint WHERE id = ?", [id]);
@@ -119,19 +121,20 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
       },
     });
   }, { detail: { tags: ["endpoints"], summary: "Restore endpoint" } })
-  .get("/endpoints/:id/overlays", async ({ params }) => {
+  .get("/endpoints/:id/overlays", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ?", [Number(params.id)],
+      `SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ?${pageClause(parsePagination(query))}`,
+      [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["endpoints"], summary: "List environment overlays for an endpoint" } })
+  }, { query: paginationQuery, detail: { tags: ["endpoints"], summary: "List environment overlays for an endpoint" } })
   .post("/endpoints/:id/overlays", async ({ params, body, actor }) => {
     requireRole(actor, "admin", "editor");
     const endpointId = Number(params.id);
     return withAudit({
       actor, entityType: "endpoint_env_overlay", action: "create", table: "endpoint_env_overlay",
       run: async (conn) => {
-        const b = body as any;
+        const b = body as Static<typeof overlayBody>;
         const [res] = await conn.query(
           `INSERT INTO endpoint_env_overlay (endpoint_id, environment_id, base_url, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))

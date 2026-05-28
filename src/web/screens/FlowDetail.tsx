@@ -3,12 +3,35 @@ import { useParams } from "react-router-dom";
 import { api } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable } from "../components/EntityTable.tsx";
+import type { PreflightReport, PreflightConnectionReport } from "../../engine/preflight.ts";
+
+interface FlowRow {
+  id: number;
+  stable_id?: string;
+  name?: string;
+  trigger_type?: string;
+  trigger_cron?: string | null;
+  [k: string]: unknown;
+}
+
+interface FlowRunRow {
+  id: number;
+  status: "succeeded" | "partial" | "failed" | "running" | "queued" | string;
+  trigger_source?: string;
+  records_total?: number;
+  records_succeeded?: number;
+  records_failed?: number;
+  records_skipped?: number;
+  started_at_UTC?: string | null;
+  finished_at_UTC?: string | null;
+  [k: string]: unknown;
+}
 
 export function FlowDetail(): JSX.Element {
   const { projectId, flowId } = useParams();
-  const [flow, setFlow] = useState<any | null>(null);
-  const [runs, setRuns] = useState<any[]>([]);
-  const [preflight, setPreflight] = useState<any | null>(null);
+  const [flow, setFlow] = useState<FlowRow | null>(null);
+  const [runs, setRuns] = useState<FlowRunRow[]>([]);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
   const [env, setEnv] = useState("DEV");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -16,8 +39,8 @@ export function FlowDetail(): JSX.Element {
   async function load() {
     setErr(null);
     try {
-      setFlow(await api.get(`/api/v1/flows/${flowId}`));
-      setRuns(await api.get(`/api/v1/flows/${flowId}/runs`));
+      setFlow(await api.get<FlowRow>(`/api/v1/flows/${flowId}`));
+      setRuns(await api.get<FlowRunRow[]>(`/api/v1/flows/${flowId}/runs`));
     } catch (e) { setErr((e as Error).message); }
   }
   useEffect(() => { load(); }, [flowId]);
@@ -25,14 +48,14 @@ export function FlowDetail(): JSX.Element {
   async function runNow() {
     setBusy("run"); setErr(null);
     try {
-      const out = await api.post<any>(`/api/v1/flows/${flowId}/run?env=${encodeURIComponent(env)}&inline=true`);
+      const out = await api.post<{ jobId: number; run: FlowRunRow }>(`/api/v1/flows/${flowId}/run?env=${encodeURIComponent(env)}&inline=true`);
       setRuns([out.run, ...runs]);
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(null); }
   }
   async function runPreflight() {
     setBusy("preflight"); setErr(null);
-    try { setPreflight(await api.post(`/api/v1/flows/${flowId}/preflight?env=${encodeURIComponent(env)}`)); }
+    try { setPreflight(await api.post<PreflightReport>(`/api/v1/flows/${flowId}/preflight?env=${encodeURIComponent(env)}`)); }
     catch (e) { setErr((e as Error).message); }
     finally { setBusy(null); }
   }
@@ -67,19 +90,19 @@ export function FlowDetail(): JSX.Element {
             <div>
               <div className="font-semibold text-foreground">Connections / hops / responsible people:</div>
               <ul className="ml-4 list-disc">
-                {preflight.connections.map((c: any) => (
+                {preflight.connections.map((c: PreflightConnectionReport) => (
                   <li key={c.connectionStableId} className="text-foreground">
                     <code>{c.connectionStableId}</code> ({c.direction}) — {c.sourceHost ?? "?"} → {c.destHost ?? "?"} : {c.ports ?? "?"}
                     <ul className="ml-4 list-square">
-                      {c.firewallRules.map((r: any) => (
-                        <li key={r.stableId} className="text-foreground">FW <code>{r.stableId}</code> — {r.status}</li>
+                      {c.firewallRules.map((r) => (
+                        <li key={`${c.connectionStableId}:fw:${r.stableId}`} className="text-foreground">FW <code>{r.stableId}</code> — {r.status}</li>
                       ))}
-                      {c.pathIntermediaries.map((pi: any, i: number) => (
-                        <li key={i} className="text-foreground">via {pi.component} {pi.host ?? ""}</li>
+                      {c.pathIntermediaries.map((pi) => (
+                        <li key={`${c.connectionStableId}:pi:${pi.component}:${pi.host ?? ""}`} className="text-foreground">via {pi.component} {pi.host ?? ""}</li>
                       ))}
-                      <li className="text-foreground">credential: {c.credentialPresence.envVarName ?? "(none)"} — {c.credentialPresence.present ? "present" : "MISSING"}</li>
-                      {c.people.map((p: any, i: number) => (
-                        <li key={i} className="text-foreground">person: {p.fullName} ({p.responsibility}/{p.side}) — {p.notes ?? ""}</li>
+                      <li key={`${c.connectionStableId}:cred`} className="text-foreground">credential: {c.credentialPresence.envVarName ?? "(none)"} — {c.credentialPresence.present ? "present" : "MISSING"}</li>
+                      {c.people.map((p) => (
+                        <li key={`${c.connectionStableId}:person:${p.fullName}:${p.side}:${p.responsibility}`} className="text-foreground">person: {p.fullName} ({p.responsibility}/{p.side}) — {p.notes ?? ""}</li>
                       ))}
                     </ul>
                   </li>

@@ -61,15 +61,17 @@ export function Select({ children, ...rest }: React.SelectHTMLAttributes<HTMLSel
   );
 }
 
-export function Pill({ tone = "neutral", children }: { tone?: "neutral" | "success" | "warning" | "danger" | "archived"; children: React.ReactNode }) {
-  const toneClass: Record<string, string> = {
-    neutral: "bg-elevated text-foreground border border-border",
-    success: "bg-success/15 text-success border border-success/40",
-    warning: "bg-warning/15 text-warning border border-warning/40",
-    danger:  "bg-danger/15 text-danger border border-danger/40",
-    archived:"bg-elevated text-archived border border-border italic",
-  };
-  return <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ${toneClass[tone]}`}>{children}</span>;
+export type PillTone = "neutral" | "success" | "warning" | "danger" | "archived";
+const PILL_TONE: Record<PillTone, string> = {
+  neutral: "bg-elevated text-foreground border border-border",
+  success: "bg-success/15 text-success border border-success/40",
+  warning: "bg-warning/15 text-warning border border-warning/40",
+  danger:  "bg-danger/15 text-danger border border-danger/40",
+  archived:"bg-elevated text-archived border border-border italic",
+};
+
+export function Pill({ tone = "neutral", children }: { tone?: PillTone; children: React.ReactNode }) {
+  return <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ${PILL_TONE[tone]}`}>{children}</span>;
 }
 
 export function ScreenHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {

@@ -1,6 +1,7 @@
 import { Elysia, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
+import { parsePagination, pageClause } from "../pagination.ts";
 
 export const auditRoutes = new Elysia({ name: "audit" })
   .get("/projects/:projectId/audit", async ({ params, query }) => {
@@ -24,7 +25,14 @@ export const auditRoutes = new Elysia({ name: "audit" })
         )`;
     for (let i = 0; i < 8; i++) args.push(projectId);
     if (query.entityType) { sql += " AND a.entity_type = ?"; args.push(String(query.entityType)); }
-    sql += " ORDER BY a.occurred_at_UTC DESC LIMIT 500";
+    sql += ` ORDER BY a.occurred_at_UTC DESC${pageClause(parsePagination(query, { default: 500, max: 5000 }))}`;
     const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
     return rows;
-  }, { query: t.Object({ entityType: t.Optional(t.String()) }), detail: { tags: ["audit"], summary: "List audit entries for a project" } });
+  }, {
+    query: t.Object({
+      entityType: t.Optional(t.String()),
+      limit: t.Optional(t.String()),
+      offset: t.Optional(t.String()),
+    }),
+    detail: { tags: ["audit"], summary: "List audit entries for a project" },
+  });

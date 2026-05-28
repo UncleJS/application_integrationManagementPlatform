@@ -206,7 +206,7 @@ function EndpointsManageBody({
               {(editing.stable_id_dotted || (editing.system_stable_id && editing.local_seq != null)) && (
                 <Pill>{editing.stable_id_dotted ?? `${editing.system_stable_id}.E${editing.local_seq}`}</Pill>
               )}
-              <span className="text-foreground/70 tabnum">#{editing.id}</span>
+              <span className="text-secondary tabnum">#{editing.id}</span>
               <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>

@@ -3,25 +3,45 @@ import { useParams } from "react-router-dom";
 import { api } from "../api.ts";
 import { Card, CardBody, CardHeader, Pill, ScreenHeader } from "../components/ui.tsx";
 
+interface ProjectRow {
+  id: number;
+  stable_id: string;
+  name: string;
+  status: string;
+  problem_statement?: string | null;
+  desired_outcome?: string | null;
+  scope?: string | null;
+  out_of_scope?: string | null;
+  [k: string]: unknown;
+}
+
+const COUNT_ENTITIES = [
+  "systems", "connections", "mappings", "flows",
+  "firewall-rules", "people", "credential-locations", "sor-entries",
+] as const;
+
 export function ProjectOverview(): JSX.Element {
   const { projectId } = useParams();
-  const [project, setProject] = useState<any | null>(null);
+  const [project, setProject] = useState<ProjectRow | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
+    let alive = true;
     (async () => {
-      const p = await api.get<any>(`/api/v1/projects/${projectId}`);
+      const p = await api.get<ProjectRow>(`/api/v1/projects/${projectId}`);
+      if (!alive) return;
       setProject(p);
-      const entities = ["systems", "connections", "mappings", "flows", "firewall-rules", "people", "credential-locations", "sor-entries"];
-      const c: Record<string, number> = {};
-      for (const e of entities) {
-        try {
-          const rs = await api.get<any[]>(`/api/v1/projects/${projectId}/${e}`);
-          c[e] = rs.length;
-        } catch { c[e] = 0; }
-      }
-      setCounts(c);
+      const results = await Promise.all(
+        COUNT_ENTITIES.map((e) =>
+          api.get<unknown[]>(`/api/v1/projects/${projectId}/${e}`)
+            .then((rs) => [e, rs.length] as const)
+            .catch(() => [e, 0] as const),
+        ),
+      );
+      if (!alive) return;
+      setCounts(Object.fromEntries(results));
     })();
+    return () => { alive = false; };
   }, [projectId]);
 
   if (!project) return <div className="text-foreground">Loading…</div>;

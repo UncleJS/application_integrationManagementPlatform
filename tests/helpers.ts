@@ -30,15 +30,20 @@ const PUBLIC_TABLES = [
   "id_sequence",
 ];
 
+// TEST-ONLY. The global standard is archive-only (no hard deletes). This helper
+// uses TRUNCATE to wipe the schema clean between integration tests, which is
+// permitted only here because the data is ephemeral and the test runner owns
+// the database. Do NOT copy this pattern into seed/admin scripts or runtime
+// code paths.
 export async function resetDb(): Promise<void> {
   await rawPool.query("SET FOREIGN_KEY_CHECKS = 0");
-  for (const t of PUBLIC_TABLES) await rawPool.query(`DELETE FROM \`${t}\``);
+  for (const t of PUBLIC_TABLES) await rawPool.query(`TRUNCATE TABLE \`${t}\``);
   await rawPool.query("SET FOREIGN_KEY_CHECKS = 1");
   await rawPool.query("INSERT INTO id_sequence (project_id, entity_type, next_value) VALUES (0, 'project', 1)");
   // Bootstrap an admin so login works.
   const hash = await hashPassword("test-admin");
   await rawPool.query(
-    `INSERT INTO app_user (email, display_name, password_hash, role) VALUES ('admin@test', 'admin', ?, 'admin')`,
+    `INSERT INTO app_user (email, display_name, password_hash, role) VALUES ('admin@test.local', 'admin', ?, 'admin')`,
     [hash],
   );
 }
@@ -46,7 +51,7 @@ export async function resetDb(): Promise<void> {
 export async function loggedInClient(): Promise<ImpClient> {
   const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
   const c = new ImpClient(BASE);
-  await c.login("admin@test", "test-admin");
+  await c.login("admin@test.local", "test-admin");
   return c;
 }
 

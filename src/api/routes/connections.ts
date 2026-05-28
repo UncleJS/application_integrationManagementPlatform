@@ -1,10 +1,12 @@
-import { Elysia, t } from "elysia";
+import { Elysia, type Static, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { authPlugin, requireRole } from "../auth.ts";
+import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { CONNECTION_PROTOCOL, CONNECTION_DIRECTION } from "../../shared/enums.ts";
 
 const connBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -15,10 +17,11 @@ const connBody = t.Object({
   destHost: t.Optional(t.String({ maxLength: 255 })),
   destCidr: t.Optional(t.String({ maxLength: 64 })),
   ports: t.Optional(t.String({ maxLength: 255 })),
-  protocol: t.Optional(t.Union([t.Literal("tcp"), t.Literal("udp"), t.Literal("http"), t.Literal("https"), t.Literal("grpc"), t.Literal("amqp"), t.Literal("sftp"), t.Literal("custom")])),
-  direction: t.Union([t.Literal("outbound"), t.Literal("inbound")]),
+  protocol: t.Optional(literalUnion(CONNECTION_PROTOCOL)),
+  direction: literalUnion(CONNECTION_DIRECTION),
   notes: t.Optional(t.String()),
 });
+type ConnBody = Static<typeof connBody>;
 
 const overlayBody = t.Object({
   environmentId: t.Number(),
@@ -39,12 +42,13 @@ const connectionPersonBody = t.Object({
 
 export const connectionRoutes = new Elysia({ name: "connections" })
   .use(authPlugin())
-  .get("/projects/:projectId/connections", async ({ params }) => {
+  .get("/projects/:projectId/connections", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM connection WHERE project_id = ? ORDER BY id", [Number(params.projectId)],
+      `SELECT * FROM connection WHERE project_id = ? ORDER BY id${pageClause(parsePagination(query))}`,
+      [Number(params.projectId)],
     );
     return rows;
-  }, { detail: { tags: ["connections"], summary: "List connections" } })
+  }, { query: paginationQuery, detail: { tags: ["connections"], summary: "List connections" } })
   .get("/connections/:id", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM connection WHERE id = ?", [Number(params.id)]);
     if (!rows[0]) throw new NotFoundError(`connection #${params.id}`);
@@ -57,7 +61,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
       actor, entityType: "connection", action: "create", table: "connection",
       run: async (conn) => {
         const stableId = await issueProjectScopedStableId(conn, projectId, "connection");
-        const b = body as any;
+        const b = body as ConnBody;
         const [res] = await conn.query(
           `INSERT INTO connection (project_id, stable_id, name, source_endpoint_id, dest_endpoint_id, source_host, source_cidr, dest_host, dest_cidr, ports, protocol, direction, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
@@ -84,8 +88,9 @@ export const connectionRoutes = new Elysia({ name: "connections" })
           ports: "ports", protocol: "protocol", direction: "direction", notes: "notes",
         };
         const sets: string[] = []; const vals: unknown[] = [];
+        const b = body as Partial<ConnBody>;
         for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(body, k)) { sets.push(`\`${col}\` = ?`); vals.push((body as any)[k]); }
+          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
         }
         if (sets.length) await conn.query(`UPDATE connection SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
         const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM connection WHERE id = ?", [id]);
@@ -124,7 +129,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
     return withAudit({
       actor, entityType: "connection_env_overlay", action: "create", table: "connection_env_overlay",
       run: async (conn) => {
-        const b = body as any;
+        const b = body as Static<typeof overlayBody>;
         await conn.query(
           `INSERT INTO connection_env_overlay (connection_id, environment_id, source_host, source_cidr, dest_host, dest_cidr, ports, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
@@ -147,7 +152,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
     return withAudit({
       actor, entityType: "connection_person", action: "create", table: "connection_person",
       run: async (conn) => {
-        const b = body as any;
+        const b = body as Static<typeof connectionPersonBody>;
         const [res] = await conn.query(
           `INSERT INTO connection_person (connection_id, person_id, responsibility, side, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
@@ -158,10 +163,10 @@ export const connectionRoutes = new Elysia({ name: "connections" })
       },
     });
   }, { body: connectionPersonBody, detail: { tags: ["connections"], summary: "Attach a person to a connection" } })
-  .get("/connections/:id/people", async ({ params }) => {
+  .get("/connections/:id/people", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT cp.*, p.full_name, p.email FROM connection_person cp JOIN person p ON p.id = cp.person_id WHERE cp.connection_id = ?`,
+      `SELECT cp.*, p.full_name, p.email FROM connection_person cp JOIN person p ON p.id = cp.person_id WHERE cp.connection_id = ?${pageClause(parsePagination(query))}`,
       [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["connections"], summary: "List people attached to a connection" } });
+  }, { query: paginationQuery, detail: { tags: ["connections"], summary: "List people attached to a connection" } });

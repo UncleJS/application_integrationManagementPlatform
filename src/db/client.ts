@@ -12,6 +12,11 @@ const pool = mysql.createPool({
   dateStrings: false,
   decimalNumbers: true,
   connectionLimit: 20,
+  // Bound the waiter queue so a burst surfaces as a clear error rather than
+  // hanging requests indefinitely. waitForConnections=true keeps the normal
+  // queueing behaviour up to queueLimit before mysql2 throws.
+  waitForConnections: true,
+  queueLimit: 50,
   multipleStatements: false,
 });
 

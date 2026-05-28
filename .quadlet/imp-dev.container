@@ -1,7 +1,7 @@
 [Unit]
 Description=IMP dev container (api + worker + web + bootstrap + migrate)
 After=imp-pod-pod.service imp-mariadb.service imp-stub-crm.service imp-stub-billing.service
-Requires=imp-pod-pod.service imp-mariadb.service
+Requires=imp-pod-pod.service imp-mariadb.service imp-stub-crm.service imp-stub-billing.service
 
 [Container]
 Image=localhost/imp-dev:latest

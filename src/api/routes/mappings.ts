@@ -1,23 +1,26 @@
-import { Elysia, t } from "elysia";
+import { Elysia, type Static, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { authPlugin, requireRole } from "../auth.ts";
+import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { MAPPING_DIRECTION, UNIQUE_KEY_STRATEGY, UNMAPPED_POLICY } from "../../shared/enums.ts";
 
 const mappingBody = t.Object({
   entity: t.String({ minLength: 1, maxLength: 128 }),
   sourceEndpointId: t.Number(),
   targetEndpointId: t.Number(),
-  direction: t.Optional(t.Union([t.Literal("one_way"), t.Literal("two_way")])),
-  uniqueKeyStrategy: t.Optional(t.Union([t.Literal("source_field"), t.Literal("target_field"), t.Literal("xref_table"), t.Literal("composite")])),
+  direction: t.Optional(literalUnion(MAPPING_DIRECTION)),
+  uniqueKeyStrategy: t.Optional(literalUnion(UNIQUE_KEY_STRATEGY)),
   sourceUniqueField: t.Optional(t.String({ maxLength: 255 })),
   targetUniqueField: t.Optional(t.String({ maxLength: 255 })),
-  unmappedFieldPolicy: t.Optional(t.Union([t.Literal("ignore"), t.Literal("store"), t.Literal("error")])),
+  unmappedFieldPolicy: t.Optional(literalUnion(UNMAPPED_POLICY)),
   enumLookupsJson: t.Optional(t.Any()),
   notes: t.Optional(t.String()),
 });
+type MappingBody = Static<typeof mappingBody>;
 
 const fieldRuleBody = t.Object({
   ordinal: t.Optional(t.Number()),
@@ -34,12 +37,13 @@ const fieldRuleBody = t.Object({
 
 export const mappingRoutes = new Elysia({ name: "mappings" })
   .use(authPlugin())
-  .get("/projects/:projectId/mappings", async ({ params }) => {
+  .get("/projects/:projectId/mappings", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM data_mapping WHERE project_id = ? ORDER BY id", [Number(params.projectId)],
+      `SELECT * FROM data_mapping WHERE project_id = ? ORDER BY id${pageClause(parsePagination(query))}`,
+      [Number(params.projectId)],
     );
     return rows;
-  }, { detail: { tags: ["mappings"], summary: "List mappings" } })
+  }, { query: paginationQuery, detail: { tags: ["mappings"], summary: "List mappings" } })
   .get("/mappings/:id", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM data_mapping WHERE id = ?", [Number(params.id)]);
     if (!rows[0]) throw new NotFoundError(`mapping #${params.id}`);
@@ -52,7 +56,7 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
       actor, entityType: "data_mapping", action: "create", table: "data_mapping",
       run: async (conn) => {
         const stableId = await issueProjectScopedStableId(conn, projectId, "mapping");
-        const b = body as any;
+        const b = body as MappingBody;
         const enumLookups = b.enumLookupsJson != null ? JSON.stringify(b.enumLookupsJson) : null;
         const [res] = await conn.query(
           `INSERT INTO data_mapping (project_id, stable_id, entity, source_endpoint_id, target_endpoint_id, direction, unique_key_strategy, source_unique_field, target_unique_field, unmapped_field_policy, enum_lookups_json, notes, created_at_UTC, updated_at_UTC)
@@ -80,11 +84,12 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
           unmappedFieldPolicy: "unmapped_field_policy", notes: "notes",
         };
         const sets: string[] = []; const vals: unknown[] = [];
+        const b = body as Partial<MappingBody>;
         for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(body, k)) { sets.push(`\`${col}\` = ?`); vals.push((body as any)[k]); }
+          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
         }
-        if (Object.prototype.hasOwnProperty.call(body, "enumLookupsJson")) {
-          sets.push("`enum_lookups_json` = ?"); vals.push(JSON.stringify((body as any).enumLookupsJson));
+        if (Object.prototype.hasOwnProperty.call(b, "enumLookupsJson")) {
+          sets.push("`enum_lookups_json` = ?"); vals.push(JSON.stringify(b.enumLookupsJson));
         }
         if (sets.length) await conn.query(`UPDATE data_mapping SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
         const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM data_mapping WHERE id = ?", [id]);
@@ -117,19 +122,20 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
       },
     });
   }, { detail: { tags: ["mappings"], summary: "Restore mapping" } })
-  .get("/mappings/:id/field-rules", async ({ params }) => {
+  .get("/mappings/:id/field-rules", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM field_rule WHERE mapping_id = ? ORDER BY ordinal, id", [Number(params.id)],
+      `SELECT * FROM field_rule WHERE mapping_id = ? ORDER BY ordinal, id${pageClause(parsePagination(query))}`,
+      [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["field-rules"], summary: "List field rules of a mapping" } })
+  }, { query: paginationQuery, detail: { tags: ["field-rules"], summary: "List field rules of a mapping" } })
   .post("/mappings/:id/field-rules", async ({ params, body, actor }) => {
     requireRole(actor, "admin", "editor");
     const mappingId = Number(params.id);
     return withAudit({
       actor, entityType: "field_rule", action: "create", table: "field_rule",
       run: async (conn) => {
-        const b = body as any;
+        const b = body as Static<typeof fieldRuleBody>;
         const args = b.transformArgs != null ? JSON.stringify(b.transformArgs) : null;
         const [res] = await conn.query(
           `INSERT INTO field_rule (mapping_id, ordinal, source_field, source_type, target_field, target_type, transform, transform_args, required, default_if_empty, notes, created_at_UTC, updated_at_UTC)
@@ -155,11 +161,12 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
           transform: "transform", required: "required", defaultIfEmpty: "default_if_empty", notes: "notes",
         };
         const sets: string[] = []; const vals: unknown[] = [];
+        const b = body as Partial<Static<typeof fieldRuleBody>>;
         for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(body, k)) { sets.push(`\`${col}\` = ?`); vals.push((body as any)[k]); }
+          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
         }
-        if (Object.prototype.hasOwnProperty.call(body, "transformArgs")) {
-          sets.push("`transform_args` = ?"); vals.push(JSON.stringify((body as any).transformArgs));
+        if (Object.prototype.hasOwnProperty.call(b, "transformArgs")) {
+          sets.push("`transform_args` = ?"); vals.push(JSON.stringify(b.transformArgs));
         }
         if (sets.length) await conn.query(`UPDATE field_rule SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
         const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM field_rule WHERE id = ?", [id]);

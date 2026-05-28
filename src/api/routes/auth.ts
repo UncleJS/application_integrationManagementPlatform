@@ -6,6 +6,8 @@ import { SESSION_COOKIE, createSession, loadActor, revokeSession } from "../../a
 import { withAudit } from "../../repo/withAudit.ts";
 import { UnauthorizedError } from "../../shared/errors.ts";
 
+const IS_PROD = process.env.IMP_NODE_ENV === "production";
+
 interface UserRow extends RowDataPacket {
   id: number;
   email: string;
@@ -40,6 +42,7 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
         httpOnly: true,
         path: "/",
         sameSite: "lax",
+        secure: IS_PROD,
         expires: expiresAtUTC,
       });
       set.status = 200;

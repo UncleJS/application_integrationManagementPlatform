@@ -120,7 +120,7 @@ export function ProjectList(): JSX.Element {
             <div className="flex items-center gap-2">
               <span>Edit project</span>
               {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
-              <span className="text-foreground/70 tabnum">#{editing.id}</span>
+              <span className="text-secondary tabnum">#{editing.id}</span>
               <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>

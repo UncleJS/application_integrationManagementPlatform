@@ -98,7 +98,7 @@ export function EntityForm({
             <Textarea value={typeof values[f.key] === "string" ? (values[f.key] as string) : JSON.stringify(values[f.key] ?? {}, null, 2)} onChange={(e) => set(f.key, e.target.value)} placeholder='{"key":"value"}' />
           )}
           {f.kind === "custom" && (f.render?.(context ?? {}) ?? null)}
-          {f.help && <span className="text-[11px] text-foreground/70">{f.help}</span>}
+          {f.help && <span className="text-[11px] text-secondary">{f.help}</span>}
         </div>
       ))}
       <div className="md:col-span-2 flex items-center justify-end gap-2">

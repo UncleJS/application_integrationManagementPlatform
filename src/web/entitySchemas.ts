@@ -5,6 +5,15 @@ import { useParams } from "react-router-dom";
 import { useFkLabel, type FkKind } from "./fk.ts";
 import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
 import { SystemSorList } from "./components/SystemSorList.tsx";
+import {
+  SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD,
+  CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
+  MAPPING_DIRECTION, UNIQUE_KEY_STRATEGY, UNMAPPED_POLICY,
+  FW_PROTOCOL, FW_STATUS,
+  CONFLICT_POLICY, FUNCTIONAL_REQ_PRIORITY,
+} from "../shared/enums.ts";
+
+const opts = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
 
 // One schema descriptor per entity. The EntityScreen component reads from this
 // list — adding a new project-scoped entity means appending one item here.
@@ -80,19 +89,12 @@ export const entityScreens: EntityScreenSchema[] = [
     ],
     fields: [
       { key: "name", label: "Name", kind: "text", required: true },
-      { key: "role", label: "Role", kind: "select", options: [
-        { value: "source", label: "Source" }, { value: "target", label: "Target" }, { value: "both", label: "Both" },
-      ] },
+      { key: "role", label: "Role", kind: "select", options: opts(SYSTEM_ROLE) },
       { key: "vendor", label: "Vendor", kind: "text" },
       { key: "product", label: "Product", kind: "text" },
       { key: "version", label: "Version", kind: "text" },
-      { key: "hosting", label: "Hosting", kind: "select", options: [
-        { value: "saas", label: "SaaS" }, { value: "on_prem", label: "On-prem" }, { value: "private_cloud", label: "Private cloud" }, { value: "hybrid", label: "Hybrid" },
-      ] },
-      { key: "authMethod", label: "Auth method", kind: "select", options: [
-        { value: "api_key", label: "API key" }, { value: "oauth2", label: "OAuth2" }, { value: "basic", label: "Basic" },
-        { value: "mtls", label: "mTLS" }, { value: "saml", label: "SAML" }, { value: "token", label: "Token" }, { value: "none", label: "None" },
-      ] },
+      { key: "hosting", label: "Hosting", kind: "select", options: opts(SYSTEM_HOSTING) },
+      { key: "authMethod", label: "Auth method", kind: "select", options: opts(SYSTEM_AUTH_METHOD) },
       { key: "baseUrl", label: "Base URL", kind: "text" },
       { key: "apiDocUrl", label: "API doc URL", kind: "text" },
       { key: "sandboxAvailable", label: "Sandbox available", kind: "boolean" },
@@ -131,8 +133,8 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "sourceEndpointId", label: "Source endpoint", kind: "fk", fkKind: "endpoint", required: true },
       { key: "destEndpointId", label: "Dest endpoint", kind: "fk", fkKind: "endpoint", required: true },
       { key: "ports", label: "Ports", kind: "text" },
-      { key: "protocol", label: "Protocol", kind: "select", options: ["tcp","udp","http","https","grpc","amqp","sftp","custom"].map((v) => ({ value: v, label: v })) },
-      { key: "direction", label: "Direction", kind: "select", required: true, options: [{ value: "outbound", label: "Outbound" }, { value: "inbound", label: "Inbound" }] },
+      { key: "protocol", label: "Protocol", kind: "select", options: opts(CONNECTION_PROTOCOL) },
+      { key: "direction", label: "Direction", kind: "select", required: true, options: opts(CONNECTION_DIRECTION) },
       { key: "sourceHost", label: "Source host", kind: "text" },
       { key: "destHost", label: "Dest host", kind: "text" },
       { key: "notes", label: "Notes", kind: "textarea" },
@@ -156,11 +158,11 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "entity", label: "Entity", kind: "text", required: true },
       { key: "sourceEndpointId", label: "Source endpoint", kind: "fk", fkKind: "endpoint", required: true },
       { key: "targetEndpointId", label: "Target endpoint", kind: "fk", fkKind: "endpoint", required: true },
-      { key: "direction", label: "Direction", kind: "select", options: [{ value: "one_way", label: "One-way" }, { value: "two_way", label: "Two-way" }] },
-      { key: "uniqueKeyStrategy", label: "Match strategy", kind: "select", options: ["source_field","target_field","xref_table","composite"].map((v) => ({ value: v, label: v })) },
+      { key: "direction", label: "Direction", kind: "select", options: opts(MAPPING_DIRECTION) },
+      { key: "uniqueKeyStrategy", label: "Match strategy", kind: "select", options: opts(UNIQUE_KEY_STRATEGY) },
       { key: "sourceUniqueField", label: "Source unique field", kind: "text" },
       { key: "targetUniqueField", label: "Target unique field", kind: "text" },
-      { key: "unmappedFieldPolicy", label: "Unmapped policy", kind: "select", options: ["ignore","store","error"].map((v) => ({ value: v, label: v })) },
+      { key: "unmappedFieldPolicy", label: "Unmapped policy", kind: "select", options: opts(UNMAPPED_POLICY) },
       { key: "enumLookupsJson", label: "Enum lookups (JSON)", kind: "json", help: 'e.g. {"status":{"A":"active","I":"inactive"}}' },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
@@ -185,10 +187,10 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "destHost", label: "Dest host", kind: "text" },
       { key: "destCidr", label: "Dest CIDR", kind: "text" },
       { key: "ports", label: "Ports", kind: "text" },
-      { key: "protocol", label: "Protocol", kind: "select", options: ["tcp","udp","any"].map((v) => ({ value: v, label: v })) },
+      { key: "protocol", label: "Protocol", kind: "select", options: opts(FW_PROTOCOL) },
       { key: "device", label: "Device / firewall / SG", kind: "text" },
       { key: "changeRef", label: "Change ticket ref", kind: "text" },
-      { key: "status", label: "Status", kind: "select", options: ["requested","open","verified"].map((v) => ({ value: v, label: v })) },
+      { key: "status", label: "Status", kind: "select", options: opts(FW_STATUS) },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
   },
@@ -229,9 +231,7 @@ export const entityScreens: EntityScreenSchema[] = [
     fields: [
       { key: "entity", label: "Entity", kind: "text", required: true },
       { key: "systemId", label: "System (SoR)", kind: "fk", fkKind: "system", required: true },
-      { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: [
-        "source_wins","target_wins","last_write_wins","field_merge","manual_queue",
-      ].map((v) => ({ value: v, label: v })) },
+      { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: opts(CONFLICT_POLICY) },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
   },
@@ -266,7 +266,7 @@ export const entityScreens: EntityScreenSchema[] = [
     fields: [
       { key: "stableId", label: "Stable ID (e.g. FR-01)", kind: "text" },
       { key: "statement", label: "Statement", kind: "textarea", required: true },
-      { key: "priority", label: "Priority", kind: "select", options: ["must","should","could","wont"].map((v) => ({ value: v, label: v })) },
+      { key: "priority", label: "Priority", kind: "select", options: opts(FUNCTIONAL_REQ_PRIORITY) },
       { key: "acceptance", label: "Acceptance criteria", kind: "textarea" },
     ],
   },
@@ -290,9 +290,7 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "stableId", label: "Stable ID (e.g. BR-01)", kind: "text" },
       { key: "rule", label: "Rule", kind: "textarea", required: true },
       { key: "appliesTo", label: "Applies to entity", kind: "text" },
-      { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: [
-        "source_wins","target_wins","last_write_wins","field_merge","manual_queue",
-      ].map((v) => ({ value: v, label: v })) },
+      { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: opts(CONFLICT_POLICY) },
     ],
   },
 ];

@@ -1,0 +1,55 @@
+// Single source of truth for the small enums that appear in BOTH the backend
+// validation schemas (Elysia t.Union(t.Literal(...))) AND the frontend form
+// option lists. Anything added here must be reflected by adding rows to the
+// matching DB column type/check — the DB remains the ultimate constraint.
+
+export const SYSTEM_ROLE = ["source", "target", "both"] as const;
+export type SystemRole = (typeof SYSTEM_ROLE)[number];
+
+export const SYSTEM_HOSTING = ["saas", "on_prem", "private_cloud", "hybrid"] as const;
+export type SystemHosting = (typeof SYSTEM_HOSTING)[number];
+
+export const SYSTEM_AUTH_METHOD = ["api_key", "oauth2", "basic", "mtls", "saml", "token", "none"] as const;
+export type SystemAuthMethod = (typeof SYSTEM_AUTH_METHOD)[number];
+
+export const ENDPOINT_MECHANISM = ["rest", "soap", "graphql", "webhook", "file_sftp", "message_queue", "db"] as const;
+export type EndpointMechanism = (typeof ENDPOINT_MECHANISM)[number];
+
+export const ENDPOINT_PAGINATION_MODEL = ["none", "offset", "cursor", "token", "link_header"] as const;
+export type EndpointPaginationModel = (typeof ENDPOINT_PAGINATION_MODEL)[number];
+
+export const CONNECTION_PROTOCOL = ["tcp", "udp", "http", "https", "grpc", "amqp", "sftp", "custom"] as const;
+export type ConnectionProtocol = (typeof CONNECTION_PROTOCOL)[number];
+
+export const CONNECTION_DIRECTION = ["outbound", "inbound"] as const;
+export type ConnectionDirection = (typeof CONNECTION_DIRECTION)[number];
+
+export const FW_PROTOCOL = ["tcp", "udp", "any"] as const;
+export type FwProtocol = (typeof FW_PROTOCOL)[number];
+
+export const FW_STATUS = ["requested", "open", "verified"] as const;
+export type FwStatus = (typeof FW_STATUS)[number];
+
+export const MAPPING_DIRECTION = ["one_way", "two_way"] as const;
+export type MappingDirection = (typeof MAPPING_DIRECTION)[number];
+
+export const UNIQUE_KEY_STRATEGY = ["source_field", "target_field", "xref_table", "composite"] as const;
+export type UniqueKeyStrategy = (typeof UNIQUE_KEY_STRATEGY)[number];
+
+export const UNMAPPED_POLICY = ["ignore", "store", "error"] as const;
+export type UnmappedPolicy = (typeof UNMAPPED_POLICY)[number];
+
+export const FLOW_DIRECTION = ["a_to_b", "b_to_a", "bidirectional"] as const;
+export type FlowDirection = (typeof FLOW_DIRECTION)[number];
+
+export const FLOW_TRIGGER_TYPE = ["schedule", "webhook", "poll", "on_demand"] as const;
+export type FlowTriggerType = (typeof FLOW_TRIGGER_TYPE)[number];
+
+export const CONFLICT_POLICY = ["source_wins", "target_wins", "last_write_wins", "field_merge", "manual_queue"] as const;
+export type ConflictPolicy = (typeof CONFLICT_POLICY)[number];
+
+export const FUNCTIONAL_REQ_PRIORITY = ["must", "should", "could", "wont"] as const;
+export type FunctionalReqPriority = (typeof FUNCTIONAL_REQ_PRIORITY)[number];
+
+export const PROJECT_STATUS = ["draft", "in_review", "approved"] as const;
+export type ProjectStatus = (typeof PROJECT_STATUS)[number];

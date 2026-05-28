@@ -1,19 +1,22 @@
-import { Elysia, t } from "elysia";
+import { Elysia, type Static, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectStableId } from "../../repo/ids.ts";
 import { authPlugin, requireRole } from "../auth.ts";
+import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { PROJECT_STATUS } from "../../shared/enums.ts";
 
 const projectBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
-  status: t.Optional(t.Union([t.Literal("draft"), t.Literal("in_review"), t.Literal("approved")])),
+  status: t.Optional(literalUnion(PROJECT_STATUS)),
   problemStatement: t.Optional(t.String()),
   desiredOutcome: t.Optional(t.String()),
   scope: t.Optional(t.String()),
   outOfScope: t.Optional(t.String()),
 });
+type ProjectBody = Static<typeof projectBody>;
 
 const DEFAULT_ENVS = [
   { code: "DEV", name: "Development", ordinal: 1 },
@@ -24,15 +27,16 @@ const DEFAULT_ENVS = [
 
 export const projectRoutes = new Elysia({ name: "projects" })
   .use(authPlugin())
-  .get("/projects", async () => {
+  .get("/projects", async ({ query }) => {
     // Return ALL rows including archived; the UI filters by default. Lets
     // the same list endpoint feed both an "active" view and an
     // "include archived" toggle without a query-param dance.
+    const page = parsePagination(query);
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM project ORDER BY id DESC LIMIT 1000`,
+      `SELECT * FROM project ORDER BY id DESC${pageClause(page)}`,
     );
     return rows;
-  }, { detail: { tags: ["projects"], summary: "List projects (including archived)" } })
+  }, { query: paginationQuery, detail: { tags: ["projects"], summary: "List projects (including archived)" } })
   .get("/projects/:projectId", async ({ params }) => {
     const id = Number(params.projectId);
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM project WHERE id = ?", [id]);
@@ -42,6 +46,7 @@ export const projectRoutes = new Elysia({ name: "projects" })
   }, { detail: { tags: ["projects"], summary: "Get project" } })
   .post("/projects", async ({ body, actor }) => {
     requireRole(actor, "admin", "editor");
+    const b = body as ProjectBody;
     return withAudit({
       actor, entityType: "project", action: "create", table: "project",
       run: async (conn) => {
@@ -51,12 +56,12 @@ export const projectRoutes = new Elysia({ name: "projects" })
            VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [
             stableId,
-            (body as any).name,
-            (body as any).status ?? "draft",
-            (body as any).problemStatement ?? null,
-            (body as any).desiredOutcome ?? null,
-            (body as any).scope ?? null,
-            (body as any).outOfScope ?? null,
+            b.name,
+            b.status ?? "draft",
+            b.problemStatement ?? null,
+            b.desiredOutcome ?? null,
+            b.scope ?? null,
+            b.outOfScope ?? null,
           ],
         ) as any;
         const projectId = res.insertId as number;
@@ -83,7 +88,7 @@ export const projectRoutes = new Elysia({ name: "projects" })
       actor, entityType: "project", entityId: id, action: "update", table: "project",
       run: async (conn) => {
         const set: Record<string, unknown> = {};
-        const b = body as any;
+        const b = body as Partial<ProjectBody>;
         if (b.name != null) set["name"] = b.name;
         if (b.status != null) set["status"] = b.status;
         if (b.problemStatement !== undefined) set["problem_statement"] = b.problemStatement;

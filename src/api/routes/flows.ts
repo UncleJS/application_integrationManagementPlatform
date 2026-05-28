@@ -1,15 +1,17 @@
-import { Elysia, t } from "elysia";
+import { Elysia, type Static, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { authPlugin, requireRole } from "../auth.ts";
+import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
 
 const flowBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
-  direction: t.Optional(t.Union([t.Literal("a_to_b"), t.Literal("b_to_a"), t.Literal("bidirectional")])),
-  triggerType: t.Union([t.Literal("schedule"), t.Literal("webhook"), t.Literal("poll"), t.Literal("on_demand")]),
+  direction: t.Optional(literalUnion(FLOW_DIRECTION)),
+  triggerType: literalUnion(FLOW_TRIGGER_TYPE),
   triggerCron: t.Optional(t.String({ maxLength: 64 })),
   triggerEndpointId: t.Optional(t.Number()),
   operationTypes: t.Optional(t.String({ maxLength: 64 })),
@@ -18,17 +20,19 @@ const flowBody = t.Object({
   orderingNotes: t.Optional(t.String()),
   notes: t.Optional(t.String()),
 });
+type FlowBody = Static<typeof flowBody>;
 
 const linkBody = t.Object({ id: t.Number(), ordinal: t.Optional(t.Number()) });
 
 export const flowRoutes = new Elysia({ name: "flows" })
   .use(authPlugin())
-  .get("/projects/:projectId/flows", async ({ params }) => {
+  .get("/projects/:projectId/flows", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM flow WHERE project_id = ? ORDER BY id", [Number(params.projectId)],
+      `SELECT * FROM flow WHERE project_id = ? ORDER BY id${pageClause(parsePagination(query))}`,
+      [Number(params.projectId)],
     );
     return rows;
-  }, { detail: { tags: ["flows"], summary: "List flows" } })
+  }, { query: paginationQuery, detail: { tags: ["flows"], summary: "List flows" } })
   .get("/flows/:id", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM flow WHERE id = ?", [Number(params.id)]);
     if (!rows[0]) throw new NotFoundError(`flow #${params.id}`);
@@ -41,7 +45,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
       actor, entityType: "flow", action: "create", table: "flow",
       run: async (conn) => {
         const stableId = await issueProjectScopedStableId(conn, projectId, "flow");
-        const b = body as any;
+        const b = body as FlowBody;
         const [res] = await conn.query(
           `INSERT INTO flow (project_id, stable_id, name, direction, trigger_type, trigger_cron, trigger_endpoint_id, operation_types, delete_propagation, expected_volume, ordering_notes, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
@@ -68,8 +72,9 @@ export const flowRoutes = new Elysia({ name: "flows" })
           expectedVolume: "expected_volume", orderingNotes: "ordering_notes", notes: "notes",
         };
         const sets: string[] = []; const vals: unknown[] = [];
+        const b = body as Partial<FlowBody>;
         for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(body, k)) { sets.push(`\`${col}\` = ?`); vals.push((body as any)[k]); }
+          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
         }
         if (sets.length) await conn.query(`UPDATE flow SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
         const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM flow WHERE id = ?", [id]);
@@ -103,20 +108,20 @@ export const flowRoutes = new Elysia({ name: "flows" })
     });
   }, { detail: { tags: ["flows"], summary: "Restore flow" } })
   // ── link tables ─────────────────────────────────────────────────────────
-  .get("/flows/:id/connections", async ({ params }) => {
+  .get("/flows/:id/connections", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT fc.*, c.stable_id, c.name FROM flow_connection fc JOIN connection c ON c.id = fc.connection_id WHERE fc.flow_id = ? AND fc.archived_at_UTC IS NULL ORDER BY fc.ordinal`,
+      `SELECT fc.*, c.stable_id, c.name FROM flow_connection fc JOIN connection c ON c.id = fc.connection_id WHERE fc.flow_id = ? AND fc.archived_at_UTC IS NULL ORDER BY fc.ordinal${pageClause(parsePagination(query))}`,
       [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["flows"], summary: "List connections used by flow" } })
+  }, { query: paginationQuery, detail: { tags: ["flows"], summary: "List connections used by flow" } })
   .post("/flows/:id/connections", async ({ params, body, actor }) => {
     requireRole(actor, "admin", "editor");
     const flowId = Number(params.id);
     return withAudit({
       actor, entityType: "flow_connection", action: "create", table: "flow_connection",
       run: async (conn) => {
-        const b = body as any;
+        const b = body as Static<typeof linkBody>;
         await conn.query(
           `INSERT INTO flow_connection (flow_id, connection_id, ordinal, created_at_UTC) VALUES (?, ?, ?, UTC_TIMESTAMP(6))
            ON DUPLICATE KEY UPDATE ordinal = VALUES(ordinal), archived_at_UTC = NULL`,
@@ -127,20 +132,20 @@ export const flowRoutes = new Elysia({ name: "flows" })
       },
     });
   }, { body: linkBody, detail: { tags: ["flows"], summary: "Link a connection to a flow" } })
-  .get("/flows/:id/mappings", async ({ params }) => {
+  .get("/flows/:id/mappings", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT fm.*, m.stable_id, m.entity FROM flow_mapping fm JOIN data_mapping m ON m.id = fm.mapping_id WHERE fm.flow_id = ? AND fm.archived_at_UTC IS NULL ORDER BY fm.ordinal`,
+      `SELECT fm.*, m.stable_id, m.entity FROM flow_mapping fm JOIN data_mapping m ON m.id = fm.mapping_id WHERE fm.flow_id = ? AND fm.archived_at_UTC IS NULL ORDER BY fm.ordinal${pageClause(parsePagination(query))}`,
       [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["flows"], summary: "List mappings used by flow" } })
+  }, { query: paginationQuery, detail: { tags: ["flows"], summary: "List mappings used by flow" } })
   .post("/flows/:id/mappings", async ({ params, body, actor }) => {
     requireRole(actor, "admin", "editor");
     const flowId = Number(params.id);
     return withAudit({
       actor, entityType: "flow_mapping", action: "create", table: "flow_mapping",
       run: async (conn) => {
-        const b = body as any;
+        const b = body as Static<typeof linkBody>;
         await conn.query(
           `INSERT INTO flow_mapping (flow_id, mapping_id, ordinal, created_at_UTC) VALUES (?, ?, ?, UTC_TIMESTAMP(6))
            ON DUPLICATE KEY UPDATE ordinal = VALUES(ordinal), archived_at_UTC = NULL`,

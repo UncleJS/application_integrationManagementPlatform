@@ -5,6 +5,7 @@ import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { enqueueFlow, runFlowInline } from "../../engine/lifecycle.ts";
 import { authPlugin } from "../auth.ts";
+import { paginationQuery, parsePagination, pageClause } from "../pagination.ts";
 
 export const runRoutes = new Elysia({ name: "run" })
   .use(authPlugin())
@@ -33,21 +34,23 @@ export const runRoutes = new Elysia({ name: "run" })
     }
     return { jobId: job.id, queued: true };
   }, { query: t.Object({ env: t.Optional(t.String()), inline: t.Optional(t.String()) }), detail: { tags: ["run"], summary: "Trigger a flow run; ?inline=true runs synchronously (for tests / on-demand)" } })
-  .get("/flows/:id/runs", async ({ params }) => {
+  .get("/flows/:id/runs", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM flow_run WHERE flow_id = ? ORDER BY started_at_UTC DESC LIMIT 50", [Number(params.id)],
+      `SELECT * FROM flow_run WHERE flow_id = ? ORDER BY started_at_UTC DESC${pageClause(parsePagination(query, { default: 50, max: 500 }))}`,
+      [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["run"], summary: "List recent runs for a flow" } })
+  }, { query: paginationQuery, detail: { tags: ["run"], summary: "List recent runs for a flow" } })
   .get("/flow-runs/:id", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM flow_run WHERE id = ?", [Number(params.id)]);
     if (!rows[0]) throw new NotFoundError(`flow_run #${params.id}`);
     const [steps] = await rawPool.query<RowDataPacket[]>("SELECT * FROM flow_run_step WHERE flow_run_id = ? ORDER BY ordinal", [Number(params.id)]);
     return { ...rows[0], steps };
   }, { detail: { tags: ["run"], summary: "Get a flow run with its steps" } })
-  .get("/flow-runs/:id/records", async ({ params }) => {
+  .get("/flow-runs/:id/records", async ({ params, query }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT * FROM record_sync_log WHERE flow_run_id = ? ORDER BY id DESC LIMIT 1000", [Number(params.id)],
+      `SELECT * FROM record_sync_log WHERE flow_run_id = ? ORDER BY id DESC${pageClause(parsePagination(query, { default: 1000, max: 10000 }))}`,
+      [Number(params.id)],
     );
     return rows;
-  }, { detail: { tags: ["run"], summary: "List record_sync_log rows for a flow run" } });
+  }, { query: paginationQuery, detail: { tags: ["run"], summary: "List record_sync_log rows for a flow run" } });

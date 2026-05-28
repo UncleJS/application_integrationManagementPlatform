@@ -71,6 +71,30 @@ export const firewallRoutes = new Elysia({ name: "firewall" })
       },
     });
   }, { body: t.Partial(fwBody), detail: { tags: ["firewall"], summary: "Update firewall rule" } })
+  .post("/firewall-rules/:id/archive", async ({ params, actor }) => {
+    requireRole(actor, "admin", "editor");
+    const id = Number(params.id);
+    return withAudit({
+      actor, entityType: "firewall_rule", entityId: id, action: "archive", table: "firewall_rule",
+      run: async (conn) => {
+        await conn.query("UPDATE firewall_rule SET archived_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [id]);
+        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM firewall_rule WHERE id = ?", [id]);
+        return out[0];
+      },
+    });
+  }, { detail: { tags: ["firewall"], summary: "Archive firewall rule" } })
+  .post("/firewall-rules/:id/restore", async ({ params, actor }) => {
+    requireRole(actor, "admin", "editor");
+    const id = Number(params.id);
+    return withAudit({
+      actor, entityType: "firewall_rule", entityId: id, action: "restore", table: "firewall_rule",
+      run: async (conn) => {
+        await conn.query("UPDATE firewall_rule SET archived_at_UTC = NULL WHERE id = ?", [id]);
+        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM firewall_rule WHERE id = ?", [id]);
+        return out[0];
+      },
+    });
+  }, { detail: { tags: ["firewall"], summary: "Restore firewall rule" } })
   .post("/firewall-rules/:id/connections", async ({ params, body, actor }) => {
     requireRole(actor, "admin", "editor");
     const fwId = Number(params.id);

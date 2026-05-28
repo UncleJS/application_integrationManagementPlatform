@@ -1,34 +1,103 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api.ts";
-import { Button, Card, CardBody, ErrorBox, ScreenHeader } from "../components/ui.tsx";
-import { EntityTable } from "../components/EntityTable.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
+import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm } from "../components/EntityForm.tsx";
 import type { EntityScreenSchema } from "../entitySchemas.ts";
+import { rowToFormValues } from "../rowMap.ts";
+
+// Generic entity screen — list + create + edit + archive + restore + show-
+// archived toggle. Used for every project-scoped entity registered in
+// entitySchemas.ts. Per-entity DELETE buttons are intentionally absent: the
+// global standard is archive-only.
 
 export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.Element {
   const { projectId } = useParams();
   const [rows, setRows] = useState<any[] | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<any | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+
+  const itemBase = (id: number) =>
+    schema.itemUrl ? schema.itemUrl(projectId!, id) : `${schema.createUrl(projectId!)}/${id}`;
 
   async function load() {
     setErr(null);
     try { setRows(await api.get<any[]>(schema.listUrl(projectId!))); }
     catch (e) { setErr((e as Error).message); }
   }
-  useEffect(() => { load(); }, [projectId, schema.path]);
+  useEffect(() => { load(); setCreating(false); setEditing(null); }, [projectId, schema.path]);
+
+  async function onArchive(id: number) {
+    setBusy(id); setErr(null);
+    try { await api.post(`${itemBase(id)}/archive`); await load(); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(null); }
+  }
+  async function onRestore(id: number) {
+    setBusy(id); setErr(null);
+    try { await api.post(`${itemBase(id)}/restore`); await load(); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(null); }
+  }
+
+  const visibleRows = useMemo(() => {
+    if (!rows) return [];
+    return showArchived ? rows : rows.filter((r) => r.archived_at_UTC == null);
+  }, [rows, showArchived]);
+
+  const archivedCount = rows?.filter((r) => r.archived_at_UTC != null).length ?? 0;
+
+  const actionColumn: ColumnDef = {
+    key: "_actions", label: "",
+    render: (r) => {
+      const archived = r.archived_at_UTC != null;
+      const working = busy === r.id;
+      return (
+        <div className="flex items-center justify-end gap-1">
+          {!archived && (
+            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); setEditing(r); setCreating(false); }}>
+              Edit
+            </Button>
+          )}
+          {archived ? (
+            <Button variant="secondary" disabled={working} onClick={(e) => { e.stopPropagation(); onRestore(r.id); }}>
+              {working ? "…" : "Restore"}
+            </Button>
+          ) : (
+            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); onArchive(r.id); }}>
+              {working ? "…" : "Archive"}
+            </Button>
+          )}
+        </div>
+      );
+    },
+  };
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title={schema.label} subtitle={`/${schema.path}`}
-        actions={<Button onClick={() => setCreating((c) => !c)}>{creating ? "Cancel" : "New"}</Button>} />
+      <ScreenHeader title={schema.label} subtitle={`/${schema.path}`} actions={
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1 text-xs text-foreground">
+            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+            Show archived
+            {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
+          </label>
+          <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>{creating ? "Cancel" : "New"}</Button>
+        </div>
+      } />
       {err && <ErrorBox>{err}</ErrorBox>}
+
       {creating && (
         <Card>
+          <CardHeader>New {schema.label.replace(/s$/, "")}</CardHeader>
           <CardBody>
             <EntityForm
               fields={schema.fields}
+              submitLabel="Create"
               onSubmit={async (vals) => {
                 await api.post(schema.createUrl(projectId!), vals as any);
                 setCreating(false);
@@ -38,7 +107,38 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
           </CardBody>
         </Card>
       )}
-      <EntityTable rows={rows ?? []} columns={schema.columns} />
+
+      {editing && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <span>Edit {schema.label.replace(/s$/, "")}</span>
+              {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
+              <span className="text-foreground/70 tabnum">#{editing.id}</span>
+              <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
+            </div>
+          </CardHeader>
+          <CardBody>
+            <EntityForm
+              fields={schema.fields}
+              initial={rowToFormValues(editing, schema.fields)}
+              submitLabel="Save changes"
+              onSubmit={async (vals) => {
+                await api.patch(itemBase(editing.id), vals as any);
+                setEditing(null);
+                await load();
+              }}
+            />
+          </CardBody>
+        </Card>
+      )}
+
+      <EntityTable
+        rows={visibleRows}
+        columns={[...schema.columns, actionColumn]}
+        onRow={(r) => { if (r.archived_at_UTC == null) { setEditing(r); setCreating(false); } }}
+        emptyText={showArchived ? "No rows." : "No active rows. Toggle 'Show archived' to see archived items."}
+      />
     </div>
   );
 }

@@ -9,9 +9,16 @@ export interface EntityScreenSchema {
   label: string;                                  // nav label
   listUrl: (projectId: string) => string;         // GET list
   createUrl: (projectId: string) => string;       // POST create
+  itemUrl?: (projectId: string, id: number) => string;
+  //   PATCH / archive / restore base. Defaults to `${createUrl(p)}/${id}`.
+  //   Override for entities whose item routes live at /api/v1/<entity>/:id
+  //   instead of under /projects/:projectId/<entity>/:id.
   columns: ColumnDef[];
   fields: FieldDef[];
 }
+
+const projScopedItem = (path: string) =>
+  (p: string, id: number) => `/api/v1/${path}/${id}`;
 
 const idCol = { key: "stable_id", label: "ID", className: "tabnum" };
 const createdCol = { key: "created_at_UTC", label: "Created" };
@@ -43,6 +50,7 @@ export const entityScreens: EntityScreenSchema[] = [
     path: "systems", label: "Systems",
     listUrl: (p) => `/api/v1/projects/${p}/systems`,
     createUrl: (p) => `/api/v1/projects/${p}/systems`,
+    itemUrl: projScopedItem("systems"),
     columns: [
       idCol,
       { key: "name", label: "Name" },
@@ -78,6 +86,7 @@ export const entityScreens: EntityScreenSchema[] = [
     path: "connections", label: "Connections",
     listUrl: (p) => `/api/v1/projects/${p}/connections`,
     createUrl: (p) => `/api/v1/projects/${p}/connections`,
+    itemUrl: projScopedItem("connections"),
     columns: [
       idCol,
       { key: "name", label: "Name" },
@@ -104,6 +113,7 @@ export const entityScreens: EntityScreenSchema[] = [
     path: "mappings", label: "Mappings",
     listUrl: (p) => `/api/v1/projects/${p}/mappings`,
     createUrl: (p) => `/api/v1/projects/${p}/mappings`,
+    itemUrl: projScopedItem("mappings"),
     columns: [
       idCol,
       { key: "entity", label: "Entity" },
@@ -130,6 +140,7 @@ export const entityScreens: EntityScreenSchema[] = [
     path: "firewall-rules", label: "Firewall",
     listUrl: (p) => `/api/v1/projects/${p}/firewall-rules`,
     createUrl: (p) => `/api/v1/projects/${p}/firewall-rules`,
+    itemUrl: projScopedItem("firewall-rules"),
     columns: [
       idCol,
       { key: "source_host", label: "Source" },

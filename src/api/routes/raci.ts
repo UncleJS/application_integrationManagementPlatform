@@ -56,4 +56,16 @@ export const raciRoutes = new Elysia({ name: "raci" })
         return out[0];
       },
     });
-  }, { detail: { tags: ["raci"], summary: "Archive RACI assignment" } });
+  }, { detail: { tags: ["raci"], summary: "Archive RACI assignment" } })
+  .post("/raci/:id/restore", async ({ params, actor }) => {
+    requireRole(actor, "admin", "editor");
+    const id = Number(params.id);
+    return withAudit({
+      actor, entityType: "raci_assignment", entityId: id, action: "restore", table: "raci_assignment",
+      run: async (conn) => {
+        await conn.query("UPDATE raci_assignment SET archived_at_UTC = NULL WHERE id = ?", [id]);
+        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM raci_assignment WHERE id = ?", [id]);
+        return out[0];
+      },
+    });
+  }, { detail: { tags: ["raci"], summary: "Restore RACI assignment" } });

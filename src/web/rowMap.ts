@@ -1,0 +1,24 @@
+// Form field keys are camelCase (matching the API body). DB rows come back
+// snake_case. These helpers translate row → initial form values without each
+// entity having to declare an explicit mapping.
+
+import type { FieldDef } from "./components/EntityForm.tsx";
+
+export function camelToSnake(s: string): string {
+  return s.replace(/[A-Z]/g, (m) => "_" + m.toLowerCase());
+}
+
+export function rowToFormValues(row: Record<string, any>, fields: FieldDef[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) {
+    const snake = camelToSnake(f.key);
+    let v = row[snake];
+    if (v === undefined) v = row[f.key];
+    if (f.kind === "boolean") v = !!v;
+    if (f.kind === "number" && v == null) v = "";
+    if (f.kind === "json" && v != null && typeof v !== "string") v = JSON.stringify(v, null, 2);
+    if (v == null) v = "";
+    out[f.key] = v;
+  }
+  return out;
+}

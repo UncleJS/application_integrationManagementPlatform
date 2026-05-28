@@ -24,11 +24,14 @@ const DEFAULT_ENVS = [
 
 export const projectRoutes = new Elysia({ name: "projects" })
   .get("/projects", async () => {
+    // Return ALL rows including archived; the UI filters by default. Lets
+    // the same list endpoint feed both an "active" view and an
+    // "include archived" toggle without a query-param dance.
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM project WHERE archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1000`,
+      `SELECT * FROM project ORDER BY id DESC LIMIT 1000`,
     );
     return rows;
-  }, { detail: { tags: ["projects"], summary: "List projects" } })
+  }, { detail: { tags: ["projects"], summary: "List projects (including archived)" } })
   .get("/projects/:projectId", async ({ params }) => {
     const id = Number(params.projectId);
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM project WHERE id = ?", [id]);

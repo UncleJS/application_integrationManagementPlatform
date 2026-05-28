@@ -29,21 +29,23 @@ export async function buildTransformForMapping(mappingId: number): Promise<Built
   const [mRows] = await rawPool.query<RowDataPacket[]>(
     "SELECT id, entity, unmapped_field_policy, enum_lookups_json FROM data_mapping WHERE id = ?", [mappingId],
   );
-  const meta = mRows[0] as MappingMeta | undefined;
-  if (!meta) throw new Error(`mapping #${mappingId} not found`);
+  const metaMaybe = mRows[0] as MappingMeta | undefined;
+  if (!metaMaybe) throw new Error(`mapping #${mappingId} not found`);
+  const meta: MappingMeta = metaMaybe;
   const [rRows] = await rawPool.query<RowDataPacket[]>(
     `SELECT source_field, source_type, target_field, target_type, transform, transform_args, required, default_if_empty
        FROM field_rule WHERE mapping_id = ? AND archived_at_UTC IS NULL ORDER BY ordinal, id`, [mappingId],
   );
   // mysql2 returns JSON columns as strings; parse before use. The same for
   // each rule's transform_args.
-  const enumLookups = parseJsonIfString(meta.enum_lookups_json) ?? {};
+  const enumLookups: Record<string, Record<string, unknown>> =
+    parseJsonIfString<Record<string, Record<string, unknown>>>(meta.enum_lookups_json) ?? {};
   const rules = (rRows as unknown as FieldRule[]).map((r) => ({
     ...r,
     transform_args: parseJsonIfString(r.transform_args),
   }));
 
-  function transformValue(rule: FieldRule, raw: unknown): unknown {
+  function transformValue(this: { source?: Record<string, unknown> } | undefined, rule: FieldRule, raw: unknown): unknown {
     let v: unknown = raw;
     if ((v === undefined || v === null || v === "") && rule.default_if_empty != null) {
       v = rule.default_if_empty;

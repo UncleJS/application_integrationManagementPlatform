@@ -97,6 +97,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
           <CardBody>
             <EntityForm
               fields={schema.fields}
+              context={{ projectId }}
               submitLabel="Create"
               onSubmit={async (vals) => {
                 await api.post(schema.createUrl(projectId!), vals as any);
@@ -121,6 +122,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
           <CardBody>
             <EntityForm
               fields={schema.fields}
+              context={{ projectId }}
               initial={rowToFormValues(editing, schema.fields)}
               submitLabel="Save changes"
               onSubmit={async (vals) => {

@@ -4,8 +4,10 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { reprocessDeadLetter } from "../../engine/lifecycle.ts";
+import { authPlugin } from "../auth.ts";
 
 export const deadLetterRoutes = new Elysia({ name: "dead-letter" })
+  .use(authPlugin())
   .get("/projects/:projectId/dead-letter", async ({ params, query }) => {
     const args: unknown[] = [Number(params.projectId)];
     let sql = "SELECT * FROM dead_letter WHERE project_id = ?";

@@ -4,7 +4,7 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
-import { requireRole } from "../auth.ts";
+import { authPlugin, requireRole } from "../auth.ts";
 
 const mappingBody = t.Object({
   entity: t.String({ minLength: 1, maxLength: 128 }),
@@ -33,6 +33,7 @@ const fieldRuleBody = t.Object({
 });
 
 export const mappingRoutes = new Elysia({ name: "mappings" })
+  .use(authPlugin())
   .get("/projects/:projectId/mappings", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
       "SELECT * FROM data_mapping WHERE project_id = ? ORDER BY id", [Number(params.projectId)],

@@ -4,7 +4,7 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
-import { requireRole } from "../auth.ts";
+import { authPlugin, requireRole } from "../auth.ts";
 
 const connBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -38,6 +38,7 @@ const connectionPersonBody = t.Object({
 });
 
 export const connectionRoutes = new Elysia({ name: "connections" })
+  .use(authPlugin())
   .get("/projects/:projectId/connections", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
       "SELECT * FROM connection WHERE project_id = ? ORDER BY id", [Number(params.projectId)],

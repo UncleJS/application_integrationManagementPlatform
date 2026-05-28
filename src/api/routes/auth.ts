@@ -53,7 +53,7 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
   .post(
     "/auth/logout",
     async ({ cookie, set }) => {
-      const sid = cookie[SESSION_COOKIE]?.value;
+      const sid = cookie[SESSION_COOKIE]?.value as string | undefined;
       if (sid) await revokeSession(sid);
       cookie[SESSION_COOKIE]?.remove();
       set.status = 204;
@@ -63,7 +63,7 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
   .get(
     "/auth/me",
     async ({ cookie, set }) => {
-      const sid = cookie[SESSION_COOKIE]?.value;
+      const sid = cookie[SESSION_COOKIE]?.value as string | undefined;
       const actor = await loadActor(sid);
       if (!actor) { set.status = 401; return { error: "unauthorized" }; }
       return actor;

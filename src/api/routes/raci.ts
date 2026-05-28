@@ -3,7 +3,7 @@ import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { ensureSingleAccountable } from "../../repo/raci.ts";
-import { requireRole } from "../auth.ts";
+import { authPlugin, requireRole } from "../auth.ts";
 
 const raciBody = t.Object({
   workItemType: t.String({ minLength: 1, maxLength: 64 }),
@@ -14,6 +14,7 @@ const raciBody = t.Object({
 });
 
 export const raciRoutes = new Elysia({ name: "raci" })
+  .use(authPlugin())
   .get("/projects/:projectId/raci", async ({ params, query }) => {
     const projectId = Number(params.projectId);
     const args: unknown[] = [projectId];

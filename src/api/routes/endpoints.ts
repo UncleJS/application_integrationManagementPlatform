@@ -4,7 +4,7 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueEndpointLocalSeq } from "../../repo/ids.ts";
-import { requireRole } from "../auth.ts";
+import { authPlugin, requireRole } from "../auth.ts";
 
 const endpointBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -31,6 +31,7 @@ const overlayBody = t.Object({
 });
 
 export const endpointRoutes = new Elysia({ name: "endpoints" })
+  .use(authPlugin())
   .get("/systems/:systemId/endpoints", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
       "SELECT * FROM endpoint WHERE system_id = ? ORDER BY local_seq", [Number(params.systemId)],

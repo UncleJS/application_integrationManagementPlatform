@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Button, Input, Select, Textarea } from "./ui.tsx";
+import { useFkOptions, type FkKind } from "../fk.ts";
 
-export type FieldKind = "text" | "textarea" | "number" | "boolean" | "select" | "json";
+export type FieldKind = "text" | "textarea" | "number" | "boolean" | "select" | "json" | "fk";
 
 export interface FieldDef {
   key: string;
@@ -9,17 +10,23 @@ export interface FieldDef {
   kind: FieldKind;
   required?: boolean;
   options?: Array<{ value: string; label: string }>;
+  fkKind?: FkKind;
   placeholder?: string;
   help?: string;
 }
 
+export interface EntityFormContext {
+  projectId?: string;
+}
+
 export function EntityForm({
-  fields, initial = {}, onSubmit, submitLabel = "Save",
+  fields, initial = {}, onSubmit, submitLabel = "Save", context,
 }: {
   fields: FieldDef[];
   initial?: Record<string, unknown>;
   onSubmit: (values: Record<string, unknown>) => Promise<void> | void;
   submitLabel?: string;
+  context?: EntityFormContext;
 }) {
   const [values, setValues] = useState<Record<string, unknown>>({ ...initial });
   const [busy, setBusy] = useState(false);
@@ -34,7 +41,7 @@ export function EntityForm({
       const out: Record<string, unknown> = {};
       for (const f of fields) {
         let v = values[f.key];
-        if (f.kind === "number" && v !== "" && v != null) v = Number(v);
+        if ((f.kind === "number" || f.kind === "fk") && v !== "" && v != null) v = Number(v);
         if (f.kind === "boolean") v = !!v;
         if (f.kind === "json" && typeof v === "string") {
           try { v = v ? JSON.parse(v) : null; } catch { throw new Error(`${f.label} is not valid JSON`); }
@@ -73,6 +80,15 @@ export function EntityForm({
               {(f.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
           )}
+          {f.kind === "fk" && (
+            <FkSelect
+              fkKind={f.fkKind}
+              projectId={context?.projectId}
+              value={values[f.key]}
+              onChange={(v) => set(f.key, v)}
+              required={f.required}
+            />
+          )}
           {f.kind === "json" && (
             <Textarea value={typeof values[f.key] === "string" ? (values[f.key] as string) : JSON.stringify(values[f.key] ?? {}, null, 2)} onChange={(e) => set(f.key, e.target.value)} placeholder='{"key":"value"}' />
           )}
@@ -84,5 +100,42 @@ export function EntityForm({
         <Button type="submit" disabled={busy}>{busy ? "Saving…" : submitLabel}</Button>
       </div>
     </form>
+  );
+}
+
+function FkSelect({
+  fkKind, projectId, value, onChange, required,
+}: {
+  fkKind: FkKind | undefined;
+  projectId: string | undefined;
+  value: unknown;
+  onChange: (v: string) => void;
+  required?: boolean;
+}) {
+  const { options, loading, error } = useFkOptions(fkKind, projectId);
+  const v = value == null || value === "" ? "" : String(value);
+
+  if (!fkKind) return <Input value={v} onChange={(e) => onChange(e.target.value)} placeholder="(no fkKind)" disabled />;
+  if (error)   return <Input value={v} onChange={(e) => onChange(e.target.value)} placeholder={`failed: ${error}`} />;
+
+  const groups = new Map<string, typeof options>();
+  const flat: typeof options = [];
+  for (const o of options) {
+    if (o.group) {
+      const g = groups.get(o.group) ?? [];
+      g.push(o); groups.set(o.group, g);
+    } else { flat.push(o); }
+  }
+
+  return (
+    <Select value={v} onChange={(e) => onChange(e.target.value)} required={required} disabled={loading}>
+      <option value="">{loading ? "Loading…" : options.length === 0 ? `— no ${fkKind}s yet —` : "— select —"}</option>
+      {flat.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      {[...groups.entries()].map(([g, list]) => (
+        <optgroup key={g} label={g}>
+          {list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </optgroup>
+      ))}
+    </Select>
   );
 }

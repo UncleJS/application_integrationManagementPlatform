@@ -4,7 +4,7 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectStableId } from "../../repo/ids.ts";
-import { requireRole } from "../auth.ts";
+import { authPlugin, requireRole } from "../auth.ts";
 
 const projectBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -23,6 +23,7 @@ const DEFAULT_ENVS = [
 ];
 
 export const projectRoutes = new Elysia({ name: "projects" })
+  .use(authPlugin())
   .get("/projects", async () => {
     // Return ALL rows including archived; the UI filters by default. Lets
     // the same list endpoint feed both an "active" view and an

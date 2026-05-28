@@ -4,8 +4,10 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { runPreflight } from "../../engine/preflight.ts";
 import { withAudit } from "../../repo/withAudit.ts";
+import { authPlugin } from "../auth.ts";
 
 export const preflightRoutes = new Elysia({ name: "preflight" })
+  .use(authPlugin())
   .post("/flows/:id/preflight", async ({ params, query, actor }) => {
     const flowId = Number(params.id);
     const envCode = String(query.env ?? "DEV");

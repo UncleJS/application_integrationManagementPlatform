@@ -132,7 +132,7 @@ export function crudRoutes<TBody>(o: CrudOptions<TBody>): Elysia {
           },
         });
       },
-      { body: o.bodySchema, detail: { tags, summary: `Create ${o.entityType}` } },
+      { body: o.bodySchema as any, detail: { tags, summary: `Create ${o.entityType}` } },
     )
     .patch(
       `${path}/:id`,

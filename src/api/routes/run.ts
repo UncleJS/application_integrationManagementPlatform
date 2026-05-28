@@ -4,8 +4,10 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { enqueueFlow, runFlowInline } from "../../engine/lifecycle.ts";
+import { authPlugin } from "../auth.ts";
 
 export const runRoutes = new Elysia({ name: "run" })
+  .use(authPlugin())
   .post("/flows/:id/run", async ({ params, query, actor }) => {
     const flowId = Number(params.id);
     const envCode = String(query.env ?? "DEV");

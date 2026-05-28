@@ -16,7 +16,7 @@ const fields: FieldDef[] = [
     { value: "poll", label: "Poll" }, { value: "on_demand", label: "On demand" },
   ] },
   { key: "triggerCron", label: "Cron (when schedule/poll)", kind: "text", placeholder: "@daily | @hourly | */5 * * * *" },
-  { key: "triggerEndpointId", label: "Trigger endpoint id (when webhook)", kind: "number" },
+  { key: "triggerEndpointId", label: "Trigger endpoint (when webhook)", kind: "fk", fkKind: "endpoint" },
   { key: "operationTypes", label: "Operations", kind: "text", placeholder: "upsert" },
   { key: "expectedVolume", label: "Expected volume / run", kind: "number" },
   { key: "notes", label: "Notes", kind: "textarea" },
@@ -106,6 +106,7 @@ export function Flows(): JSX.Element {
           <CardBody>
             <EntityForm
               fields={fields}
+              context={{ projectId }}
               submitLabel="Create"
               onSubmit={async (vals) => {
                 await api.post(`/api/v1/projects/${projectId}/flows`, vals as any);
@@ -129,6 +130,7 @@ export function Flows(): JSX.Element {
           <CardBody>
             <EntityForm
               fields={fields}
+              context={{ projectId }}
               initial={rowToFormValues(editing, fields)}
               submitLabel="Save changes"
               onSubmit={async (vals) => {

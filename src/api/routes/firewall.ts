@@ -4,7 +4,7 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
-import { requireRole } from "../auth.ts";
+import { authPlugin, requireRole } from "../auth.ts";
 
 const fwBody = t.Object({
   sourceHost: t.Optional(t.String({ maxLength: 255 })),
@@ -23,6 +23,7 @@ const linkConnBody = t.Object({ connectionId: t.Number() });
 const linkFlowBody = t.Object({ flowId: t.Number() });
 
 export const firewallRoutes = new Elysia({ name: "firewall" })
+  .use(authPlugin())
   .get("/projects/:projectId/firewall-rules", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
       "SELECT * FROM firewall_rule WHERE project_id = ? ORDER BY id", [Number(params.projectId)],

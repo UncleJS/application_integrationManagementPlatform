@@ -1,5 +1,8 @@
+import React from "react";
 import type { ColumnDef } from "./components/EntityTable.tsx";
 import type { FieldDef } from "./components/EntityForm.tsx";
+import { useParams } from "react-router-dom";
+import { useFkLabel, type FkKind } from "./fk.ts";
 
 // One schema descriptor per entity. The EntityScreen component reads from this
 // list — adding a new project-scoped entity means appending one item here.
@@ -22,6 +25,18 @@ const projScopedItem = (path: string) =>
 
 const idCol = { key: "stable_id", label: "ID", className: "tabnum" };
 const createdCol = { key: "created_at_UTC", label: "Created" };
+
+function FkCell({ kind, id }: { kind: FkKind; id: number | null | undefined }) {
+  const { projectId } = useParams();
+  const label = useFkLabel(kind, projectId, id);
+  if (label == null) return React.createElement(React.Fragment, null, "");
+  return React.createElement(React.Fragment, null, label);
+}
+
+const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
+  key, label,
+  render: (r: any) => React.createElement(FkCell, { kind, id: r[key] }),
+});
 
 export const entityScreens: EntityScreenSchema[] = [
   {
@@ -90,8 +105,8 @@ export const entityScreens: EntityScreenSchema[] = [
     columns: [
       idCol,
       { key: "name", label: "Name" },
-      { key: "source_endpoint_id", label: "Source EP", className: "tabnum" },
-      { key: "dest_endpoint_id", label: "Dest EP", className: "tabnum" },
+      fkCol("source_endpoint_id", "Source endpoint", "endpoint"),
+      fkCol("dest_endpoint_id", "Dest endpoint", "endpoint"),
       { key: "ports", label: "Ports" },
       { key: "protocol", label: "Proto" },
       { key: "direction", label: "Direction" },
@@ -99,8 +114,8 @@ export const entityScreens: EntityScreenSchema[] = [
     ],
     fields: [
       { key: "name", label: "Name", kind: "text", required: true },
-      { key: "sourceEndpointId", label: "Source endpoint id", kind: "number", required: true },
-      { key: "destEndpointId", label: "Dest endpoint id", kind: "number", required: true },
+      { key: "sourceEndpointId", label: "Source endpoint", kind: "fk", fkKind: "endpoint", required: true },
+      { key: "destEndpointId", label: "Dest endpoint", kind: "fk", fkKind: "endpoint", required: true },
       { key: "ports", label: "Ports", kind: "text" },
       { key: "protocol", label: "Protocol", kind: "select", options: ["tcp","udp","http","https","grpc","amqp","sftp","custom"].map((v) => ({ value: v, label: v })) },
       { key: "direction", label: "Direction", kind: "select", required: true, options: [{ value: "outbound", label: "Outbound" }, { value: "inbound", label: "Inbound" }] },
@@ -117,16 +132,16 @@ export const entityScreens: EntityScreenSchema[] = [
     columns: [
       idCol,
       { key: "entity", label: "Entity" },
-      { key: "source_endpoint_id", label: "Source EP", className: "tabnum" },
-      { key: "target_endpoint_id", label: "Target EP", className: "tabnum" },
+      fkCol("source_endpoint_id", "Source endpoint", "endpoint"),
+      fkCol("target_endpoint_id", "Target endpoint", "endpoint"),
       { key: "direction", label: "Dir" },
       { key: "unique_key_strategy", label: "Match by" },
       createdCol,
     ],
     fields: [
       { key: "entity", label: "Entity", kind: "text", required: true },
-      { key: "sourceEndpointId", label: "Source endpoint id", kind: "number", required: true },
-      { key: "targetEndpointId", label: "Target endpoint id", kind: "number", required: true },
+      { key: "sourceEndpointId", label: "Source endpoint", kind: "fk", fkKind: "endpoint", required: true },
+      { key: "targetEndpointId", label: "Target endpoint", kind: "fk", fkKind: "endpoint", required: true },
       { key: "direction", label: "Direction", kind: "select", options: [{ value: "one_way", label: "One-way" }, { value: "two_way", label: "Two-way" }] },
       { key: "uniqueKeyStrategy", label: "Match strategy", kind: "select", options: ["source_field","target_field","xref_table","composite"].map((v) => ({ value: v, label: v })) },
       { key: "sourceUniqueField", label: "Source unique field", kind: "text" },
@@ -169,16 +184,16 @@ export const entityScreens: EntityScreenSchema[] = [
     createUrl: (p) => `/api/v1/projects/${p}/credential-locations`,
     columns: [
       { key: "id", label: "#", className: "tabnum" },
-      { key: "connection_id", label: "Conn", className: "tabnum" },
-      { key: "endpoint_id", label: "Endpoint", className: "tabnum" },
+      fkCol("connection_id", "Connection", "connection"),
+      fkCol("endpoint_id", "Endpoint", "endpoint"),
       { key: "secret_type", label: "Type" },
       { key: "store_location", label: "Location" },
       { key: "env_var_name", label: "Env var" },
       createdCol,
     ],
     fields: [
-      { key: "connectionId", label: "Connection id (optional)", kind: "number" },
-      { key: "endpointId", label: "Endpoint id (optional)", kind: "number" },
+      { key: "connectionId", label: "Connection (optional)", kind: "fk", fkKind: "connection" },
+      { key: "endpointId", label: "Endpoint (optional)", kind: "fk", fkKind: "endpoint" },
       { key: "secretType", label: "Secret type", kind: "text", required: true },
       { key: "storeLocation", label: "Store location (e.g. env:NAME)", kind: "text", required: true },
       { key: "envVarName", label: "Env var name", kind: "text" },
@@ -193,13 +208,13 @@ export const entityScreens: EntityScreenSchema[] = [
     columns: [
       { key: "id", label: "#", className: "tabnum" },
       { key: "entity", label: "Entity" },
-      { key: "system_id", label: "SoR system", className: "tabnum" },
+      fkCol("system_id", "SoR system", "system"),
       { key: "conflict_policy", label: "Conflict policy" },
       createdCol,
     ],
     fields: [
       { key: "entity", label: "Entity", kind: "text", required: true },
-      { key: "systemId", label: "System id (SoR)", kind: "number", required: true },
+      { key: "systemId", label: "System (SoR)", kind: "fk", fkKind: "system", required: true },
       { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: [
         "source_wins","target_wins","last_write_wins","field_merge","manual_queue",
       ].map((v) => ({ value: v, label: v })) },

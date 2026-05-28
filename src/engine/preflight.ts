@@ -62,8 +62,8 @@ export async function runPreflight(projectId: number, flowId: number, environmen
   );
   let sourceEndpointStableId = "?";
   let destEndpointStableId = "?";
-  let sourceConnectorCheck = { mechanism: "?", ok: false, detail: "no mapping bound to flow" };
-  let destConnectorCheck = { mechanism: "?", ok: false, detail: "no mapping bound to flow" };
+  let sourceConnectorCheck: { mechanism: string; ok: boolean; detail?: string } = { mechanism: "?", ok: false, detail: "no mapping bound to flow" };
+  let destConnectorCheck: { mechanism: string; ok: boolean; detail?: string } = { mechanism: "?", ok: false, detail: "no mapping bound to flow" };
 
   if (mapRows[0]) {
     const src = await resolveEndpointForEnv(mapRows[0].source_endpoint_id as number, environmentId);

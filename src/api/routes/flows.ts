@@ -4,7 +4,7 @@ import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
-import { requireRole } from "../auth.ts";
+import { authPlugin, requireRole } from "../auth.ts";
 
 const flowBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -22,6 +22,7 @@ const flowBody = t.Object({
 const linkBody = t.Object({ id: t.Number(), ordinal: t.Optional(t.Number()) });
 
 export const flowRoutes = new Elysia({ name: "flows" })
+  .use(authPlugin())
   .get("/projects/:projectId/flows", async ({ params }) => {
     const [rows] = await rawPool.query<RowDataPacket[]>(
       "SELECT * FROM flow WHERE project_id = ? ORDER BY id", [Number(params.projectId)],

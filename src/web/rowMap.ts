@@ -16,6 +16,7 @@ export function rowToFormValues(row: Record<string, any>, fields: FieldDef[]): R
     if (v === undefined) v = row[f.key];
     if (f.kind === "boolean") v = !!v;
     if (f.kind === "number" && v == null) v = "";
+    if (f.kind === "fk") v = v == null ? "" : String(v);
     if (f.kind === "json" && v != null && typeof v !== "string") v = JSON.stringify(v, null, 2);
     if (v == null) v = "";
     out[f.key] = v;

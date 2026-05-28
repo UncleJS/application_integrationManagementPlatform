@@ -1,11 +1,26 @@
 # API Reference
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 The IMP API is an OpenAPI 3.x contract served by Elysia. The live spec is always authoritative:
 
 - **Swagger UI**: `http://localhost:8080/docs` (admin session required in production)
 - **Spec JSON**: `http://localhost:8080/openapi.json`
 
 This document is a structured tour of the API — conventions, the auth flow, and the endpoints grouped by OpenAPI tag. For any payload-level question, the Swagger UI is the source of truth.
+
+## Table of Contents
+
+- [Conventions](#conventions)
+- [The auth flow in three calls](#the-auth-flow-in-three-calls)
+- [Endpoints by OpenAPI tag](#endpoints-by-openapi-tag)
+- [API examples with `curl`](#api-examples-with-curl)
+- [License](#license)
 
 ## Conventions
 
@@ -75,6 +90,8 @@ Pagination is via `parsePagination` + `pageClause` in `src/api/pagination.ts`. T
 
 There is no `DELETE` verb in this API. Every "remove" is `POST /<entity>/:id/archive`; every "undelete" is `POST /<entity>/:id/restore`. The lists you read normally return both active and archived rows so the UI can toggle visibility; clients filter on `archived_at_UTC`.
 
+[↑ Back to top](#table-of-contents)
+
 ## The auth flow in three calls
 
 ```sh
@@ -96,6 +113,8 @@ curl -i -X POST http://localhost:8080/api/v1/auth/logout \
 ```
 
 `src/seed/client.ts` shows the same flow in TypeScript via the `ImpClient` class used by `scripts/seed-acme.ts`.
+
+[↑ Back to top](#table-of-contents)
 
 ## Endpoints by OpenAPI tag
 
@@ -367,6 +386,8 @@ The contract:
 
 This route is mounted **outside** `authPlugin()` because callers are external systems, not user sessions. Authentication is the shared-secret header. In a production deployment you'd swap to per-endpoint secrets stored as `credential_location` rows of type `shared_secret`.
 
+[↑ Back to top](#table-of-contents)
+
 ## API examples with `curl`
 
 ### List projects
@@ -411,3 +432,12 @@ curl -s -X POST "http://localhost:8080/api/v1/dead-letter/$DLID/reprocess" \
   --cookie "imp_session=$IMP_SESSION" \
   | jq
 ```
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

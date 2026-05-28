@@ -1,8 +1,34 @@
 # User Guide
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 This guide walks through the IMP web UI screen-by-screen using the seeded **ACME Sync** project as the worked example. Whatever your role — project manager, integration designer, platform operator, or webhook sender — there is a section for you. If you want the conceptual model behind the screens first, read [`concepts.md`](./concepts.md); if you want the API surface for any of the actions described here, read [`api-reference.md`](./api-reference.md).
 
 Throughout: tab names use **bold**; field names use *italics*; UI buttons and pill labels use ` `, e.g. `Run now (DEV)` or `ready`. Stable IDs (`PROJ-NN`, `SYS-A`, `FLOW-01`, ...) appear verbatim.
+
+## Table of Contents
+
+- [0. Before you start](#0-before-you-start)
+- [1. Sign in and the project list](#1-sign-in-and-the-project-list)
+- [2. Creating a new project](#2-creating-a-new-project)
+- [3. Tour of the project shell](#3-tour-of-the-project-shell)
+- [4. Filling in the model, tab by tab](#4-filling-in-the-model-tab-by-tab)
+- [5. Validate — the readiness check](#5-validate-the-readiness-check)
+- [6. Flows — creating and configuring](#6-flows-creating-and-configuring)
+- [7. Preflight on DEV](#7-preflight-on-dev)
+- [8. Run now (DEV)](#8-run-now-dev)
+- [9. Triggering flows](#9-triggering-flows)
+- [10. Dead-letter](#10-dead-letter)
+- [11. Audit](#11-audit)
+- [12. Archiving and restoring entities](#12-archiving-and-restoring-entities)
+- [13. Project-manager checklist (sign-off)](#13-project-manager-checklist-sign-off)
+- [What's not in this guide](#whats-not-in-this-guide)
+- [License](#license)
 
 ## 0. Before you start
 
@@ -20,6 +46,8 @@ After `./dev.sh seed` completes, you'll have one project named **ACME Sync \<tim
 
 If something doesn't look like the screenshots in your head, run `./dev.sh logs` in another terminal to see what the API + worker are doing.
 
+[↑ Back to top](#table-of-contents)
+
 ## 1. Sign in and the project list
 
 After login you land on **Projects** (`/projects`).
@@ -31,6 +59,8 @@ After login you land on **Projects** (`/projects`).
 
 Project managers usually start here: a project = one integration program. Treat the *Problem statement* / *Desired outcome* / *Scope* / *Out of scope* fields as your single source of truth for that program's scope.
 
+[↑ Back to top](#table-of-contents)
+
 ## 2. Creating a new project
 
 From the **New project** form:
@@ -40,6 +70,8 @@ From the **New project** form:
 - *Problem statement*, *Desired outcome*, *Scope*, *Out of scope* — free text. Use them as your scoping doc.
 
 On submit, the URL becomes `/projects/<id>` and you're inside the project shell.
+
+[↑ Back to top](#table-of-contents)
 
 ## 3. Tour of the project shell
 
@@ -65,6 +97,8 @@ Inside any project you see 16 tabs in this order:
 The order reflects the "natural fill" order: define systems → describe how they map data → connect them into flows → describe the supporting infrastructure → document context → operate.
 
 Every tab follows the same shape: a list with `Show archived` toggle and a "New \<entity\>" button; clicking a row opens an inline edit card; archive/restore are per-row actions. The mental model is the same everywhere; you only need to learn the *fields*.
+
+[↑ Back to top](#table-of-contents)
 
 ## 4. Filling in the model, tab by tab
 
@@ -302,6 +336,8 @@ To add a RACI assignment, you typically use the Overview's RACI panel (or the AP
 
 A second active `A` row for the same `(work_item_type, work_item_id)` triggers a `409 Conflict` — the UI surfaces this as a red error box. The fix is either archiving the existing A or assigning to someone else.
 
+[↑ Back to top](#table-of-contents)
+
 ## 5. Validate — the readiness check
 
 The **Validate** tab runs the readiness check (`POST /api/v1/projects/:projectId/validate`). The result is a `ReadinessReport`:
@@ -327,6 +363,8 @@ Rules you'll see and how to clear them:
 | `raci.project.accountable.required` | Assign Accountable to a person on the project work item (only checked when status = `approved`). |
 
 Project managers: a project is sign-off-ready when **errors = 0** and the per-flow readiness shows `ready` for every flow you intend to run. Warnings are advisory.
+
+[↑ Back to top](#table-of-contents)
 
 ## 6. Flows — creating and configuring
 
@@ -356,6 +394,8 @@ ACME's flows:
 - `FLOW-02` *Order webhook* — `webhook` (trigger endpoint `SYS-A.E2`), `b_to_a`, uses MAP-02 + CONN-02.
 - `FLOW-03` *Notify customers (intentionally failing)* — `on_demand`, `a_to_b`, uses MAP-03 + CONN-03 (broken).
 
+[↑ Back to top](#table-of-contents)
+
 ## 7. Preflight on DEV
 
 Inside any flow detail screen, the top right has an environment selector (DEV / TEST / STG / PROD) and two buttons: `Preflight` and `Run now`.
@@ -381,6 +421,8 @@ Reading a failed preflight:
 
 Preflight is read-only. Running it many times has no side effects beyond writing a `preflight_report` history row.
 
+[↑ Back to top](#table-of-contents)
+
 ## 8. Run now (DEV)
 
 `Run now` calls `POST /flows/:id/run?env=DEV&inline=true`. The flow runs synchronously, and the resulting `flow_run` row is prepended to the **Recent runs** card on the same page.
@@ -396,6 +438,8 @@ Each run row carries:
 If you want to see the per-step breakdown (preflight, per-mapping extract-transform-load, reconcile), call `GET /flow-runs/:id` from the API — the UI doesn't currently render a step-level drill-down.
 
 To trigger a flow without waiting for the worker (asynchronous): use the API with `?inline=false`, and watch the worker's job loop pick it up via `./dev.sh logs`.
+
+[↑ Back to top](#table-of-contents)
 
 ## 9. Triggering flows
 
@@ -454,6 +498,8 @@ curl -i -X POST "http://127.0.0.1:8080/webhooks/$PROJID/$EPID" \
 
 You'll get back `{ "jobId": <n>, "runId": <n>, "ok": true }` and see a new run on the flow detail page.
 
+[↑ Back to top](#table-of-contents)
+
 ## 10. Dead-letter
 
 The **Dead-letter** tab lists records that failed in the last (or any) run. Columns:
@@ -475,6 +521,8 @@ Two ways to recover:
 
 If the cause was a transient network failure, fix it (start the target service, restore the firewall rule), then **Reprocess**. If the cause was bad data, edit the source record upstream and either reprocess (which will re-extract on the next run) or just rerun the flow.
 
+[↑ Back to top](#table-of-contents)
+
 ## 11. Audit
 
 The **Audit** tab shows every mutation that touched any entity in this project: who, what, when, before, after.
@@ -482,6 +530,8 @@ The **Audit** tab shows every mutation that touched any entity in this project: 
 Filter by entity type to narrow the feed. Clicking a row expands the before/after JSON diff. Each entry carries the actor's label (`admin@example.com`, `system:webhook`, `system:worker`), the action (`create` / `update` / `archive` / `restore` / `redact` / `run` / `reprocess` / `login` / `logout`), and the `request_id` so multiple writes from one API call group together.
 
 This is the source of truth for "who changed this thing". Compliance / governance use it; project managers can use it to reconstruct "who last edited this mapping".
+
+[↑ Back to top](#table-of-contents)
 
 ## 12. Archiving and restoring entities
 
@@ -493,6 +543,8 @@ Every entity supports the archive-only lifecycle:
 Buttons live on each row in each tab. Use the `Show archived` toggle to see archived rows and the **Restore** button to bring them back. There's no `Delete` button anywhere; that's deliberate.
 
 A common pattern: archive `SYS-A`, create a new `SYS-A` with the same stable ID (the active-uniqueness index allows it), and now the new system carries the same identity while the old one's history is preserved.
+
+[↑ Back to top](#table-of-contents)
 
 ## 13. Project-manager checklist (sign-off)
 
@@ -517,6 +569,8 @@ Before marking a project `approved` and handing it off to operate:
 
 At this point the configuration is ready to be promoted to TEST / STG / PROD. Promotion is a matter of setting env overlays (base URLs, hosts, ports, credentials, firewall statuses) for the higher environments — the CONFIG layer doesn't change.
 
+[↑ Back to top](#table-of-contents)
+
 ## What's not in this guide
 
 - **Splitting api / worker / web into separate prod containers** — see [`operations.md`](./operations.md#production-split).
@@ -524,3 +578,12 @@ At this point the configuration is ready to be promoted to TEST / STG / PROD. Pr
 - **The on-disk schema** — see [`data-model.md`](./data-model.md).
 - **The flow lifecycle internals** — see [`engine.md`](./engine.md).
 - **Every API endpoint shape** — see [`api-reference.md`](./api-reference.md) and the live Swagger at `/docs`.
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

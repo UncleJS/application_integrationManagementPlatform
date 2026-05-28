@@ -1,10 +1,37 @@
 # Integration Management Platform (IMP)
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 A meta-tool that lets a team **define, store, validate, run, and monitor many integration projects**. Each project is captured as data; the same data is the runtime configuration of a generic engine. Adding a new system / endpoint / mapping / flow happens through the UI/API — never through code. The same engine runs ANY project defined through the app, with no per-project changes.
+
+## Table of Contents
+
+- [Architecture in one paragraph](#architecture-in-one-paragraph)
+- [Container topology (rootless Podman + Quadlet)](#container-topology-rootless-podman--quadlet)
+- [Tech stack](#tech-stack)
+- [First-time setup](#first-time-setup)
+- [How to drive it](#how-to-drive-it)
+- [How a flow runs](#how-a-flow-runs)
+- [How preflight works](#how-preflight-works)
+- [How automated tests work](#how-automated-tests-work)
+- [How secrets work](#how-secrets-work)
+- [Multi-environment](#multi-environment)
+- [Where things live](#where-things-live)
+- [Common operations](#common-operations)
+- [Open assumptions resolved during the build](#open-assumptions-resolved-during-the-build)
+- [Notes](#notes)
+- [License](#license)
 
 ## Architecture in one paragraph
 
 Two layers, kept clean: **CONFIG** (every entity in the data model lives in MariaDB — project, person, system, endpoint, connection, mapping, flow, firewall, credential location, RACI, requirements, …) and **ENGINE** (one generic pipeline: dequeue → preflight → extract → transform → match → load → reconcile → outbox, with pluggable connectors). A separate worker container runs the scheduler + flow runner. Secrets are read by *env-var name* (the DB only stores the name, not the value). Archive-only data lifecycle (`archived_at_UTC IS NULL` = active; never `DELETE`). Every UTC datetime column ends in `_UTC`. RACI Accountable is enforced "exactly one" by a stored generated column + unique index.
+
+[↑ Back to top](#table-of-contents)
 
 ## Container topology (rootless Podman + Quadlet)
 
@@ -18,6 +45,8 @@ Two layers, kept clean: **CONFIG** (every entity in the data model lives in Mari
 
 No bind mounts. Source is `COPY`d into the image at build time and pushed via the rebuild-and-restart loop (`./dev.sh restart`).
 
+[↑ Back to top](#table-of-contents)
+
 ## Tech stack
 
 - **Runtime:** Bun
@@ -29,6 +58,8 @@ No bind mounts. Source is `COPY`d into the image at build time and pushed via th
 - **Containers:** rootless Podman + systemd user services via Quadlet
 
 Choices were locked in per the global standards in `~/.claude/CLAUDE.md`. v1 connectors are **REST** and inbound **Webhook**; SOAP / GraphQL / SFTP / MQ / DB ship as `NotImplemented` impls of the same `Connector` interface so the platform stays generic.
+
+[↑ Back to top](#table-of-contents)
 
 ## First-time setup
 
@@ -53,6 +84,8 @@ Once it's up:
 - API: <http://localhost:8080>
 - API docs (Swagger UI): <http://localhost:8080/docs>
 - Login: `admin@example.com` / `admin` (or whatever you set in `.env`)
+
+[↑ Back to top](#table-of-contents)
 
 ## How to drive it
 
@@ -79,6 +112,8 @@ OpenAPI spec at `/openapi.json`. Tags: `auth`, `projects`, `people`, `raci`, `sy
 
 This logs in as the bootstrap admin and POSTs everything (3 systems, 4+ endpoints, 3 connections, 1 firewall rule, ~6 people with RACI, credential locations, 1 SoR entry, 3 mappings, and 3 flows — including a deliberately failing flow so the dead-letter UI is populated) through the **public REST API only** — no SQL fixtures.
 
+[↑ Back to top](#table-of-contents)
+
 ## How a flow runs
 
 1. `POST /api/v1/flows/:id/run?env=DEV[&inline=true]` enqueues a job (`job_queue`). With `inline=true` the request runs the job synchronously (used by tests and the "Run now" UI).
@@ -88,6 +123,8 @@ This logs in as the bootstrap admin and POSTs everything (3 systems, 4+ endpoint
 
 Re-running a flow is safe because the `record_sync_log.idempotency_key` UNIQUE constraint makes the second run a no-op on successful records. Reprocessing a `dead_letter` row reuses the same key, so partial-success records short-circuit.
 
+[↑ Back to top](#table-of-contents)
+
 ## How preflight works
 
 `POST /api/v1/flows/:id/preflight?env=DEV` performs a read-only walk:
@@ -96,6 +133,8 @@ Re-running a flow is safe because the `record_sync_log.idempotency_key` UNIQUE c
 - Flow → `flow_connection` → connection (resolved per env) → joined firewall rules (both `firewall_rule_connection` and `firewall_rule_flow`) → path intermediaries → credential location (asserts env-var NAMES exist in `process.env`; **never reads the value**) → RACI for flow + each connection + each system
 
 The returned report enumerates hosts, ports, firewall rule IDs, path intermediaries, credential presence, and the people responsible for each hop.
+
+[↑ Back to top](#table-of-contents)
 
 ## How automated tests work
 
@@ -113,15 +152,21 @@ The suite resets the DB, bootstraps an admin user, then drives everything via th
 - **audit:** every mutation has a paired `audit_entry` row
 - **genericness:** builds a brand-new project end-to-end through REST (3 systems, 1 mapping, 1 flow) and runs it — **with zero project-specific code**. If this test passes, the platform is generic.
 
+[↑ Back to top](#table-of-contents)
+
 ## How secrets work
 
 The DB stores only **where** a secret lives, not the value. For each connection / endpoint, `credential_location.store_location` is something like `env:IMP_SYS_A_API_KEY` and `env_var_name = IMP_SYS_A_API_KEY`. At run time the engine reads `process.env[envVarName]`. The actual values live in the repo-local `.env` (gitignored). The engine never persists the value back; the value is never returned by any API response.
 
 To rotate: change the value in `.env`, restart the dev container (`./dev.sh restart`).
 
+[↑ Back to top](#table-of-contents)
+
 ## Multi-environment
 
 Each project has DEV / TEST / STG / PROD environments created at project-creation time. Env-varying fields live in overlay tables (`connection_env_overlay`, `endpoint_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay`). Env-invariant fields (mapping rules, RACI, business rules) stay on the parent. All resolution flows through `src/engine/resolve.ts` — there is no scattered overlay lookup logic, by design.
+
+[↑ Back to top](#table-of-contents)
 
 ## Where things live
 
@@ -142,6 +187,8 @@ Each project has DEV / TEST / STG / PROD environments created at project-creatio
 - `scripts/migrate.ts`, `scripts/bootstrap-admin.ts`, `scripts/seed-acme.ts`, `scripts/dev-entrypoint.sh`
 - `tests/` — bun:test suite
 
+[↑ Back to top](#table-of-contents)
+
 ## Common operations
 
 ```sh
@@ -156,6 +203,8 @@ Each project has DEV / TEST / STG / PROD environments created at project-creatio
 ./dev.sh purge        # stop + remove containers + image + volumes (named only)
 ```
 
+[↑ Back to top](#table-of-contents)
+
 ## Open assumptions resolved during the build
 
 - The web Vite dev server, the worker, and the API all run in the single `imp-dev` container during development (one fewer hop for iteration). Production split (separate `imp-api` / `imp-worker` / `imp-web` containers) is straightforward — duplicate the dev Quadlet unit with the relevant `Exec=`.
@@ -164,6 +213,17 @@ Each project has DEV / TEST / STG / PROD environments created at project-creatio
 - Scheduling cron is minimal (`@minutely`, `@hourly`, `@daily`, `*/N * * * *`). Anything richer would mean adding a real cron parser.
 - The reconciliation step is intra-pipeline (counts/checksums over `record_sync_log`) rather than a fresh re-pull of source + target. A real production reconciler would re-extract from the source and the target and diff — that's a clean extension.
 
+[↑ Back to top](#table-of-contents)
+
 ## Notes
 
 This is a single, runnable build of the platform — not a sample integration. Adding a real integration to a real organisation is a config-only exercise: create a project, add the relevant systems and endpoints, link them with connections and mappings, attach the responsible people, validate, and run.
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](./LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](./LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

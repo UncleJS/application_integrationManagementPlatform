@@ -1,6 +1,34 @@
 # Concepts
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 This document describes the **mental model** of IMP — the entities, how they relate, and the cross-cutting rules that govern all of them. Read this once and the rest of the docs (the user guide, the data model reference, the engine guide) should make sense without re-deriving the model each time.
+
+## Table of Contents
+
+- [The two layers](#the-two-layers)
+- [Entity overview](#entity-overview)
+- [Project](#project)
+- [Environment](#environment)
+- [Person and RACI](#person-and-raci)
+- [System](#system)
+- [Endpoint](#endpoint)
+- [Connection](#connection)
+- [Path intermediary](#path-intermediary)
+- [Firewall rule](#firewall-rule)
+- [Credential location](#credential-location)
+- [Data mapping and field rule](#data-mapping-and-field-rule)
+- [System of record (SoR)](#system-of-record-sor)
+- [Flow](#flow)
+- [Job, flow run, record sync log, dead letter](#job-flow-run-record-sync-log-dead-letter)
+- [Cross-cutting rules](#cross-cutting-rules)
+- [Glossary](#glossary)
+- [License](#license)
 
 ## The two layers
 
@@ -10,6 +38,8 @@ IMP keeps a clean split between two layers, and you can read every other doc thr
 - **ENGINE** — one generic pipeline: dequeue a job, run preflight, then for each mapping do extract → transform → match → load, and finish with reconcile + outbox. The engine reads the CONFIG to know *what* to do. There is no per-project code path.
 
 The contract between the two layers is: if a project's CONFIG passes readiness validation, the ENGINE can run any of its flows without any project-specific changes.
+
+[↑ Back to top](#table-of-contents)
 
 ## Entity overview
 
@@ -62,6 +92,8 @@ graph TD
 
 The rest of this document walks through each box.
 
+[↑ Back to top](#table-of-contents)
+
 ## Project
 
 A **project** is the unit of scope. One integration program = one project. It owns its own systems, endpoints, mappings, flows, people, requirements, RACI, firewall rules, credential locations, and audit log. Projects are independent of each other: archiving one does not affect another.
@@ -74,6 +106,8 @@ When a project is created, IMP also creates:
 - one **error-handling policy** row scoped to the project, with sensible defaults (retry_max=5, retry_backoff=exponential, partial_failure=continue, dead_letter_enabled=1).
 
 A project carries free-text scoping fields — `problem_statement`, `desired_outcome`, `scope`, `out_of_scope`, `status` (draft / in_review / approved). These are descriptive, not enforced, except for one rule: **an `approved` project must have an Accountable person on the project itself** (a `raci_assignment` with `role='A'` and `work_item_type='project'`). The readiness check flags this.
+
+[↑ Back to top](#table-of-contents)
 
 ## Environment
 
@@ -90,6 +124,8 @@ All resolution flows through `src/engine/resolve.ts`, so there is no scattered "
 
 Env-invariant fields (mapping rules, RACI, business rules, etc.) stay on the parent table. Mapping logic that's the same in DEV and PROD doesn't need to be duplicated.
 
+[↑ Back to top](#table-of-contents)
+
 ## Person and RACI
 
 A **person** is somebody involved with the project — a sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact. People are project-scoped (a person row belongs to one project). They carry `full_name`, `email`, `phone`, `channel` (Slack/Teams), `org`, `department`, and `notes`. PII is redacted in-place via `redacted_at_UTC` — see [Archive-only lifecycle](#archive-only-lifecycle) below.
@@ -105,6 +141,8 @@ The `work_item_type` can be `project`, `system`, `connection`, `flow`, `mapping`
 
 People can also be attached to specific entities through separate junction tables — `system_person` (per-system SME / API contact / data steward / etc.) and `connection_person` (firewall engineer, security approver, source/destination SME). Those are about *who handles this thing*, while `raci_assignment` is about *who is on the hook for this work item*.
 
+[↑ Back to top](#table-of-contents)
+
 ## System
 
 A **system** is a stand-alone application or service that participates in an integration. ACME CRM, ACME Billing, the in-house data warehouse, an external payment gateway. Systems carry the kind of metadata you'd capture in a discovery doc: `vendor`, `product`, `version`, `hosting` (saas / on_prem / private_cloud / hybrid), `auth_method` (api_key / oauth2 / basic / mtls / saml / token / none), `base_url`, `api_doc_url`, `rate_limit_notes`, `sandbox_available`, `sor_for` (which entities this system is the System of Record for, as free text), `notes`.
@@ -112,6 +150,8 @@ A **system** is a stand-alone application or service that participates in an int
 Each system has a stable ID per project: the first system is `SYS-A`, then `SYS-B`, …, `SYS-Z`, `SYS-AA`, `SYS-AB`. The scheme is alphabetic-with-wraparound, issued by `issueProjectScopedStableId` in `src/repo/ids.ts`.
 
 A system has a `role`: `source`, `target`, or `both`. The engine doesn't enforce this strictly — a flow's direction tells the engine which endpoint extracts and which loads — but it documents intent. The readiness check requires **≥2 active systems per project** before you can run anything; without two systems there's no integration to do.
+
+[↑ Back to top](#table-of-contents)
 
 ## Endpoint
 
@@ -123,6 +163,8 @@ Endpoint stable IDs are **dotted**: `<system stable id>.E<local seq>`. So the fi
 
 The readiness check requires **each active system to have ≥1 active endpoint** — otherwise the system can't participate in a flow.
 
+[↑ Back to top](#table-of-contents)
+
 ## Connection
 
 A **connection** is the network reality between two endpoints — a source endpoint at one system reaches a destination endpoint at another. It captures `source_host` / `source_cidr`, `dest_host` / `dest_cidr`, `ports` (CSV), `protocol` (tcp / udp / http / https / grpc / amqp / sftp / custom), `direction` (outbound / inbound), and free-text `notes`. Per-environment variants live in `connection_env_overlay`.
@@ -133,17 +175,23 @@ Connections get stable IDs `CONN-01`, `CONN-02`, … per project.
 
 The readiness check enforces that a connection's source and destination endpoints are both **active** (not archived). An archived endpoint with a still-active connection pointing at it is a blocking error.
 
+[↑ Back to top](#table-of-contents)
+
 ## Path intermediary
 
 A **path intermediary** is something that sits *between* the source endpoint and the destination endpoint on the wire — an egress proxy, an API gateway, a load balancer, a VPN concentrator, an ingress controller, a NAT, a bastion, a service mesh. It doesn't have an endpoint of its own; it's a piece of infrastructure data plane passes through.
 
 Path intermediaries are first-class so that preflight reports can list "your traffic from CRM to Billing goes through edge-proxy.acme.test before reaching the FW, then through ingress-prod.acme.test before reaching Billing". Each intermediary gets attached to specific connections, flows, or endpoints via `path_intermediary_target`.
 
+[↑ Back to top](#table-of-contents)
+
 ## Firewall rule
 
 A **firewall rule** is exactly what it sounds like: an ACL entry on a network device. IMP doesn't manage the firewall — it tracks what was requested, what was approved, and what is verified, so the team can see at a glance whether a flow is blocked by an outstanding FW change. Rules capture `source_host` / `source_cidr`, `dest_host` / `dest_cidr`, `ports`, `protocol`, `device`, `change_ref` (ticket reference), and `status` (`requested` / `open` / `verified`). Per-environment variants live in `firewall_rule_env_overlay`.
 
 A rule is linked to one or more connections via `firewall_rule_connection`, and (optionally) to specific flows via `firewall_rule_flow`. Preflight (DEV) shows you every rule that applies to the connections used by a flow, plus its status per env. Firewall rules get stable IDs `FW-01`, `FW-02`, … per project.
+
+[↑ Back to top](#table-of-contents)
 
 ## Credential location
 
@@ -152,6 +200,8 @@ A **credential location** describes **where a secret lives**, not what its value
 A credential location is attached to either a connection or an endpoint. At run time the engine calls `resolveCredentialForConnection` (in `src/engine/resolve.ts`) which, after applying any per-environment overlay, reads `process.env[envVarName]` to fetch the actual value. The value never round-trips through MariaDB and is never returned by an API response.
 
 To rotate a secret you edit the value in the repo-local `.env` and restart the dev container (`./dev.sh restart`). The CONFIG layer is unchanged.
+
+[↑ Back to top](#table-of-contents)
 
 ## Data mapping and field rule
 
@@ -182,11 +232,15 @@ A field rule also carries `required` (raise an error if the result is empty) and
 
 Mapping stable IDs are `MAP-01`, `MAP-02`, … per project.
 
+[↑ Back to top](#table-of-contents)
+
 ## System of record (SoR)
 
 For each shared entity (Customer, Order, Invoice, …) there is exactly one **System of Record** within a project — the system whose copy of that entity wins on conflict. The `system_of_record` table has one active row per `(project_id, entity)`, enforced by a unique index on `(project_id, entity_active)`. The row also carries a `conflict_policy` (`source_wins` / `target_wins` / `last_write_wins` / `field_merge` / `manual_queue`).
 
 The readiness check ties SoR to mappings: **every entity that appears in a mapping must have an SoR entry**. If you map "Customer" but no system claims it, the project is blocked until you decide which system owns the truth.
+
+[↑ Back to top](#table-of-contents)
 
 ## Flow
 
@@ -203,6 +257,8 @@ A flow can also have **flow dependencies** (`flow_dependency` rows): "FLOW-02 ca
 
 The readiness check requires every active flow to have ≥1 mapping, ≥1 connection, and trigger config matching its trigger type. A `webhook` trigger requires an endpoint with `idempotency_key_jsonpath` set, so the engine can dedupe re-delivered webhooks.
 
+[↑ Back to top](#table-of-contents)
+
 ## Job, flow run, record sync log, dead letter
 
 When a flow is triggered (UI, scheduler, webhook, reprocess), a row goes into the **job queue** with `status='ready'`. The worker dequeues with `SELECT ... FOR UPDATE SKIP LOCKED`, marks it `running`, opens a **flow_run** record, and walks the lifecycle (preflight → for each mapping: extract → transform → match → load → reconcile → outbox).
@@ -210,6 +266,8 @@ When a flow is triggered (UI, scheduler, webhook, reprocess), a row goes into th
 Each step writes a **flow_run_step** row. Each individual record that succeeds gets a **record_sync_log** row keyed by the **idempotency key** (see below). Each individual record that fails gets a **dead_letter** row keyed by the same idempotency key. A **reconciliation_report** row is written at the end. A **preflight_report** row is written for the preflight step. An **outbox_event** row (`flow.finished` or `flow.failed`) is written for fan-out.
 
 See [`engine.md`](./engine.md) for the full lifecycle and [`data-model.md`](./data-model.md) for the column-level reference.
+
+[↑ Back to top](#table-of-contents)
 
 ## Cross-cutting rules
 
@@ -269,6 +327,8 @@ For each record processed by a flow, the engine computes a SHA-256 of `flowId | 
 
 Every mutation goes through `src/repo/withAudit.ts`. In a single transaction it loads the row's before state, runs the caller's change, loads the after state, and writes a `audit_entry` row with `actor_user_id` / `actor_label` / `entity_type` / `entity_id` / `action` / `before_json` / `after_json`. It also optionally writes an `outbox_event` row for fan-out (Slack, SSE, metrics). If anything in the chain throws, the whole transaction rolls back; if it throws a duplicate-key error, it becomes a 409 Conflict at the API edge. There is no "write a row then write the audit row" double-write problem.
 
+[↑ Back to top](#table-of-contents)
+
 ## Glossary
 
 - **Accountable** — the unique person on the hook for a work item, enforced one-per-work-item by the DB.
@@ -302,3 +362,12 @@ Every mutation goes through `src/repo/withAudit.ts`. In a single transaction it 
 - **System** — a participating application or service. Stable ID `SYS-A`, `SYS-B`, …
 - **Trigger** — what causes a flow to run: `schedule`, `webhook`, `poll`, `on_demand`.
 - **Webhook trigger** — an endpoint with `idempotency_key_jsonpath` set, exposed at `POST /webhooks/:projectId/:endpointId`, gated by `x-imp-webhook-secret`.
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

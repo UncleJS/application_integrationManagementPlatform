@@ -1,6 +1,27 @@
 # Development
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 This document is for the engineer extending IMP — adding entities, connectors, transform operators, schema changes, or just understanding the local dev loop. Read [`architecture.md`](./architecture.md) first if you haven't; it has the layered map this doc references.
+
+## Table of Contents
+
+- [Repo layout](#repo-layout)
+- [Workflow](#workflow)
+- [Schema changes](#schema-changes)
+- [Adding a new entity](#adding-a-new-entity)
+- [Adding a connector](#adding-a-connector)
+- [Adding a transform operator](#adding-a-transform-operator)
+- [Frontend conventions](#frontend-conventions)
+- [Code style](#code-style)
+- [Common workflows](#common-workflows)
+- [What you should NOT do](#what-you-should-not-do)
+- [License](#license)
 
 ## Repo layout
 
@@ -41,6 +62,8 @@ This document is for the engineer extending IMP — adding entities, connectors,
 │   └── transform.test.ts               # unit tests for the transform DSL
 ├── tsconfig.json / tsconfig.base.json
 ```
+
+[↑ Back to top](#table-of-contents)
 
 ## Workflow
 
@@ -114,6 +137,8 @@ git add package.json bun.lockb
 
 If a Node-only library refuses to build in Bun, check the `bun-production` skill in `~/.claude/CLAUDE.md` for alternatives. Default to Bun.
 
+[↑ Back to top](#table-of-contents)
+
 ## Schema changes
 
 The schema lives in `src/db/migrations/`. The current state is a single file: `0001_initial.sql`. New changes go into `0002_<name>.sql`, `0003_<name>.sql`, etc.
@@ -159,6 +184,8 @@ If you add a relationship:
 - Do NOT declare `*_active` generated columns — the app never writes them; the DB computes them on insert/update.
 - Run `./dev.sh exec bun run typecheck` to catch type drift.
 
+[↑ Back to top](#table-of-contents)
+
 ## Adding a new entity
 
 The platform is generic for a reason. Adding a new project-scoped entity should be a five-step change:
@@ -171,6 +198,8 @@ The platform is generic for a reason. Adding a new project-scoped entity should 
 
 If the entity has its own stable-ID pattern, add a branch in `src/repo/ids.ts`.
 
+[↑ Back to top](#table-of-contents)
+
 ## Adding a connector
 
 See [`engine.md`](./engine.md#adding-a-new-connector) for the full walk-through. Summary:
@@ -180,9 +209,13 @@ See [`engine.md`](./engine.md#adding-a-new-connector) for the full walk-through.
 3. If the mechanism is new, add the ENUM value to `endpoint.mechanism` in a fresh migration.
 4. Add a test that defines a project using the new connector via REST and asserts the flow runs.
 
+[↑ Back to top](#table-of-contents)
+
 ## Adding a transform operator
 
 In `src/engine/transform.ts`, add a `case` to the operator switch. Document the operator and its `transform_args` shape in [`engine.md`](./engine.md#the-transform-dsl). Add a unit test in `tests/transform.test.ts` and a field rule using it in `tests/end-to-end.test.ts` so the test suite exercises the new path.
+
+[↑ Back to top](#table-of-contents)
 
 ## Frontend conventions
 
@@ -216,6 +249,8 @@ If you're adding a new CRUD-style tab:
 
 `src/web/api.ts` exposes `api.get`, `api.post`, `api.patch` with a typed JSON body and credentials included (cookie). It throws on non-2xx; pages should `try/catch` and surface errors via `<ErrorBox>`.
 
+[↑ Back to top](#table-of-contents)
+
 ## Code style
 
 The repo's idioms (not enforced by a linter; pick them up from the existing files):
@@ -226,6 +261,8 @@ The repo's idioms (not enforced by a linter; pick them up from the existing file
 - Database access goes through `rawPool` (mysql2) for raw SQL or `db` (Drizzle) for typed queries. Pick one per call site; don't mix them inside one function.
 - Errors are explicit subclasses in `src/shared/errors.ts` (`NotFoundError`, `UnauthorizedError`, `ForbiddenError`, `ConflictError`, `ValidationError`). They become the right status + JSON in `onError`.
 - Engine code is testable. `apply()` for the transform DSL is pure; connectors are interface-pinned; the lifecycle is a single function that's exercised by `runFlowInline` directly from tests.
+
+[↑ Back to top](#table-of-contents)
 
 ## Common workflows
 
@@ -264,6 +301,8 @@ Re-run `./dev.sh exec bun run typecheck`. The enums are shared by Elysia body sc
 
 Add the subclass to `src/shared/errors.ts`. It picks up the status / details translation in `onError` automatically because it extends `HttpError`.
 
+[↑ Back to top](#table-of-contents)
+
 ## What you should NOT do
 
 These would each break an invariant the platform relies on:
@@ -276,3 +315,12 @@ These would each break an invariant the platform relies on:
 - **Install a runtime on the host** — every dependency lives in the dev image. The host has `podman`, `git`, a shell, and `bun` (for Claude). That's it.
 - **Push the dev image, publish a package, or open a tunnel** — local-only. Ask the user first.
 - **Add a `Co-Authored-By:` trailer in a commit** — disabled by the global standards.
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

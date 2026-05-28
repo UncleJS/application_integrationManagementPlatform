@@ -1,8 +1,35 @@
 # Data Model
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 The canonical schema lives in `src/db/migrations/0001_initial.sql`. This document is a structured tour of it — what each table is for, the key columns, the constraints, and the cross-cutting patterns (archive-only lifecycle, generated `*_active` uniqueness, env overlays, idempotency).
 
 Drizzle types in `src/db/schema/index.ts` mirror the SQL tables one-for-one. The generated `*_active` columns are not declared in Drizzle because the app never writes them — the DB computes them.
+
+## Table of Contents
+
+- [Patterns used throughout](#patterns-used-throughout)
+- [Identity and access](#identity-and-access)
+- [ID sequencing](#id-sequencing)
+- [Project and environments](#project-and-environments)
+- [People and RACI](#people-and-raci)
+- [Systems and endpoints](#systems-and-endpoints)
+- [Network: connections, connectivity, path intermediaries](#network-connections-connectivity-path-intermediaries)
+- [Credentials](#credentials)
+- [Mappings and field rules](#mappings-and-field-rules)
+- [System of record](#system-of-record)
+- [Flows and their links](#flows-and-their-links)
+- [Firewall rules](#firewall-rules)
+- [Requirements, rules, error policy](#requirements-rules-error-policy)
+- [Runtime tables (the engine's working set)](#runtime-tables-the-engines-working-set)
+- [Audit and outbox](#audit-and-outbox)
+- [Quick-reference: which tables have what](#quick-reference-which-tables-have-what)
+- [License](#license)
 
 ## Patterns used throughout
 
@@ -64,6 +91,8 @@ Every datetime column ends in `_UTC`. The DB session is `SET SESSION time_zone =
 
 ---
 
+[↑ Back to top](#table-of-contents)
+
 ## Identity and access
 
 ### `app_user`
@@ -97,6 +126,8 @@ Server-side sessions. The cookie carries only the random `id`; everything else (
 
 Index `idx_app_session_user`.
 
+[↑ Back to top](#table-of-contents)
+
 ## ID sequencing
 
 ### `id_sequence`
@@ -109,6 +140,8 @@ Counter rows used by `src/repo/ids.ts`. PK is `(project_id, entity_type)`. `proj
 | `entity_type` | VARCHAR(64) | `project`, `system`, `endpoint`, `connection`, `mapping`, `flow`, `firewall_rule`, `functional_req`, `non_functional_req`, `business_rule` |
 | `next_value` | INT UNSIGNED | bumped under `FOR UPDATE` |
 | `updated_at_UTC` | DATETIME(6) | |
+
+[↑ Back to top](#table-of-contents)
 
 ## Project and environments
 
@@ -141,6 +174,8 @@ DEV / TEST / STG / PROD per project. Created automatically when a project is cre
 | `notes` | TEXT | |
 
 **Unique among active**: `(project_id, code_active)`.
+
+[↑ Back to top](#table-of-contents)
 
 ## People and RACI
 
@@ -186,6 +221,8 @@ Also enforces "one R/C/I per person per work item" via `role_person_active = CON
 | `notes` | TEXT | |
 
 Index `idx_raci_work_item (work_item_type, work_item_id)`.
+
+[↑ Back to top](#table-of-contents)
 
 ## Systems and endpoints
 
@@ -246,6 +283,8 @@ Per-environment `base_url` override.
 
 **Unique among active**: `(endpoint_id, env_active)`.
 
+[↑ Back to top](#table-of-contents)
+
 ## Network: connections, connectivity, path intermediaries
 
 ### `connection`
@@ -287,6 +326,8 @@ Network components between source and destination on the wire. `path_intermediar
 
 `path_intermediary_target.target_type` is `connection` / `endpoint` / `flow`. **Unique**: `(path_intermediary_id, target_type, target_id)`.
 
+[↑ Back to top](#table-of-contents)
+
 ## Credentials
 
 ### `credential_location`
@@ -306,6 +347,8 @@ Where a secret lives — never what its value is.
 ### `credential_location_env_overlay`
 
 Per-environment override of `store_location` and `env_var_name` — e.g. DEV reads `IMP_SYS_A_API_KEY_DEV` while PROD reads `IMP_SYS_A_API_KEY_PROD`.
+
+[↑ Back to top](#table-of-contents)
 
 ## Mappings and field rules
 
@@ -341,6 +384,8 @@ One transformation step. See [`engine.md`](./engine.md#the-transform-dsl) for op
 | `required` | BOOLEAN | empty result → error |
 | `default_if_empty` | TEXT | substitute when source is null/empty |
 
+[↑ Back to top](#table-of-contents)
+
 ## System of record
 
 ### `system_of_record`
@@ -354,6 +399,8 @@ The canonical system for an entity. Exactly one active row per `(project, entity
 | `conflict_policy` | ENUM | `source_wins`/`target_wins`/`last_write_wins`/`field_merge`/`manual_queue` |
 
 **Unique among active**: `(project_id, entity_active)`.
+
+[↑ Back to top](#table-of-contents)
 
 ## Flows and their links
 
@@ -397,6 +444,8 @@ Links a flow to one or more mappings with `ordinal`. The engine processes mappin
 
 **Unique among active**: `(flow_id, depends_on_active)`.
 
+[↑ Back to top](#table-of-contents)
+
 ## Firewall rules
 
 ### `firewall_rule`
@@ -423,6 +472,8 @@ n-to-n junction tables. A rule applies to one or more connections, and optionall
 ### `firewall_rule_env_overlay`
 
 Per-environment `status`, `change_ref`, `notes`. A rule can be `requested` in DEV but `verified` in PROD.
+
+[↑ Back to top](#table-of-contents)
 
 ## Requirements, rules, error policy
 
@@ -451,6 +502,8 @@ One active row per project (`active_flag` generated column + unique).
 ### `open_question`, `assumption`, `risk`, `glossary_term`
 
 Documentation tables for the scoping process. `glossary_term` has unique-among-active `term_active`.
+
+[↑ Back to top](#table-of-contents)
 
 ## Runtime tables (the engine's working set)
 
@@ -537,6 +590,8 @@ Post-run consistency check.
 
 Snapshot of the preflight result. `detail_json` carries hosts, ports, firewall rule IDs, path intermediaries, credential presence, RACI.
 
+[↑ Back to top](#table-of-contents)
+
 ## Audit and outbox
 
 ### `audit_entry`
@@ -569,6 +624,8 @@ Index: `(published_at_UTC, created_at_UTC)` for the publisher loop.
 
 ---
 
+[↑ Back to top](#table-of-contents)
+
 ## Quick-reference: which tables have what
 
 | Pattern | Tables that use it |
@@ -582,3 +639,12 @@ Index: `(published_at_UTC, created_at_UTC)` for the publisher loop.
 | One-per-(project, entity) | `system_of_record` (via `entity_active`) |
 | One-Accountable-per-work-item | `raci_assignment` (via `is_accountable_active`) |
 | Idempotency unique | `record_sync_log.idempotency_key` (globally unique) |
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

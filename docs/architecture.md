@@ -1,6 +1,23 @@
 # Architecture
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 This document is the technical map of IMP — what's running where, how the pieces fit together, and why the structural decisions were made. If you're trying to understand "what is actually executing when I click Run now", or "how do I split this into separate API / worker containers for production", start here.
+
+## Table of Contents
+
+- [Two layers: CONFIG and ENGINE](#two-layers-config-and-engine)
+- [Container topology](#container-topology)
+- [The application container (`imp-dev`)](#the-application-container-imp-dev)
+- [Logical layers](#logical-layers)
+- [Cross-cutting non-functional decisions](#cross-cutting-non-functional-decisions)
+- [Where things live (file map)](#where-things-live-file-map)
+- [License](#license)
 
 ## Two layers: CONFIG and ENGINE
 
@@ -10,6 +27,8 @@ IMP is split into two layers that should be kept clean of each other:
 - **ENGINE** is one generic pipeline that reads CONFIG and runs whatever it finds: dequeue → preflight → for each mapping (extract → transform → match → load) → reconcile → outbox. There is no per-project code path.
 
 A new integration is a CONFIG change, not an ENGINE change. The test suite ends with a "genericness" test that defines a brand-new project end-to-end through the REST API and runs it without touching any code; if that test passes, the platform is generic.
+
+[↑ Back to top](#table-of-contents)
 
 ## Container topology
 
@@ -70,6 +89,8 @@ The `EnvironmentFile=@REPO_DIR@/.env` directive points every container at the **
 - systemd user services: standard observability (`journalctl --user -u imp-dev.service`), restart policies (`Restart=on-failure`), dependency wiring (`After=`, `Requires=`).
 - No bind mounts. The Containerfile.dev `COPY`s the source into the image at build time, so the container has exactly the code its image was built with. To pick up local changes you rebuild the image and restart the dev container — see [`operations.md`](./operations.md#dev-loop). Named volumes (`imp-workspace`, `imp-mariadb-data`) are used for state that needs to survive container restarts.
 
+[↑ Back to top](#table-of-contents)
+
 ## The application container (`imp-dev`)
 
 The dev container is the heart of the running system. In dev it hosts three long-running services in one process tree, started by `scripts/dev-entrypoint.sh`:
@@ -97,6 +118,8 @@ For a real deployment you don't want all three services in one process. The spli
 They share the same image (`localhost/imp:latest`), the same pod, the same `.env`, the same DB. The migration / bootstrap steps move to a one-shot Quadlet unit (`imp-migrate.container`) that the API + worker units depend on.
 
 See [`operations.md`](./operations.md#production-split) for the concrete unit-file changes.
+
+[↑ Back to top](#table-of-contents)
 
 ## Logical layers
 
@@ -232,6 +255,8 @@ MariaDB 11.4 with 50+ tables in `src/db/migrations/0001_initial.sql`. Drizzle Ty
 
 See [`data-model.md`](./data-model.md) for the table reference.
 
+[↑ Back to top](#table-of-contents)
+
 ## Cross-cutting non-functional decisions
 
 These are the small structural choices that shape the system; they're called out so a developer who picks the codebase up doesn't have to re-derive them.
@@ -272,6 +297,8 @@ There is no production code path that issues a `DELETE`. Every "remove" is `UPDA
 ### Stubs use the same image
 
 `imp-stub-crm` and `imp-stub-billing` reuse `localhost/imp-dev:latest` with a different `Exec=` line. That keeps the image count to one in dev and means the stubs ship with the same Bun runtime as the API. In a real deployment you'd swap them for the real systems they imitate.
+
+[↑ Back to top](#table-of-contents)
 
 ## Where things live (file map)
 
@@ -327,3 +354,12 @@ src/
     index.ts                           # job + scheduler + outbox loops
 tests/                                 # bun:test suite (drives via REST)
 ```
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

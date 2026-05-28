@@ -1,8 +1,32 @@
 # Operations
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 This document is for the person running IMP — bringing the pod up, tailing logs, rotating secrets, backing up the database, and cutting over from dev to a production split. All commands run on the host; nothing here requires logging into a container directly except via `./dev.sh exec`.
 
 Hard rule, repeated from `~/.claude/CLAUDE.md`: **local-only**. No public tunnels, no hosted deploys, no image pushes off this box without explicit user approval at the moment of the action.
+
+## Table of Contents
+
+- [Prerequisites](#prerequisites)
+- [`./dev.sh` reference](#devsh-reference)
+- [Quadlet unit layout](#quadlet-unit-layout)
+- [Secrets](#secrets)
+- [Bootstrap admin](#bootstrap-admin)
+- [Backups](#backups)
+- [PII redaction](#pii-redaction)
+- [Watching the scheduler](#watching-the-scheduler)
+- [Watching the worker generally](#watching-the-worker-generally)
+- [Production split](#production-split)
+- [Health checks](#health-checks)
+- [Common operational tasks](#common-operational-tasks)
+- [Local-only checklist](#local-only-checklist)
+- [License](#license)
 
 ## Prerequisites
 
@@ -13,6 +37,8 @@ The host needs:
 - `git`, a POSIX shell, and `bun` (for invoking Claude Code itself; not required for IMP at runtime)
 
 No Node, no npm, no Python, no extra runtimes on the host. Everything in IMP lives inside its containers.
+
+[↑ Back to top](#table-of-contents)
 
 ## `./dev.sh` reference
 
@@ -100,6 +126,8 @@ This is `podman exec -it imp-dev <cmd>`. The shell lands in `/workspace`.
 
 Stops everything, removes the Quadlet unit files from `~/.config/containers/systemd/`, removes containers, removes the dev image, removes named volumes (both `imp-workspace`, `imp-mariadb-data`, and the `systemd-imp-*` variants), and `daemon-reload`s. **This drops the database.** Use it when you want a clean slate or when uninstalling.
 
+[↑ Back to top](#table-of-contents)
+
 ## Quadlet unit layout
 
 The unit files live in the repo at `.quadlet/`:
@@ -119,6 +147,8 @@ imp-mariadb-data.volume
 Editing a unit means re-running `./dev.sh up` (which re-renders) or running `install_quadlet` manually and then `systemctl --user daemon-reload`.
 
 Quadlet generator output (the actual systemd unit files) lives in `~/.config/systemd/user.control/` — you generally don't read them; `journalctl` and `systemctl --user status` are sufficient.
+
+[↑ Back to top](#table-of-contents)
 
 ## Secrets
 
@@ -167,6 +197,8 @@ For a real deployment, swap to per-endpoint secrets stored as `credential_locati
 
 For application secrets (API keys, etc.) you can add a Vault sidecar in the same pod and extend `resolveCredentialForConnection` with a `vault:/...` reader. The DB and UI don't change.
 
+[↑ Back to top](#table-of-contents)
+
 ## Bootstrap admin
 
 On first start, `scripts/bootstrap-admin.ts` (run by `scripts/dev-entrypoint.sh` after migrations) creates one admin user from the env:
@@ -180,6 +212,8 @@ Behaviour is **idempotent**:
 - If the email doesn't exist yet, it creates the row with `role='admin'`.
 
 The seed script (`./dev.sh seed`) logs in as `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD`. Keep them aligned.
+
+[↑ Back to top](#table-of-contents)
 
 ## Backups
 
@@ -215,6 +249,8 @@ Restore by `podman volume create imp-mariadb-data` (after a `./dev.sh purge`) fo
 - The dev image — `./dev.sh up` rebuilds it from the working copy.
 - `.env` — it's in your `.gitignore`; back up by copying it to your offline secret store. Do not put it under version control.
 
+[↑ Back to top](#table-of-contents)
+
 ## PII redaction
 
 To redact a user or person row in place:
@@ -239,6 +275,8 @@ WHERE id = ?;
 
 The row stays, so any audit history and any RACI assignments / project_person rows that reference it remain consistent. This is what the audit log captures as `action='redact'`. A REST `POST /<entity>/:id/redact` endpoint is a future addition — for now redaction is a SQL operation.
 
+[↑ Back to top](#table-of-contents)
+
 ## Watching the scheduler
 
 The scheduler loop in `src/worker/index.ts` evaluates flows with `trigger_type IN ('schedule','poll')` and `trigger_cron IS NOT NULL` every minute. To verify a scheduled flow is firing:
@@ -260,6 +298,8 @@ If the flow isn't firing:
 - Check there's a DEV environment for the project (the scheduler enqueues to DEV).
 - Check the readiness report — `assertFlowReady` will fail the run if the flow isn't ready.
 
+[↑ Back to top](#table-of-contents)
+
 ## Watching the worker generally
 
 Three loop tags to grep for:
@@ -269,6 +309,8 @@ Three loop tags to grep for:
 - `outbox` — the outbox loop published an event
 
 Job failures land in `last_error` on `job_queue` and `error_summary` on `flow_run`, and as `flow.failed` outbox events.
+
+[↑ Back to top](#table-of-contents)
 
 ## Production split
 
@@ -324,6 +366,8 @@ Tag as `localhost/imp:<git-sha>` and update the Quadlet `Image=` lines according
 
 The pod still publishes 8080 + 5173 on 127.0.0.1. To expose them externally, run an `imp-edge.container` (Caddy / nginx) in the same pod with a published port 443 and TLS termination. The pod is the unit of network namespace — `localhost:8080` works between containers regardless.
 
+[↑ Back to top](#table-of-contents)
+
 ## Health checks
 
 - API: `GET http://localhost:8080/health` → `{ ok: true }`. No auth required.
@@ -331,6 +375,8 @@ The pod still publishes 8080 + 5173 on 127.0.0.1. To expose them externally, run
 - Stubs: `GET http://localhost:9101/health` and `:9102/health`. Pod-internal only.
 
 In production, point your monitor at the API `/health` endpoint behind the reverse proxy.
+
+[↑ Back to top](#table-of-contents)
 
 ## Common operational tasks
 
@@ -382,6 +428,8 @@ UPDATE job_queue SET status='cancelled' WHERE flow_id=? AND status='ready';
 
 The worker will then ignore them.
 
+[↑ Back to top](#table-of-contents)
+
 ## Local-only checklist
 
 Before any action that could send data off the box, **stop and verify**:
@@ -393,3 +441,12 @@ Before any action that could send data off the box, **stop and verify**:
 - Tunnels (ngrok, Cloudflare Funnel, Tailscale Funnel) → **don't**. Use a real deployment instead.
 
 The full policy is in the `local-only-no-publish` skill referenced from `~/.claude/CLAUDE.md`.
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

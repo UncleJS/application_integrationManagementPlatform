@@ -1,6 +1,30 @@
 # Engine
 
+![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
+![Runtime](https://img.shields.io/badge/runtime-Bun-black)
+![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
+![API](https://img.shields.io/badge/api-Elysia-7c3aed)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
+![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+
 The IMP engine is one generic pipeline that reads CONFIG (the data model — see [`concepts.md`](./concepts.md)) and executes whatever it finds. This document covers the lifecycle, the worker loops, the connector interface, the transform DSL, idempotency, and reconciliation. Code paths refer to files under `src/engine/` unless noted.
+
+## Table of Contents
+
+- [The lifecycle in one diagram](#the-lifecycle-in-one-diagram)
+- [The job queue](#the-job-queue)
+- [`runJobById` in detail](#runjobbyid-in-detail)
+- [Inline runs](#inline-runs)
+- [The `Connector` interface](#the-connector-interface)
+- [Built-in connectors](#built-in-connectors)
+- [The transform DSL](#the-transform-dsl)
+- [Idempotency](#idempotency)
+- [Reconciliation](#reconciliation)
+- [Preflight](#preflight)
+- [Worker loops](#worker-loops)
+- [Adding a new connector](#adding-a-new-connector)
+- [Adding a new transform operator](#adding-a-new-transform-operator)
+- [License](#license)
 
 ## The lifecycle in one diagram
 
@@ -57,6 +81,8 @@ sequenceDiagram
 
 The same code runs whether the trigger was a schedule, an inbound webhook, a "Run now" click, or a dead-letter reprocess. The trigger source is just a column on `job_queue` and `flow_run`.
 
+[↑ Back to top](#table-of-contents)
+
 ## The job queue
 
 `job_queue` is a regular MariaDB table that the engine uses as a transactional queue. Status transitions: `ready` → `running` → `done` | `failed`. Optional fields:
@@ -94,6 +120,8 @@ COMMIT;
 - `src/api/routes/webhooks.ts` — inbound webhooks
 - `src/worker/index.ts` — `schedulerLoop` when a cron fires
 - `lifecycle.ts` — `reprocessDeadLetter`
+
+[↑ Back to top](#table-of-contents)
 
 ## `runJobById` in detail
 
@@ -136,6 +164,8 @@ COMMIT;
 
 If anything before the mapping loop throws, `failRun(runId, jobId, summary)` writes `status='failed'` to both `flow_run` and `job_queue`, plus a `'flow.failed'` outbox event.
 
+[↑ Back to top](#table-of-contents)
+
 ## Inline runs
 
 `runFlowInline(jobId)` is the same as `runJobById(jobId, 'inline')`. The API exposes it as `POST /flows/:id/run?env=DEV&inline=true`. It is used by:
@@ -145,6 +175,8 @@ If anything before the mapping loop throws, `failRun(runId, jobId, summary)` wri
 - Dead-letter reprocess, so the new run completes before the API responds (and the original dead-letter row gets archived with `reprocessed_run_id` set).
 
 Otherwise the regular worker job loop picks it up.
+
+[↑ Back to top](#table-of-contents)
 
 ## The `Connector` interface
 
@@ -214,6 +246,8 @@ const REG: Record<string, Connector> = {
 
 If the engine encounters an endpoint with `mechanism='soap'` today, `validateConfig` returns errors and the run fails fast. To enable a mechanism, replace the stub with a real implementation — see [Adding a new connector](#adding-a-new-connector) below.
 
+[↑ Back to top](#table-of-contents)
+
 ## Built-in connectors
 
 ### REST (`src/engine/connectors/RestConnector.ts`)
@@ -248,6 +282,8 @@ Source-only. The handler at `POST /webhooks/:projectId/:endpointId` enforces `x-
 ### NotImplemented stubs
 
 `src/engine/connectors/NotImplemented.ts` provides `SoapConnector`, `GraphQLConnector`, `SftpConnector`, `MqConnector`, `DbConnector`. Their `validateConfig` returns an error like `"soap connector not implemented"`. They satisfy the interface so TypeScript is happy and the engine's switch through mechanism types stays exhaustive; replacing one with a real impl is a drop-in change.
+
+[↑ Back to top](#table-of-contents)
 
 ## The transform DSL
 
@@ -303,6 +339,8 @@ This is the right place to encode "the CRM stores status as `A`/`I`, the Billing
 - It does not have access to the *target* current state. If you need "merge with target", that's a job for the connector (or a future `xref_table` unique-key strategy).
 - It does not validate ranges or business rules. Use the `error_handling_policy` and `business_rule` tables to document them; enforcement is the connector's job.
 
+[↑ Back to top](#table-of-contents)
+
 ## Idempotency
 
 `computeIdempotencyKey({ flowId, sourceSystemId, sourcePk, sourceVersion })` in `src/engine/idempotency.ts`:
@@ -321,11 +359,15 @@ Three consequences worth internalising:
 
 The REST connector defaults `sourceVersion` to `item.version` when present, `null` otherwise. The Webhook connector defaults to `null` (webhooks already deliver new payloads under new IDs).
 
+[↑ Back to top](#table-of-contents)
+
 ## Reconciliation
 
 `reconcile(conn, { flowRunId, flowId, projectId })` in `src/engine/reconcile.ts` is the post-load step. The current implementation computes counts and checksums over `record_sync_log` for the run and writes a `reconciliation_report` row. The report carries `source_count`, `target_count`, `drift_count`, `source_checksum`, `target_checksum`, and a free-form `detail_json`.
 
 A production reconciler would extend this to **re-pull** the full set of records from source and target, diff them, and report missing or mismatched rows. The data model is already there — `reconciliation_report.detail_json` is a deliberate JSON blob so a richer impl can attach as much detail as it wants.
+
+[↑ Back to top](#table-of-contents)
 
 ## Preflight
 
@@ -344,6 +386,8 @@ A production reconciler would extend this to **re-pull** the full set of records
 The result is a structured `PreflightReport` (status, source/dest connector checks, per-connection details, flow people, warnings, errors). A row in `preflight_report` is written for history.
 
 Preflight is callable directly via the API (`POST /flows/:id/preflight?env=DEV`) — that's what the UI's "Preflight (DEV)" button does. It's also called from `runJobById` as the first step of every run.
+
+[↑ Back to top](#table-of-contents)
 
 ## Worker loops
 
@@ -402,6 +446,8 @@ For each row, log it (in production: fan out to Slack / SSE / metrics / email �
 
 The outbox is the right place to add "notify on flow failure" — write a webhook publisher in this loop that POSTs `'flow.failed'` payloads to a configurable URL. The engine doesn't need to know about it.
 
+[↑ Back to top](#table-of-contents)
+
 ## Adding a new connector
 
 1. **Pick the mechanism string** — what value will appear in `endpoint.mechanism`? `soap` is reserved; `kafka` would be a new one (you'd also add it to the `endpoint.mechanism` enum in `src/db/migrations/000X_*.sql`).
@@ -429,6 +475,8 @@ The outbox is the right place to add "notify on flow failure" — write a webhoo
 
 The interface is deliberately small. If you find yourself reaching outside it (e.g. needing to share state between `extract` and `load`), use `ConnectorContext` — extend the type if necessary — rather than module-level globals.
 
+[↑ Back to top](#table-of-contents)
+
 ## Adding a new transform operator
 
 In `src/engine/transform.ts`, the `transformValue` switch is the home of operators. To add e.g. `slugify`:
@@ -445,3 +493,12 @@ case "slugify": {
 Document the operator in this file (the table above) and the `transform_args` shape, if any. Add a field rule using it in a test mapping so the test suite exercises the new path.
 
 The `default` case in the switch falls through with no transformation, so an unknown operator left in a CONFIG is a non-blocking inconsistency, not a failure. The engine doesn't ship enforcement for "every operator referenced by a field rule must be implemented" — if your team needs that guard, add it to the readiness check in `src/validate/readiness.ts`.
+
+[↑ Back to top](#table-of-contents)
+
+## License
+
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+
+[↑ Back to top](#table-of-contents)

@@ -24,7 +24,7 @@ import { reconcileRoutes } from "./routes/reconcile.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 
-const PORT = Number(process.env.IMP_API_PORT ?? 8080);
+const PORT = Number(process.env.IMP_API_PORT ?? 28601);
 const IS_PROD = process.env.IMP_NODE_ENV === "production";
 
 await ping();

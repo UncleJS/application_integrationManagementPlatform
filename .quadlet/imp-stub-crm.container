@@ -9,7 +9,7 @@ ContainerName=imp-stub-crm
 Pod=imp-pod.pod
 Exec=bun run src/stubs/crm/index.ts
 EnvironmentFile=@REPO_DIR@/.env
-Environment=IMP_STUB_PORT=9101
+Environment=IMP_STUB_PORT=28602
 Environment=IMP_STUB_NAME=CRM
 
 [Service]

@@ -32,7 +32,7 @@ bun run src/api/server.ts &
 API_PID=$!
 bun run src/worker/index.ts &
 WORKER_PID=$!
-bun x vite --config src/web/vite.config.ts --host 0.0.0.0 --port "${IMP_WEB_PORT:-5173}" &
+bun x vite --config src/web/vite.config.ts --host 0.0.0.0 --port "${IMP_WEB_PORT:-28600}" &
 WEB_PID=$!
 
 trap "kill ${API_PID} ${WORKER_PID} ${WEB_PID} 2>/dev/null || true" EXIT

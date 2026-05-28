@@ -37,11 +37,11 @@ Two layers, kept clean: **CONFIG** (every entity in the data model lives in Mari
 
 | Container | Image | Ports | Notes |
 |---|---|---|---|
-| `imp-pod` (pod) | — | publishes `127.0.0.1:8080` (API) and `127.0.0.1:5173` (web) | one pod, no host network |
+| `imp-pod` (pod) | — | publishes `127.0.0.1:28601` (API) and `127.0.0.1:28600` (web) | one pod, no host network |
 | `imp-mariadb` | `docker.io/library/mariadb:11.4` | pod-internal only | named volume `imp-mariadb-data` |
 | `imp-dev` | `localhost/imp-dev:latest` | — | dev container: runs API + worker + Vite + migrations + bootstrap admin |
-| `imp-stub-crm` | `localhost/imp-dev:latest` (different `Exec=`) | pod-internal :9101 | in-memory CRM REST stub |
-| `imp-stub-billing` | `localhost/imp-dev:latest` (different `Exec=`) | pod-internal :9102 | in-memory Billing REST stub |
+| `imp-stub-crm` | `localhost/imp-dev:latest` (different `Exec=`) | pod-internal :28602 | in-memory CRM REST stub |
+| `imp-stub-billing` | `localhost/imp-dev:latest` (different `Exec=`) | pod-internal :28603 | in-memory Billing REST stub |
 
 No bind mounts. Source is `COPY`d into the image at build time and pushed via the rebuild-and-restart loop (`./dev.sh restart`).
 
@@ -80,9 +80,9 @@ What `./dev.sh up` does:
 
 Once it's up:
 
-- Web UI: <http://localhost:5173>
-- API: <http://localhost:8080>
-- API docs (Swagger UI): <http://localhost:8080/docs>
+- Web UI: <http://localhost:28600>
+- API: <http://localhost:28601>
+- API docs (Swagger UI): <http://localhost:28601/docs>
 - Login: `admin@example.com` / `admin` (or whatever you set in `.env`)
 
 [↑ Back to top](#table-of-contents)

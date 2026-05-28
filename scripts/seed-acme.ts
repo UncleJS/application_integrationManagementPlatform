@@ -5,11 +5,11 @@ import { ImpClient } from "../src/seed/client.ts";
 // Idempotent-ish: re-running creates a new project, which is fine for demo.
 // In tests we wipe the DB first.
 
-const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:28601";
 const EMAIL = process.env.IMP_BOOTSTRAP_ADMIN_EMAIL ?? "admin@example.com";
 const PASS = process.env.IMP_BOOTSTRAP_ADMIN_PASSWORD ?? "admin";
-const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:9101";
-const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:9102";
+const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:28602";
+const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:28603";
 
 async function main(): Promise<void> {
   const c = new ImpClient(BASE);
@@ -110,14 +110,14 @@ async function main(): Promise<void> {
     name: "CRM → Billing customers",
     sourceEndpointId: epCRMcustomers.id, destEndpointId: epBILLcustomers.id,
     sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
-    ports: "9102", protocol: "https", direction: "outbound",
+    ports: "28603", protocol: "https", direction: "outbound",
     notes: "Used by FLOW-01 (nightly Customer sync).",
   });
   const connBILLtoCRM = await c.post<any>(`/api/v1/projects/${projId}/connections`, {
     name: "Billing → CRM order webhook",
     sourceEndpointId: epBILLorders.id, destEndpointId: epCRMorderWebhook.id,
     sourceHost: new URL(BILLING_URL).hostname, destHost: "localhost",
-    ports: "8080", protocol: "https", direction: "inbound",
+    ports: "28601", protocol: "https", direction: "inbound",
     notes: "Inbound webhook into IMP, then forwarded to CRM. Demonstrates inbound direction.",
   });
   const connCRMtoNOTIFY = await c.post<any>(`/api/v1/projects/${projId}/connections`, {
@@ -187,7 +187,7 @@ async function main(): Promise<void> {
   // Firewall rule
   const fw01 = await c.post<any>(`/api/v1/projects/${projId}/firewall-rules`, {
     sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
-    ports: "9102", protocol: "tcp", device: "edge-fw-01", status: "verified",
+    ports: "28603", protocol: "tcp", device: "edge-fw-01", status: "verified",
     notes: "Allow egress CRM → Billing.",
   });
   await c.post(`/api/v1/firewall-rules/${fw01.id}/connections`, { connectionId: connCRMtoBILL.id });

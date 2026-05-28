@@ -49,14 +49,14 @@ export async function resetDb(): Promise<void> {
 }
 
 export async function loggedInClient(): Promise<ImpClient> {
-  const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+  const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:28601";
   const c = new ImpClient(BASE);
   await c.login("admin@test.local", "test-admin");
   return c;
 }
 
 export async function waitForApi(): Promise<void> {
-  const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+  const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:28601";
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try {

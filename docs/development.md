@@ -93,7 +93,7 @@ The source is `COPY`'d into the image at build time (no bind mounts). To iterate
 
 Build time is a few seconds because Bun's installer is fast and only the `COPY` layer's content has changed.
 
-For frontend-only edits, Vite hot-reloads inside the container, so you don't need to `./dev.sh restart` for those — open <http://localhost:5173> and the UI refreshes on save. (Because there's no bind mount, you'd need a quick `./dev.sh restart` to pick up new files from the host. For TSX edits, `./dev.sh exec bash -c 'cat > src/web/...'` is too fiddly — just restart.)
+For frontend-only edits, Vite hot-reloads inside the container, so you don't need to `./dev.sh restart` for those — open <http://localhost:28600> and the UI refreshes on save. (Because there's no bind mount, you'd need a quick `./dev.sh restart` to pick up new files from the host. For TSX edits, `./dev.sh exec bash -c 'cat > src/web/...'` is too fiddly — just restart.)
 
 ### Tests
 
@@ -281,10 +281,10 @@ The DB is gone, so `./dev.sh seed` again to repopulate.
 
 ### "I want to test a webhook locally"
 
-The webhook receiver is on `http://127.0.0.1:8080/webhooks/<projectId>/<endpointId>`. With the ACME seed:
+The webhook receiver is on `http://127.0.0.1:28601/webhooks/<projectId>/<endpointId>`. With the ACME seed:
 
 ```sh
-curl -i -X POST http://127.0.0.1:8080/webhooks/<projectId>/<endpointId> \
+curl -i -X POST http://127.0.0.1:28601/webhooks/<projectId>/<endpointId> \
   -H "content-type: application/json" \
   -H "x-imp-webhook-secret: $IMP_WEBHOOK_SHARED_SECRET" \
   -H "x-imp-environment: DEV" \

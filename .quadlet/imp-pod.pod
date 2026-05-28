@@ -3,8 +3,8 @@ Description=IMP pod (Integration Management Platform)
 
 [Pod]
 PodName=imp-pod
-PublishPort=127.0.0.1:8080:8080
-PublishPort=127.0.0.1:5173:5173
+PublishPort=127.0.0.1:28601:28601
+PublishPort=127.0.0.1:28600:28600
 
 [Install]
 WantedBy=default.target

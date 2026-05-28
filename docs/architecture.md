@@ -39,16 +39,16 @@ graph TB
   subgraph host["RHEL 10 host (user session)"]
     subgraph pod["imp-pod (Podman pod)"]
       mariadb["imp-mariadb<br/>docker.io/library/mariadb:11.4<br/>pod-internal :3306"]
-      dev["imp-dev<br/>localhost/imp-dev:latest<br/>API :8080 + Worker + Vite :5173"]
-      stubCrm["imp-stub-crm<br/>localhost/imp-dev:latest<br/>:9101 (different Exec=)"]
-      stubBilling["imp-stub-billing<br/>localhost/imp-dev:latest<br/>:9102 (different Exec=)"]
+      dev["imp-dev<br/>localhost/imp-dev:latest<br/>API :28601 + Worker + Vite :28600"]
+      stubCrm["imp-stub-crm<br/>localhost/imp-dev:latest<br/>:28602 (different Exec=)"]
+      stubBilling["imp-stub-billing<br/>localhost/imp-dev:latest<br/>:28603 (different Exec=)"]
     end
     workspaceVol["imp-workspace<br/>named volume"]
     mariadbVol["imp-mariadb-data<br/>named volume"]
     envFile[".env (repo-local)"]
   end
-  browser["Browser at 127.0.0.1:5173"] --> dev
-  apiClient["API client at 127.0.0.1:8080"] --> dev
+  browser["Browser at 127.0.0.1:28600"] --> dev
+  apiClient["API client at 127.0.0.1:28601"] --> dev
   dev --> mariadb
   dev --> stubCrm
   dev --> stubBilling
@@ -62,10 +62,10 @@ graph TB
 
 Two ports are published from the pod to the loopback address only:
 
-- `127.0.0.1:8080` — the API and the webhook receiver
-- `127.0.0.1:5173` — the Vite dev server (web UI)
+- `127.0.0.1:28601` — the API and the webhook receiver
+- `127.0.0.1:28600` — the Vite dev server (web UI)
 
-Everything else — MariaDB on 3306, the CRM stub on 9101, the Billing stub on 9102 — is **pod-internal**. The host firewall never sees it.
+Everything else — MariaDB on 3306, the CRM stub on 28602, the Billing stub on 28603 — is **pod-internal**. The host firewall never sees it.
 
 ### Quadlet units
 
@@ -73,11 +73,11 @@ The unit files live in `.quadlet/`. `./dev.sh up` renders them into `${HOME}/.co
 
 | File | Type | What it defines |
 |---|---|---|
-| `imp-pod.pod` | Pod | The pod itself; publishes 8080 and 5173 on `127.0.0.1` |
+| `imp-pod.pod` | Pod | The pod itself; publishes 28601 and 28600 on `127.0.0.1` |
 | `imp-mariadb.container` | Container | MariaDB 11.4, mounts the `imp-mariadb-data` named volume at `/var/lib/mysql`, health-checks with `mariadb-admin ping` |
 | `imp-dev.container` | Container | The application container: API + worker + Vite, sourced from `localhost/imp-dev:latest` |
-| `imp-stub-crm.container` | Container | Same image, different `Exec=`: `bun run src/stubs/crm/index.ts` on port 9101 |
-| `imp-stub-billing.container` | Container | Same image, different `Exec=`: `bun run src/stubs/billing/index.ts` on port 9102 |
+| `imp-stub-crm.container` | Container | Same image, different `Exec=`: `bun run src/stubs/crm/index.ts` on port 28602 |
+| `imp-stub-billing.container` | Container | Same image, different `Exec=`: `bun run src/stubs/billing/index.ts` on port 28603 |
 | `imp-workspace.volume` | Volume | Named volume mounted at `/workspace-state` in `imp-dev` for any state the container wants to keep |
 | `imp-mariadb-data.volume` | Volume | Named volume for `/var/lib/mysql`; the only thing that needs surviving restarts |
 
@@ -95,9 +95,9 @@ The `EnvironmentFile=@REPO_DIR@/.env` directive points every container at the **
 
 The dev container is the heart of the running system. In dev it hosts three long-running services in one process tree, started by `scripts/dev-entrypoint.sh`:
 
-1. The **API server** (`bun run src/api/server.ts`) on port 8080.
+1. The **API server** (`bun run src/api/server.ts`) on port 28601.
 2. The **worker** (`bun run src/worker/index.ts`) — runs three concurrent loops (job loop, scheduler, outbox). See [`engine.md`](./engine.md#worker-loops).
-3. The **Vite dev server** (`bun x vite ... --host 0.0.0.0 --port 5173`) for the web UI.
+3. The **Vite dev server** (`bun x vite ... --host 0.0.0.0 --port 28600`) for the web UI.
 
 Before any of those start, the entrypoint:
 
@@ -153,7 +153,7 @@ graph LR
     outbox["outboxLoop"]
   end
   db[("MariaDB<br/>50+ tables<br/>archive-only, generated cols,<br/>UNIQUE on idempotency_key")]
-  external["External systems<br/>CRM stub :9101, Billing stub :9102,<br/>real systems via REST"]
+  external["External systems<br/>CRM stub :28602, Billing stub :28603,<br/>real systems via REST"]
 
   pages --> api
   comps --> pages
@@ -344,8 +344,8 @@ src/
     client.ts                          # ImpClient used by scripts/seed-acme.ts
   shared/                              # enums, errors, log, time
   stubs/
-    crm/index.ts                       # :9101 CRM
-    billing/index.ts                   # :9102 Billing
+    crm/index.ts                       # :28602 CRM
+    billing/index.ts                   # :28603 Billing
     shared.ts
   validate/
     readiness.ts                       # readiness rules

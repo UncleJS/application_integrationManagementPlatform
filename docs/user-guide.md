@@ -40,7 +40,7 @@ cp .env.example .env
 ./dev.sh seed      # POST the ACME sample project through the public REST API
 ```
 
-Then open <http://localhost:5173>. The login defaults from `.env.example` are `admin@example.com` / `admin`. Change them in `.env` for anything beyond a throwaway demo.
+Then open <http://localhost:28600>. The login defaults from `.env.example` are `admin@example.com` / `admin`. Change them in `.env` for anything beyond a throwaway demo.
 
 After `./dev.sh seed` completes, you'll have one project named **ACME Sync \<timestamp\>** with 3 systems, 5 endpoints, 3 connections, 3 mappings (one of them deliberately broken), 3 flows, 1 firewall rule, RACI assignments, and credential locations. Re-running `./dev.sh seed` creates a *new* project — the original one stays.
 
@@ -125,8 +125,8 @@ PII redaction is in-place via the `redacted_at_UTC` column (set with SQL — see
 
 Three ACME systems:
 
-- **ACME CRM** (`SYS-A`) — source, SaaS, API key auth, base URL `http://localhost:9101`, SoR for `Customer`
-- **ACME Billing** (`SYS-B`) — target, SaaS, API key auth, base URL `http://localhost:9102`, SoR for `Invoice`
+- **ACME CRM** (`SYS-A`) — source, SaaS, API key auth, base URL `http://localhost:28602`, SoR for `Customer`
+- **ACME Billing** (`SYS-B`) — target, SaaS, API key auth, base URL `http://localhost:28603`, SoR for `Invoice`
 - **ACME Notifier** (`SYS-C`) — target, base URL `http://nonexistent.acme.test` (deliberately unreachable, to demonstrate dead-letter)
 
 The form fields are:
@@ -179,8 +179,8 @@ Per-environment overrides: each endpoint can have a `base_url` overlay per envir
 
 Three ACME connections:
 
-- `CONN-01` — **CRM → Billing customers** — outbound, port 9102, HTTPS. Source endpoint `SYS-A.E1`, dest endpoint `SYS-B.E1`.
-- `CONN-02` — **Billing → CRM order webhook** — inbound, port 8080, HTTPS (demonstrates inbound direction).
+- `CONN-01` — **CRM → Billing customers** — outbound, port 28603, HTTPS. Source endpoint `SYS-A.E1`, dest endpoint `SYS-B.E1`.
+- `CONN-02` — **Billing → CRM order webhook** — inbound, port 28601, HTTPS (demonstrates inbound direction).
 - `CONN-03` — **CRM → Notifier orders** — outbound to `nonexistent.acme.test:443` (intentionally broken).
 
 The form fields are:
@@ -251,7 +251,7 @@ The readiness check requires every entity used by a mapping to have an SoR entry
 
 ACME's single firewall rule:
 
-- `FW-01` — allow CRM (source) → Billing (dest), port 9102, TCP, device `edge-fw-01`, status `verified`. Linked to `CONN-01` and `FLOW-01`.
+- `FW-01` — allow CRM (source) → Billing (dest), port 28603, TCP, device `edge-fw-01`, status `verified`. Linked to `CONN-01` and `FLOW-01`.
 
 Form fields:
 
@@ -467,7 +467,7 @@ To verify a scheduled flow is firing, watch `./dev.sh logs` for `scheduler enque
 For flows with `trigger_type='webhook'`, the receiver is:
 
 ```
-POST http://127.0.0.1:8080/webhooks/<projectId>/<endpointId>
+POST http://127.0.0.1:28601/webhooks/<projectId>/<endpointId>
 Headers:
   content-type: application/json
   x-imp-webhook-secret: <IMP_WEBHOOK_SHARED_SECRET>      # when env var is set
@@ -489,7 +489,7 @@ The webhook connector extracts the source PK from the payload via the endpoint's
 A `curl` example using ACME's seeded SYS-A.E2:
 
 ```sh
-curl -i -X POST "http://127.0.0.1:8080/webhooks/$PROJID/$EPID" \
+curl -i -X POST "http://127.0.0.1:28601/webhooks/$PROJID/$EPID" \
   -H "content-type: application/json" \
   -H "x-imp-webhook-secret: $IMP_WEBHOOK_SHARED_SECRET" \
   -H "x-imp-environment: DEV" \

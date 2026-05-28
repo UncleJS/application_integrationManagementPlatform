@@ -9,7 +9,7 @@ ContainerName=imp-stub-billing
 Pod=imp-pod.pod
 Exec=bun run src/stubs/billing/index.ts
 EnvironmentFile=@REPO_DIR@/.env
-Environment=IMP_STUB_PORT=9102
+Environment=IMP_STUB_PORT=28603
 Environment=IMP_STUB_NAME=Billing
 
 [Service]

@@ -33,7 +33,7 @@ customers.set("c-1001", { id: "c-1001", email: "ada@example.com", fullName: "Ada
 customers.set("c-1002", { id: "c-1002", email: "alan@example.com", fullName: "Alan Turing", status: "A", version: "1" });
 customers.set("c-1003", { id: "c-1003", email: "grace@example.com", fullName: "Grace Hopper", status: "I", version: "1" });
 
-const PORT = Number(process.env.IMP_STUB_PORT ?? 9101);
+const PORT = Number(process.env.IMP_STUB_PORT ?? 28602);
 
 serve({
   port: PORT,

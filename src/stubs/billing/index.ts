@@ -22,7 +22,7 @@ interface Order {
 const customers = new Map<string, Customer>();
 const orders = new Map<string, Order>();
 
-const PORT = Number(process.env.IMP_STUB_PORT ?? 9102);
+const PORT = Number(process.env.IMP_STUB_PORT ?? 28603);
 
 serve({
   port: PORT,

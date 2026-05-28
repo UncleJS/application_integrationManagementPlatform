@@ -2,8 +2,8 @@ import { describe, test, expect, beforeAll } from "bun:test";
 import { rawPool } from "../src/db/client.ts";
 import { loggedInClient, resetDb, waitForApi } from "./helpers.ts";
 
-const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:9101";
-const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:9102";
+const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:28602";
+const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:28603";
 
 beforeAll(async () => {
   await waitForApi();
@@ -38,7 +38,7 @@ async function buildProject(c: Awaited<ReturnType<typeof loggedInClient>>, suffi
   });
   const conn = await c.post<any>(`/api/v1/projects/${projId}/connections`, {
     name: "CRM → Billing", sourceEndpointId: epA.id, destEndpointId: epB.id,
-    direction: "outbound", protocol: "https", ports: "9102",
+    direction: "outbound", protocol: "https", ports: "28603",
     sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
   });
   await c.post(`/api/v1/projects/${projId}/sor-entries`, {

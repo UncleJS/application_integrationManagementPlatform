@@ -65,8 +65,8 @@ No Node, no npm, no Python, no extra runtimes on the host. Everything in IMP liv
 
 After `up`, the pod publishes:
 
-- `127.0.0.1:8080` — API + webhook receiver
-- `127.0.0.1:5173` — Vite dev server (web UI)
+- `127.0.0.1:28601` — API + webhook receiver
+- `127.0.0.1:28600` — Vite dev server (web UI)
 
 Nothing else is reachable from the host.
 
@@ -344,7 +344,7 @@ Exec=bun run src/worker/index.ts
 
 Two options:
 
-- **Bun + Vite preview**: `Exec=bun x vite preview --config src/web/vite.config.ts --host 0.0.0.0 --port 5173 --outDir dist`. Build the `dist/` directory at image build time with `RUN bun run build:web`.
+- **Bun + Vite preview**: `Exec=bun x vite preview --config src/web/vite.config.ts --host 0.0.0.0 --port 28600 --outDir dist`. Build the `dist/` directory at image build time with `RUN bun run build:web`.
 - **nginx**: a separate image (`nginx:alpine` or similar) with the `dist/` tree COPY'd in at build time. Bind nothing; serve a static SPA.
 
 ### `imp-migrate.container` (one-shot)
@@ -364,15 +364,15 @@ Tag as `localhost/imp:<git-sha>` and update the Quadlet `Image=` lines according
 
 ### Reverse proxy (optional)
 
-The pod still publishes 8080 + 5173 on 127.0.0.1. To expose them externally, run an `imp-edge.container` (Caddy / nginx) in the same pod with a published port 443 and TLS termination. The pod is the unit of network namespace — `localhost:8080` works between containers regardless.
+The pod still publishes 28601 + 28600 on 127.0.0.1. To expose them externally, run an `imp-edge.container` (Caddy / nginx) in the same pod with a published port 443 and TLS termination. The pod is the unit of network namespace — `localhost:28601` works between containers regardless.
 
 [↑ Back to top](#table-of-contents)
 
 ## Health checks
 
-- API: `GET http://localhost:8080/health` → `{ ok: true }`. No auth required.
+- API: `GET http://localhost:28601/health` → `{ ok: true }`. No auth required.
 - DB: the Quadlet unit for MariaDB has `HealthCmd=mariadb-admin ping`, running every 10s.
-- Stubs: `GET http://localhost:9101/health` and `:9102/health`. Pod-internal only.
+- Stubs: `GET http://localhost:28602/health` and `:28603/health`. Pod-internal only.
 
 In production, point your monitor at the API `/health` endpoint behind the reverse proxy.
 
@@ -435,7 +435,7 @@ The worker will then ignore them.
 Before any action that could send data off the box, **stop and verify**:
 
 - `./dev.sh logs` → only writes to `journalctl --user`. Fine.
-- `./dev.sh seed` → POSTs to `http://localhost:8080`. Fine.
+- `./dev.sh seed` → POSTs to `http://localhost:28601`. Fine.
 - `git push` → check the remote (`git remote -v`); ensure it's an `ssh://` or `git@host:` URL you intend to push to. The `git-ssh` skill in `~/.claude/CLAUDE.md` rewrites `https://github.com/...` to `git@github.com:...` automatically.
 - `podman push` of the prod image → **don't**, unless the user explicitly asks. The image stays on the box.
 - Tunnels (ngrok, Cloudflare Funnel, Tailscale Funnel) → **don't**. Use a real deployment instead.

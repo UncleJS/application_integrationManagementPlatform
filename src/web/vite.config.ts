@@ -8,13 +8,13 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: "0.0.0.0",
-    port: Number(process.env.IMP_WEB_PORT ?? 5173),
+    port: Number(process.env.IMP_WEB_PORT ?? 28600),
     proxy: {
       // Trailing slash is important — bare "/api" would also match "/api.ts"
       // (the bundled module) and hand it off to the API server.
-      "^/api/": { target: `http://localhost:${process.env.IMP_API_PORT ?? 8080}`, changeOrigin: true, cookieDomainRewrite: "" },
-      "/docs": { target: `http://localhost:${process.env.IMP_API_PORT ?? 8080}`, changeOrigin: true },
-      "/openapi.json": { target: `http://localhost:${process.env.IMP_API_PORT ?? 8080}`, changeOrigin: true },
+      "^/api/": { target: `http://localhost:${process.env.IMP_API_PORT ?? 28601}`, changeOrigin: true, cookieDomainRewrite: "" },
+      "/docs": { target: `http://localhost:${process.env.IMP_API_PORT ?? 28601}`, changeOrigin: true },
+      "/openapi.json": { target: `http://localhost:${process.env.IMP_API_PORT ?? 28601}`, changeOrigin: true },
     },
   },
   build: {

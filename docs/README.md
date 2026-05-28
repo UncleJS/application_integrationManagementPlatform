@@ -32,10 +32,10 @@ cp .env.example .env
 
 Then:
 
-- Web UI — <http://localhost:5173>
-- API — <http://localhost:8080>
-- Swagger UI — <http://localhost:8080/docs> (admin-protected in production)
-- Spec JSON — <http://localhost:8080/openapi.json>
+- Web UI — <http://localhost:28600>
+- API — <http://localhost:28601>
+- Swagger UI — <http://localhost:28601/docs> (admin-protected in production)
+- Spec JSON — <http://localhost:28601/openapi.json>
 - Default login — `admin@example.com` / `admin` (override in `.env`)
 
 After `./dev.sh seed`, open the ACME project, walk into **Flows**, pick **FLOW-01 Nightly Customer sync**, and click **Preflight (DEV)** then **Run now (DEV)**. The dead-letter tab will have entries from FLOW-03 (deliberately unreachable target) so you can also try **Reprocess** on a failed record.

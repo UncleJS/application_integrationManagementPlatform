@@ -9,8 +9,8 @@
 
 The IMP API is an OpenAPI 3.x contract served by Elysia. The live spec is always authoritative:
 
-- **Swagger UI**: `http://localhost:8080/docs` (admin session required in production)
-- **Spec JSON**: `http://localhost:8080/openapi.json`
+- **Swagger UI**: `http://localhost:28601/docs` (admin session required in production)
+- **Spec JSON**: `http://localhost:28601/openapi.json`
 
 This document is a structured tour of the API — conventions, the auth flow, and the endpoints grouped by OpenAPI tag. For any payload-level question, the Swagger UI is the source of truth.
 
@@ -96,18 +96,18 @@ There is no `DELETE` verb in this API. Every "remove" is `POST /<entity>/:id/arc
 
 ```sh
 # 1. Log in
-curl -i -X POST http://localhost:8080/api/v1/auth/login \
+curl -i -X POST http://localhost:28601/api/v1/auth/login \
   -H "content-type: application/json" \
   -d '{"email":"admin@example.com","password":"admin"}'
 # response: 200 + Set-Cookie: imp_session=...
 
 # 2. Use the cookie
-curl http://localhost:8080/api/v1/auth/me \
+curl http://localhost:28601/api/v1/auth/me \
   --cookie "imp_session=<value-from-set-cookie>"
 # response: { "kind":"user", "userId":1, "email":"admin@example.com", "role":"admin" }
 
 # 3. Log out
-curl -i -X POST http://localhost:8080/api/v1/auth/logout \
+curl -i -X POST http://localhost:28601/api/v1/auth/logout \
   --cookie "imp_session=<value-from-set-cookie>"
 # response: 204; the session row's revoked_at_UTC is set
 ```
@@ -393,7 +393,7 @@ This route is mounted **outside** `authPlugin()` because callers are external sy
 ### List projects
 
 ```sh
-curl -s http://localhost:8080/api/v1/projects \
+curl -s http://localhost:28601/api/v1/projects \
   --cookie "imp_session=$IMP_SESSION" \
   | jq '.[] | {id, stable_id, name, status}'
 ```
@@ -401,16 +401,16 @@ curl -s http://localhost:8080/api/v1/projects \
 ### Create a system in an existing project
 
 ```sh
-curl -s -X POST "http://localhost:8080/api/v1/projects/$PID/systems" \
+curl -s -X POST "http://localhost:28601/api/v1/projects/$PID/systems" \
   -H "content-type: application/json" \
   --cookie "imp_session=$IMP_SESSION" \
-  -d '{"name":"My CRM","role":"source","hosting":"saas","authMethod":"api_key","baseUrl":"http://localhost:9101","sorFor":"Customer"}'
+  -d '{"name":"My CRM","role":"source","hosting":"saas","authMethod":"api_key","baseUrl":"http://localhost:28602","sorFor":"Customer"}'
 ```
 
 ### Trigger a flow synchronously and read the run
 
 ```sh
-curl -s -X POST "http://localhost:8080/api/v1/flows/$FID/run?env=DEV&inline=true" \
+curl -s -X POST "http://localhost:28601/api/v1/flows/$FID/run?env=DEV&inline=true" \
   --cookie "imp_session=$IMP_SESSION" \
   | jq '.run | {id, status, records_total, records_succeeded, records_failed, records_skipped}'
 ```
@@ -418,7 +418,7 @@ curl -s -X POST "http://localhost:8080/api/v1/flows/$FID/run?env=DEV&inline=true
 ### Send an inbound webhook
 
 ```sh
-curl -s -X POST "http://localhost:8080/webhooks/$PID/$EID" \
+curl -s -X POST "http://localhost:28601/webhooks/$PID/$EID" \
   -H "content-type: application/json" \
   -H "x-imp-webhook-secret: $IMP_WEBHOOK_SHARED_SECRET" \
   -H "x-imp-environment: DEV" \
@@ -428,7 +428,7 @@ curl -s -X POST "http://localhost:8080/webhooks/$PID/$EID" \
 ### Reprocess a dead-letter row
 
 ```sh
-curl -s -X POST "http://localhost:8080/api/v1/dead-letter/$DLID/reprocess" \
+curl -s -X POST "http://localhost:28601/api/v1/dead-letter/$DLID/reprocess" \
   --cookie "imp_session=$IMP_SESSION" \
   | jq
 ```

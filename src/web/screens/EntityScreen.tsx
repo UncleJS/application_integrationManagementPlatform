@@ -97,7 +97,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
           <CardBody>
             <EntityForm
               fields={schema.fields}
-              context={{ projectId }}
+              context={{ projectId, editingRow: undefined }}
               submitLabel="Create"
               onSubmit={async (vals) => {
                 await api.post(schema.createUrl(projectId!), vals as any);
@@ -122,7 +122,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
           <CardBody>
             <EntityForm
               fields={schema.fields}
-              context={{ projectId }}
+              context={{ projectId, editingRow: editing }}
               initial={rowToFormValues(editing, schema.fields)}
               submitLabel="Save changes"
               onSubmit={async (vals) => {
@@ -140,6 +140,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
         columns={[...schema.columns, actionColumn]}
         onRow={(r) => { if (r.archived_at_UTC == null) { setEditing(r); setCreating(false); } }}
         emptyText={showArchived ? "No rows." : "No active rows. Toggle 'Show archived' to see archived items."}
+        rowExtras={schema.rowExtras ? (r) => schema.rowExtras!(r, { projectId }) : undefined}
       />
     </div>
   );

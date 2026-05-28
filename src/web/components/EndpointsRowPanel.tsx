@@ -1,0 +1,236 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "../api.ts";
+import { invalidateFk } from "../fk.ts";
+import { endpointFields } from "../endpointFields.ts";
+import { rowToFormValues } from "../rowMap.ts";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Pill } from "./ui.tsx";
+import { EntityTable, type ColumnDef } from "./EntityTable.tsx";
+import { EntityForm } from "./EntityForm.tsx";
+import { Modal } from "./Modal.tsx";
+
+interface SystemRow {
+  id: number;
+  stable_id?: string;
+  name?: string;
+}
+
+interface EndpointRow {
+  id: number;
+  name: string;
+  mechanism: string;
+  path_or_resource?: string | null;
+  local_seq?: number;
+  system_stable_id?: string;
+  stable_id_dotted?: string;
+  archived_at_UTC?: string | null;
+  [k: string]: unknown;
+}
+
+const SUMMARY_LIMIT = 3;
+
+function endpointLabel(r: EndpointRow): string {
+  const id = r.stable_id_dotted ?? (r.system_stable_id && r.local_seq != null
+    ? `${r.system_stable_id}.E${r.local_seq}` : `#${r.id}`);
+  return `${id} — ${r.name}`;
+}
+
+export function EndpointsRowPanel({
+  system, projectId,
+}: { system: SystemRow; projectId: string }) {
+  const [rows, setRows] = useState<EndpointRow[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+
+  const listUrl = `/api/v1/systems/${system.id}/endpoints`;
+
+  const load = useCallback(async () => {
+    setErr(null);
+    try { setRows(await api.get<EndpointRow[]>(listUrl)); }
+    catch (e) { setErr((e as Error).message); }
+  }, [listUrl]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const active = useMemo(() => (rows ?? []).filter((r) => r.archived_at_UTC == null), [rows]);
+
+  function afterMutate() {
+    invalidateFk("endpoint", projectId);
+    return load();
+  }
+
+  const summary = (() => {
+    if (rows == null) return "Endpoints: loading…";
+    const shown = active.slice(0, SUMMARY_LIMIT).map(endpointLabel).join(", ");
+    const more = active.length > SUMMARY_LIMIT ? `, … (+${active.length - SUMMARY_LIMIT} more)` : "";
+    if (active.length === 0) return "Endpoints (0): none yet";
+    return `Endpoints (${active.length}): ${shown}${more}`;
+  })();
+
+  return (
+    <div className="flex items-center justify-between gap-2 text-sm text-foreground">
+      <div className="flex items-baseline gap-2">
+        <span className="text-foreground/80">└─</span>
+        <span className="text-foreground">{summary}</span>
+        {err && <span className="text-danger">— {err}</span>}
+      </div>
+      <Button variant="secondary" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
+        Manage endpoints
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={
+          <div className="flex items-center gap-2">
+            <span className="font-semibold">Endpoints —</span>
+            {system.stable_id && <Pill>{system.stable_id}</Pill>}
+            <span>{system.name}</span>
+          </div>
+        }
+      >
+        <EndpointsManageBody
+          systemId={system.id}
+          rows={rows}
+          onReload={afterMutate}
+        />
+      </Modal>
+    </div>
+  );
+}
+
+function EndpointsManageBody({
+  systemId, rows, onReload,
+}: {
+  systemId: number;
+  rows: EndpointRow[] | null;
+  onReload: () => Promise<void>;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<EndpointRow | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+
+  async function onArchive(id: number) {
+    setBusy(id); setErr(null);
+    try { await api.post(`/api/v1/endpoints/${id}/archive`); await onReload(); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(null); }
+  }
+  async function onRestore(id: number) {
+    setBusy(id); setErr(null);
+    try { await api.post(`/api/v1/endpoints/${id}/restore`); await onReload(); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(null); }
+  }
+
+  const visibleRows = useMemo(() => {
+    if (!rows) return [];
+    return showArchived ? rows : rows.filter((r) => r.archived_at_UTC == null);
+  }, [rows, showArchived]);
+
+  const archivedCount = rows?.filter((r) => r.archived_at_UTC != null).length ?? 0;
+
+  const columns: ColumnDef<EndpointRow>[] = [
+    { key: "id", label: "ID", className: "tabnum",
+      render: (r) => r.stable_id_dotted ?? (r.system_stable_id && r.local_seq != null
+        ? `${r.system_stable_id}.E${r.local_seq}` : `#${r.id}`) },
+    { key: "name", label: "Name" },
+    { key: "mechanism", label: "Mechanism" },
+    { key: "path_or_resource", label: "Path / resource" },
+    { key: "created_at_UTC", label: "Created" },
+  ];
+
+  const actionColumn: ColumnDef<EndpointRow> = {
+    key: "_actions", label: "",
+    render: (r) => {
+      const archived = r.archived_at_UTC != null;
+      const working = busy === r.id;
+      return (
+        <div className="flex items-center justify-end gap-1">
+          {!archived && (
+            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); setEditing(r); setCreating(false); }}>
+              Edit
+            </Button>
+          )}
+          {archived ? (
+            <Button variant="secondary" disabled={working} onClick={(e) => { e.stopPropagation(); onRestore(r.id); }}>
+              {working ? "…" : "Restore"}
+            </Button>
+          ) : (
+            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); onArchive(r.id); }}>
+              {working ? "…" : "Archive"}
+            </Button>
+          )}
+        </div>
+      );
+    },
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <label className="flex items-center gap-1 text-xs text-foreground">
+          <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+          Show archived
+          {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
+        </label>
+        <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>
+          {creating ? "Cancel" : "New endpoint"}
+        </Button>
+      </div>
+
+      {err && <ErrorBox>{err}</ErrorBox>}
+
+      {creating && (
+        <Card>
+          <CardHeader>New endpoint</CardHeader>
+          <CardBody>
+            <EntityForm
+              fields={endpointFields}
+              submitLabel="Create"
+              onSubmit={async (vals) => {
+                await api.post(`/api/v1/systems/${systemId}/endpoints`, vals as any);
+                setCreating(false);
+                await onReload();
+              }}
+            />
+          </CardBody>
+        </Card>
+      )}
+
+      {editing && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <span>Edit endpoint</span>
+              {(editing.stable_id_dotted || (editing.system_stable_id && editing.local_seq != null)) && (
+                <Pill>{editing.stable_id_dotted ?? `${editing.system_stable_id}.E${editing.local_seq}`}</Pill>
+              )}
+              <span className="text-foreground/70 tabnum">#{editing.id}</span>
+              <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
+            </div>
+          </CardHeader>
+          <CardBody>
+            <EntityForm
+              fields={endpointFields}
+              initial={rowToFormValues(editing, endpointFields)}
+              submitLabel="Save changes"
+              onSubmit={async (vals) => {
+                await api.patch(`/api/v1/endpoints/${editing.id}`, vals as any);
+                setEditing(null);
+                await onReload();
+              }}
+            />
+          </CardBody>
+        </Card>
+      )}
+
+      <EntityTable
+        rows={visibleRows}
+        columns={[...columns, actionColumn]}
+        onRow={(r) => { if (r.archived_at_UTC == null) { setEditing(r); setCreating(false); } }}
+        emptyText={showArchived ? "No endpoints." : "No active endpoints. Click 'New endpoint' to add one."}
+      />
+    </div>
+  );
+}

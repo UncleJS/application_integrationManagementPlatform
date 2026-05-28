@@ -11,6 +11,7 @@ export function camelToSnake(s: string): string {
 export function rowToFormValues(row: Record<string, any>, fields: FieldDef[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const f of fields) {
+    if (f.kind === "custom") continue;
     const snake = camelToSnake(f.key);
     let v = row[snake];
     if (v === undefined) v = row[f.key];

@@ -11,13 +11,14 @@ export interface ColumnDef<T = any> {
 
 export function EntityTable<T extends Record<string, any>>({
   rows, columns, onRow, emptyText = "No rows yet.",
-  showArchived = true,
+  showArchived = true, rowExtras,
 }: {
   rows: T[];
   columns: ColumnDef<T>[];
   onRow?: (row: T) => void;
   emptyText?: string;
   showArchived?: boolean;
+  rowExtras?: (row: T) => React.ReactNode;
 }) {
   if (!rows || rows.length === 0) {
     return <div className="rounded-md border border-dashed border-border p-6 text-center text-foreground">{emptyText}</div>;
@@ -36,23 +37,32 @@ export function EntityTable<T extends Record<string, any>>({
         <tbody>
           {rows.map((r, i) => {
             const archived = r.archived_at_UTC != null;
+            const totalCols = columns.length + (showArchived ? 1 : 0);
+            const extras = rowExtras && !archived ? rowExtras(r) : null;
             return (
-              <tr key={r.id ?? i}
-                onClick={() => onRow?.(r)}
-                className={`border-t border-border ${onRow ? "cursor-pointer hover:bg-elevated" : ""} ${archived ? "italic" : ""}`}>
-                {columns.map((c) => (
-                  <td key={c.key} className={`px-3 py-2 text-foreground ${c.className ?? ""}`}>
-                    {c.render ? c.render(r) : pathAt(r, c.key)}
-                  </td>
-                ))}
-                {showArchived && (
-                  <td className="px-3 py-2">
-                    {archived
-                      ? <Pill tone="archived">archived</Pill>
-                      : <Pill tone="success">active</Pill>}
-                  </td>
+              <React.Fragment key={r.id ?? i}>
+                <tr
+                  onClick={() => onRow?.(r)}
+                  className={`border-t border-border ${onRow ? "cursor-pointer hover:bg-elevated" : ""} ${archived ? "italic" : ""}`}>
+                  {columns.map((c) => (
+                    <td key={c.key} className={`px-3 py-2 text-foreground ${c.className ?? ""}`}>
+                      {c.render ? c.render(r) : pathAt(r, c.key)}
+                    </td>
+                  ))}
+                  {showArchived && (
+                    <td className="px-3 py-2">
+                      {archived
+                        ? <Pill tone="archived">archived</Pill>
+                        : <Pill tone="success">active</Pill>}
+                    </td>
+                  )}
+                </tr>
+                {extras != null && (
+                  <tr className="border-t border-border/50 bg-background">
+                    <td colSpan={totalCols} className="px-3 py-2 text-foreground">{extras}</td>
+                  </tr>
                 )}
-              </tr>
+              </React.Fragment>
             );
           })}
         </tbody>

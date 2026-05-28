@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Button, Input, Select, Textarea } from "./ui.tsx";
 import { useFkOptions, type FkKind } from "../fk.ts";
 
-export type FieldKind = "text" | "textarea" | "number" | "boolean" | "select" | "json" | "fk";
+export type FieldKind = "text" | "textarea" | "number" | "boolean" | "select" | "json" | "fk" | "custom";
 
 export interface FieldDef {
   key: string;
@@ -13,10 +13,14 @@ export interface FieldDef {
   fkKind?: FkKind;
   placeholder?: string;
   help?: string;
+  // For kind="custom": fully replaces the input with this rendered node.
+  // The returned value is never submitted (custom fields are derived/display-only).
+  render?: (ctx: EntityFormContext) => React.ReactNode;
 }
 
 export interface EntityFormContext {
   projectId?: string;
+  editingRow?: Record<string, any>;
 }
 
 export function EntityForm({
@@ -40,6 +44,7 @@ export function EntityForm({
     try {
       const out: Record<string, unknown> = {};
       for (const f of fields) {
+        if (f.kind === "custom") continue;
         let v = values[f.key];
         if ((f.kind === "number" || f.kind === "fk") && v !== "" && v != null) v = Number(v);
         if (f.kind === "boolean") v = !!v;
@@ -92,6 +97,7 @@ export function EntityForm({
           {f.kind === "json" && (
             <Textarea value={typeof values[f.key] === "string" ? (values[f.key] as string) : JSON.stringify(values[f.key] ?? {}, null, 2)} onChange={(e) => set(f.key, e.target.value)} placeholder='{"key":"value"}' />
           )}
+          {f.kind === "custom" && (f.render?.(context ?? {}) ?? null)}
           {f.help && <span className="text-[11px] text-foreground/70">{f.help}</span>}
         </div>
       ))}

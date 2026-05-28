@@ -3,6 +3,8 @@ import type { ColumnDef } from "./components/EntityTable.tsx";
 import type { FieldDef } from "./components/EntityForm.tsx";
 import { useParams } from "react-router-dom";
 import { useFkLabel, type FkKind } from "./fk.ts";
+import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
+import { SystemSorList } from "./components/SystemSorList.tsx";
 
 // One schema descriptor per entity. The EntityScreen component reads from this
 // list — adding a new project-scoped entity means appending one item here.
@@ -18,6 +20,7 @@ export interface EntityScreenSchema {
   //   instead of under /projects/:projectId/<entity>/:id.
   columns: ColumnDef[];
   fields: FieldDef[];
+  rowExtras?: (row: any, ctx: { projectId?: string }) => React.ReactNode;
 }
 
 const projScopedItem = (path: string) =>
@@ -93,9 +96,20 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "baseUrl", label: "Base URL", kind: "text" },
       { key: "apiDocUrl", label: "API doc URL", kind: "text" },
       { key: "sandboxAvailable", label: "Sandbox available", kind: "boolean" },
-      { key: "sorFor", label: "System-of-record for (free text)", kind: "text" },
+      {
+        key: "_sorFor", label: "System-of-record for", kind: "custom",
+        help: "Derived from SoR entries that point at this system.",
+        render: (ctx) => React.createElement(SystemSorList, {
+          projectId: ctx.projectId,
+          systemId: ctx.editingRow?.id ?? null,
+        }),
+      },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
+    rowExtras: (row, { projectId }) =>
+      projectId
+        ? React.createElement(EndpointsRowPanel, { system: row, projectId })
+        : null,
   },
   {
     path: "connections", label: "Connections",

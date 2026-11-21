@@ -326,7 +326,7 @@ The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Cr
 - Trigger endpoint (when webhook);
 - Operations (e.g. `upsert`), Expected volume / run, Notes.
 
-A flow also needs its **mappings** and **connections** linked, in order. The UI cannot do that yet: use `POST /api/v1/flows/:id/mappings` and `POST /api/v1/flows/:id/connections` with a body like `{"id": 12, "ordinal": 1}` (try it from **API docs**). Until both are linked, Validate lists the flow as blocked.
+A flow also needs its **mappings** and **connections** linked, in order. Open the flow and use the **Mappings & connections** panel: pick an item and click **Link**, reorder with **↑**/**↓** (mappings run in that order), and **Unlink** to remove one (the link is archived; linking it again reactivates it). Until both lists have at least one item, Validate lists the flow as blocked.
 
 Click a flow's row to open it. The flow page shows its ID, name and trigger, an **Environment** select (DEV, TEST, STG, PROD), **Preflight** and **Run now** buttons, and **Recent runs**.
 

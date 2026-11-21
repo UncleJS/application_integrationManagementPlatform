@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Select } from "./ui.tsx";
+import { useCanWriteProject } from "../access.ts";
 
 const ALL = 1000; // API max page size; a project never has more links than this in practice.
 
@@ -47,8 +48,8 @@ const KINDS: Record<"mapping" | "connection", KindConfig> = {
   },
 };
 
-function LinkList({ kind, flowId, projectId, onChanged }: {
-  kind: KindConfig; flowId: string; projectId: number; onChanged?: () => void;
+function LinkList({ kind, flowId, projectId, onChanged, canWrite }: {
+  kind: KindConfig; flowId: string; projectId: number; onChanged?: () => void; canWrite: boolean;
 }): JSX.Element {
   const selectId = useId();
   const [links, setLinks] = useState<LinkRow[] | null>(null);
@@ -135,17 +136,22 @@ function LinkList({ kind, flowId, projectId, onChanged }: {
               <li key={l.id} className="flex items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1 text-sm text-foreground">
                 <span className="tabnum w-6 text-foreground/70">{i + 1}.</span>
                 <span className="flex-1">{label}</span>
-                <Button variant="secondary" onClick={() => move(i, -1)} disabled={busy || i === 0}
-                  aria-label={`Move ${label} up`}>↑</Button>
-                <Button variant="secondary" onClick={() => move(i, 1)} disabled={busy || i === links.length - 1}
-                  aria-label={`Move ${label} down`}>↓</Button>
-                <Button variant="secondary" onClick={() => unlink(childId)} disabled={busy}
-                  aria-label={`Unlink ${label}`}>Unlink</Button>
+                {canWrite && (
+                  <>
+                    <Button variant="secondary" onClick={() => move(i, -1)} disabled={busy || i === 0}
+                      aria-label={`Move ${label} up`}>↑</Button>
+                    <Button variant="secondary" onClick={() => move(i, 1)} disabled={busy || i === links.length - 1}
+                      aria-label={`Move ${label} down`}>↓</Button>
+                    <Button variant="secondary" onClick={() => unlink(childId)} disabled={busy}
+                      aria-label={`Unlink ${label}`}>Unlink</Button>
+                  </>
+                )}
               </li>
             );
           })}
         </ol>
       )}
+      {canWrite && (
       <div className="flex items-center gap-2">
         <label htmlFor={selectId} className="sr-only">Add {kind.noun}</label>
         <Select id={selectId} value={pick} onChange={(e) => setPick(e.target.value)} disabled={busy || available.length === 0}>
@@ -154,6 +160,7 @@ function LinkList({ kind, flowId, projectId, onChanged }: {
         </Select>
         <Button onClick={add} disabled={busy || !pick}>Link</Button>
       </div>
+      )}
     </div>
   );
 }
@@ -161,12 +168,14 @@ function LinkList({ kind, flowId, projectId, onChanged }: {
 export function FlowLinksPanel({ flowId, projectId, onChanged }: {
   flowId: string; projectId: number; onChanged?: () => void;
 }): JSX.Element {
+  // Viewers and locked projects see the links but cannot change them.
+  const canWrite = useCanWriteProject(String(projectId));
   return (
     <Card>
       <CardHeader>Mappings &amp; connections</CardHeader>
       <CardBody className="grid gap-4 md:grid-cols-2">
-        <LinkList kind={KINDS.mapping} flowId={flowId} projectId={projectId} onChanged={onChanged} />
-        <LinkList kind={KINDS.connection} flowId={flowId} projectId={projectId} onChanged={onChanged} />
+        <LinkList kind={KINDS.mapping} flowId={flowId} projectId={projectId} onChanged={onChanged} canWrite={canWrite} />
+        <LinkList kind={KINDS.connection} flowId={flowId} projectId={projectId} onChanged={onChanged} canWrite={canWrite} />
       </CardBody>
     </Card>
   );

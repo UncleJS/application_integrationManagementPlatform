@@ -94,6 +94,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 | `0003_engine.sql` | job leases and schedule slots, versioned idempotency keys, dead-letter dedupe, outbox claims, one reconciliation report per run |
 | `0004_endpoint_version_jsonpath.sql` | `endpoint.version_jsonpath` (webhook record version) |
 | `0005_clients_rbac.sql` | `client`, `project.client_id`, `user_group`, `user_group_member`, `role_assignment` (backfilled from `project_member`), `app_user.must_change_password` / `password_changed_at_UTC`, `person.user_id`, audit action `password_reset` |
+| `0006_project_lock.sql` | `project.lock_level` / `locked_UTC` / `locked_by_user_id` / `lock_reason` (manual project lock, with check constraint `chk_project_lock`), audit actions `lock` and `unlock` |
 
 `scripts/migrate.ts` applies the files in name order and records each one in `schema_migrations` (`name`, `applied_at_UTC`). It runs inside the `imp-dev` container:
 
@@ -438,11 +439,24 @@ The top-level scope. Owns systems, endpoints, mappings, flows, RACI and the rest
 | `stable_id` | VARCHAR(32) | `PROJ-NN` |
 | `client_id` | FK → client NULL | since `0005`; NULL = unassigned |
 | `name` | VARCHAR(255) | |
-| `status` | ENUM('draft','in_review','approved') | an `approved` project must have an Accountable person |
+| `status` | ENUM('draft','in_review','approved') | an `approved` project must have an Accountable person, and is locked for design edits |
+| `lock_level` | ENUM('integration_manager','admin') NULL | since `0006`; the manual lock, NULL = no manual lock |
+| `locked_UTC` | DATETIME(6) NULL | since `0006`; when the manual lock was set |
+| `locked_by_user_id` | FK → app_user NULL | since `0006`; who set it (NULL for a system actor) |
+| `lock_reason` | VARCHAR(500) NULL | since `0006`; optional free text |
 | `problem_statement`, `desired_outcome`, `scope`, `out_of_scope` | TEXT | scoping fields |
 | standard timestamps | | |
 
 **Unique among active**: `name_active`, `stable_id_active`.
+
+**Check `chk_project_lock`**: either all four lock columns are NULL, or `lock_level` and `locked_UTC` are both set (`locked_by_user_id` and `lock_reason` may stay NULL).
+
+**Lock state.** The API adds two computed fields to every project row:
+
+- `lock_state`: `lock_level` when set, otherwise `'approved'` when `status = 'approved'`, otherwise NULL. A manual lock wins over the approved status. The approved lock has no column; it follows `status`.
+- `locked_by_name`: `app_user.display_name` of `locked_by_user_id`.
+
+While `lock_state` is not NULL, `assertProjectWritable` (`src/repo/scope.ts`) rejects design edits in the project with `409`. Runs, dead-letter reprocessing and role grants pass `allowLocked` and go through. Unlocking clears all four columns.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -969,7 +983,7 @@ Every mutation writes one row in the same transaction as the change, via `src/re
 | `actor_label` | VARCHAR(255) NOT NULL (VARCHAR(128) before `0002`): the user's email, `system:worker`, `system:webhook`, … |
 | `project_id` | `0002`; the project the change belongs to (backfilled), used for the per-project audit view |
 | `entity_type`, `entity_id` | what changed |
-| `action` | `create`/`update`/`archive`/`restore`/`redact`/`run`/`reprocess`/`login`/`logout`/`password_reset` (since `0005`; snapshots of `app_user` never include `password_hash`) |
+| `action` | `create`/`update`/`archive`/`restore`/`redact`/`run`/`reprocess`/`login`/`logout`/`password_reset` (since `0005`; snapshots of `app_user` never include `password_hash`)/`lock`/`unlock` (since `0006`; project lock and unlock) |
 | `before_json`, `after_json` | row state before and after |
 | `request_id` | UUID that ties the audit rows of one API request together |
 | `occurred_at_UTC` | DATETIME(6) |

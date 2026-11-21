@@ -10,6 +10,7 @@ import { Button, Card, CardBody, CardHeader, ErrorBox, Pill } from "./ui.tsx";
 import { EntityTable, type ColumnDef } from "./EntityTable.tsx";
 import { EntityForm } from "./EntityForm.tsx";
 import { Modal } from "./Modal.tsx";
+import { useCanWriteProject } from "../access.ts";
 
 interface SystemRow {
   id: number;
@@ -45,6 +46,8 @@ export function EndpointsRowPanel({
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [params, setParams] = useSearchParams();
+  // Viewers and locked projects can browse endpoints but not change them.
+  const canWrite = useCanWriteProject(projectId);
 
   // Deep link from the Map tab: ?system=<id>&endpoint=<id> opens this system's
   // endpoints window with that endpoint in the editor.
@@ -102,7 +105,7 @@ export function EndpointsRowPanel({
         {err && <span className="text-danger">— {err}</span>}
       </div>
       <Button variant="secondary" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
-        Manage endpoints
+        {canWrite ? "Manage endpoints" : "View endpoints"}
       </Button>
       <Modal
         open={open}
@@ -121,6 +124,7 @@ export function EndpointsRowPanel({
           rows={rows}
           onReload={afterMutate}
           initialEditId={editId}
+          canWrite={canWrite}
         />
       </Modal>
     </div>
@@ -128,12 +132,13 @@ export function EndpointsRowPanel({
 }
 
 function EndpointsManageBody({
-  systemId, rows, onReload, initialEditId,
+  systemId, rows, onReload, initialEditId, canWrite,
 }: {
   systemId: number;
   rows: EndpointRow[] | null;
   onReload: () => Promise<void>;
   initialEditId?: number | null;   // open this endpoint's editor once rows load
+  canWrite: boolean;               // false: read-only list, no create/edit/archive/restore
 }) {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<EndpointRow | null>(null);
@@ -142,12 +147,12 @@ function EndpointsManageBody({
   const handledEditId = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!initialEditId || rows == null || handledEditId.current === initialEditId) return;
+    if (!canWrite || !initialEditId || rows == null || handledEditId.current === initialEditId) return;
     handledEditId.current = initialEditId;
     const row = rows.find((r) => r.id === initialEditId);
     if (row && row.archived_at_UTC == null) { setEditing(row); setCreating(false); }
     else setErr(row ? `Endpoint #${initialEditId} is archived.` : `Endpoint #${initialEditId} not found on this system.`);
-  }, [initialEditId, rows]);
+  }, [canWrite, initialEditId, rows]);
   const [busy, setBusy] = useState<number | null>(null);
 
   async function onArchive(id: number) {
@@ -214,14 +219,16 @@ function EndpointsManageBody({
           Show archived
           {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
         </label>
-        <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>
-          {creating ? "Cancel" : "New endpoint"}
-        </Button>
+        {canWrite && (
+          <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>
+            {creating ? "Cancel" : "New endpoint"}
+          </Button>
+        )}
       </div>
 
       {err && <ErrorBox>{err}</ErrorBox>}
 
-      {creating && (
+      {canWrite && creating && (
         <Card>
           <CardHeader>New endpoint</CardHeader>
           <CardBody>
@@ -238,7 +245,7 @@ function EndpointsManageBody({
         </Card>
       )}
 
-      {editing && (
+      {canWrite && editing && (
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
@@ -268,11 +275,11 @@ function EndpointsManageBody({
 
       <EntityTable
         rows={visibleRows}
-        columns={[...columns, actionColumn]}
-        onRow={(r) => { setEditing(r); setCreating(false); }}
+        columns={canWrite ? [...columns, actionColumn] : columns}
+        onRow={canWrite ? (r) => { setEditing(r); setCreating(false); } : undefined}
         canOpen={(r) => r.archived_at_UTC == null}
         rowLabel={() => "Open to edit"}
-        emptyText={showArchived ? "No endpoints." : "No active endpoints. Click 'New endpoint' to add one."}
+        emptyText={showArchived ? "No endpoints." : canWrite ? "No active endpoints. Click 'New endpoint' to add one." : "No active endpoints."}
       />
     </div>
   );

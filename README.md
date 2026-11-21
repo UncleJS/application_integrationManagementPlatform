@@ -182,10 +182,12 @@ This logs in as the bootstrap admin and POSTs everything (3 systems, their endpo
 | | `viewer` | No extra platform rights |
 | Client | `client_admin` | Edit the client, grant roles in it, appoint integration managers, create projects; integration manager on every project in it |
 | | `editor` / `viewer` | Editor / viewer on every project in the client |
-| Project | `integration_manager` | Editor rights plus managing the project's access. Exactly one per project, always a user |
+| Project | `integration_manager` | Editor rights plus managing the project's access and locking it. Exactly one per project, always a user |
 | | `editor` / `viewer` | Change data and run flows / read-only |
 
 A user's effective project role is the highest of their direct and group grants on the project and on its client (client admin counts as integration manager). Projects the user cannot see answer 404, actions they may not take answer 403. Users created or reset by an admin get a temporary password and must change it before any other request works (403 `password_change_required`). The UI hides controls by role, but the server enforces every rule. See the [user guide](docs/user-guide.md#15-roles-and-permissions).
+
+An integration manager or a platform admin can **lock** a project against design edits (an admin lock can only be removed by an admin), and an approved project is locked until it is moved back to draft or in review. Runs, preflight, reprocessing, webhooks and access management keep working while locked. See [Locking a project](docs/user-guide.md#171-locking-a-project).
 
 ```mermaid
 flowchart LR

@@ -38,7 +38,7 @@ export const runRoutes = new Elysia({ name: "run" })
     const job = await withAudit({
       actor, entityType: "job_queue", action: "run", projectId, requestId,
       run: async (conn) => {
-        await assertProjectWritable(conn, projectId);
+        await assertProjectWritable(conn, projectId, { allowLocked: true }); // runs are allowed while locked
         const [f] = await conn.query<RowDataPacket[]>("SELECT archived_at_UTC FROM flow WHERE id = ? AND project_id = ?", [flowId, projectId]);
         if (!f[0]) throw new NotFoundError(`flow #${flowId} not found`);
         if (f[0].archived_at_UTC != null) throw new ConflictError("flow is archived");

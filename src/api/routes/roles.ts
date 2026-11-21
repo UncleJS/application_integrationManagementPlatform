@@ -64,7 +64,8 @@ function assertRoleFitsScope(scopeType: string, principalType: string, role: str
 }
 
 async function assertScopeWritable(conn: Q, scopeType: string, scopeId: number): Promise<void> {
-  if (scopeType === "project") { await assertProjectWritable(conn, scopeId); return; }
+  // Access management stays possible on a locked project.
+  if (scopeType === "project") { await assertProjectWritable(conn, scopeId, { allowLocked: true }); return; }
   const [rows] = await conn.query<RowDataPacket[]>("SELECT archived_at_UTC FROM client WHERE id = ?", [scopeId]);
   if (!rows[0]) throw new NotFoundError(`client #${scopeId} not found`);
   if (rows[0].archived_at_UTC != null) throw new ConflictError("client is archived");
@@ -202,7 +203,7 @@ async function linkPerson(conn: Q, projectId: number, userId: number): Promise<n
 // upgrading their direct project grant or creating one) and link their
 // People contact. Returns the new grant id.
 export async function appointIntegrationManager(conn: Q, actor: Actor, projectId: number, userId: number): Promise<number> {
-  await assertProjectWritable(conn, projectId);
+  await assertProjectWritable(conn, projectId, { allowLocked: true });
   const [u] = await conn.query<RowDataPacket[]>("SELECT id FROM app_user WHERE id = ? AND archived_at_UTC IS NULL", [userId]);
   if (!u[0]) throw new ValidationError("userId must reference an active user", { field: "userId" });
   const [cur] = await conn.query<RowDataPacket[]>(

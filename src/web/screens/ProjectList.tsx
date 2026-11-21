@@ -9,7 +9,7 @@ import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHead
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
 import { rowToFormValues } from "../rowMap.ts";
-import { canCreateProjects, canWriteProject, isAdmin, roleLabel, useMe, useReloadMe } from "../access.ts";
+import { LOCK_LABEL, canCreateProjects, canWriteProject, isAdmin, roleLabel, useMe, useReloadMe } from "../access.ts";
 
 interface ClientOpt { id: number; code: string; name: string; archived_at_UTC?: string | null; my_role?: string | null }
 
@@ -132,7 +132,8 @@ export function ProjectList(): JSX.Element {
       const working = busy === r.id;
       return (
         <div className="flex items-center justify-end gap-1">
-          {!archived && (
+          {/* A locked (or approved) project is edited from its own page after unlocking. */}
+          {!archived && r.lock_state == null && (
             <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); setEditing(r); setCreating(false); }}>
               Edit
             </Button>
@@ -154,7 +155,13 @@ export function ProjectList(): JSX.Element {
   const columns: ColumnDef[] = [
     { key: "stable_id", label: "ID", className: "tabnum" },
     { key: "name", label: "Name" },
-    { key: "status", label: "Status" },
+    { key: "status", label: "Status", render: (r) => (
+      <span className="flex flex-wrap items-center gap-1">
+        <span>{r.status}</span>
+        {r.lock_state && r.lock_state !== "approved" && <Pill tone="warning">{LOCK_LABEL[r.lock_state as "admin"]}</Pill>}
+        {r.lock_state === "approved" && <Pill tone="success">locked</Pill>}
+      </span>
+    ) },
     { key: "my_role", label: "My role", render: (r) => r.my_role || isAdmin(me) ? <Pill>{roleLabel(r.my_role ?? "integration_manager")}</Pill> : "" },
     { key: "im_display_name", label: "Integration manager" },
     { key: "created_at_UTC", label: "Created" },

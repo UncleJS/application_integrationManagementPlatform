@@ -8,6 +8,7 @@ import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { SYSTEM_PERSON_ROLE, type SystemPersonRole } from "../../shared/enums.ts";
 import { Button, Empty, ErrorBox, Loading, Pill, Select } from "./ui.tsx";
 import { Modal } from "./Modal.tsx";
+import { useCanWriteProject } from "../access.ts";
 
 const ALL = 1000; // API max page size.
 const SUMMARY_LIMIT = 3;
@@ -46,6 +47,8 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const acRef = useRef<AbortController | null>(null);
+  // Viewers and locked projects can see the people but not change the links.
+  const canWrite = useCanWriteProject(projectId);
   const listUrl = withPage(`/api/v1/systems/${system.id}/people`, ALL, 0);
 
   const load = useCallback(async () => {
@@ -85,7 +88,7 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
         {err && !open && <span className="text-danger">— {err}</span>}
       </div>
       <Button variant="secondary" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
-        Manage people
+        {canWrite ? "Manage people" : "View people"}
       </Button>
       <Modal
         open={open}
@@ -100,14 +103,14 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
           </div>
         }
       >
-        <ManageBody systemId={system.id} projectId={projectId} links={sorted} loaded={links != null} onReload={load} />
+        <ManageBody systemId={system.id} projectId={projectId} links={sorted} loaded={links != null} onReload={load} canWrite={canWrite} />
       </Modal>
     </div>
   );
 }
 
-function ManageBody({ systemId, projectId, links, loaded, onReload }: {
-  systemId: number; projectId: string; links: LinkRow[]; loaded: boolean; onReload: () => Promise<void>;
+function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: {
+  systemId: number; projectId: string; links: LinkRow[]; loaded: boolean; onReload: () => Promise<void>; canWrite: boolean;
 }): JSX.Element {
   const personSelectId = useId();
   const roleSelectId = useId();
@@ -118,6 +121,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload }: {
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!canWrite) return; // the person picker is only shown to writers
     const ac = new AbortController();
     api.get<PersonRow[]>(withPage(`/api/v1/projects/${projectId}/people`, ALL, 0), { signal: ac.signal })
       .then((r) => {
@@ -126,7 +130,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload }: {
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();
-  }, [projectId]);
+  }, [projectId, canWrite]);
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true); setErr(null);
@@ -176,19 +180,26 @@ function ManageBody({ systemId, projectId, links, loaded, onReload }: {
                   {l.email && <> · {l.email}</>}
                 </div>
               </div>
-              <label className="sr-only" htmlFor={`role-${l.id}`}>Role of {l.full_name}</label>
-              <Select id={`role-${l.id}`} value={l.responsibility} disabled={busy}
-                onChange={(e) => changeRole(l, e.target.value)}>
-                {!(SYSTEM_PERSON_ROLE as readonly string[]).includes(l.responsibility) &&
-                  <option value={l.responsibility}>{l.responsibility}</option>}
-                {roleOptions}
-              </Select>
-              <Button variant="secondary" onClick={() => remove(l)} disabled={busy}
-                aria-label={`Remove ${l.full_name} (${roleLabel(l.responsibility)})`}>Remove</Button>
+              {canWrite ? (
+                <>
+                  <label className="sr-only" htmlFor={`role-${l.id}`}>Role of {l.full_name}</label>
+                  <Select id={`role-${l.id}`} value={l.responsibility} disabled={busy}
+                    onChange={(e) => changeRole(l, e.target.value)}>
+                    {!(SYSTEM_PERSON_ROLE as readonly string[]).includes(l.responsibility) &&
+                      <option value={l.responsibility}>{l.responsibility}</option>}
+                    {roleOptions}
+                  </Select>
+                  <Button variant="secondary" onClick={() => remove(l)} disabled={busy}
+                    aria-label={`Remove ${l.full_name} (${roleLabel(l.responsibility)})`}>Remove</Button>
+                </>
+              ) : (
+                <Pill>{roleLabel(l.responsibility)}</Pill>
+              )}
             </li>
           ))}
         </ul>
       )}
+      {canWrite && (
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <label htmlFor={personSelectId} className="sr-only">Person to add</label>
         <Select id={personSelectId} value={pickPerson} onChange={(e) => setPickPerson(e.target.value)}
@@ -203,6 +214,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload }: {
         <Button onClick={add} disabled={busy || !pickPerson || duplicate}>Add</Button>
         {duplicate && <span className="text-xs text-foreground/70">Already has that role.</span>}
       </div>
+      )}
     </div>
   );
 }

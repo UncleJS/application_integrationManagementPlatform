@@ -27,6 +27,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [Pagination](#pagination)
   - [Create, update, and clearing fields](#create-update-and-clearing-fields)
   - [Archive vs delete](#archive-vs-delete)
+  - [Project locks](#project-locks)
   - [Stable IDs](#stable-ids)
   - [CORS and Origin checks](#cors-and-origin-checks)
   - [Timestamps](#timestamps)
@@ -140,7 +141,7 @@ Every error is JSON with this shape:
 | `401` | No valid session; wrong credentials; bad webhook signature | `unauthorized`, `invalid credentials`, `invalid webhook signature` |
 | `403` | Role not enough; unsafe method with a foreign `Origin`; webhook into PROD signed with the shared fallback secret | `forbidden`, `project role 'viewer' is not permitted here`, `origin_not_allowed`, `webhook_prod_requires_endpoint_secret` |
 | `404` | Missing row, unknown route, or a project the caller isn't a member of | `not_found`, `<table> #<id> not found` |
-| `409` | Unique-key clash among active rows (e.g. a second Accountable); already archived or not archived; writing into an archived project or parent; run conflicts | `uniqueness_violation`, `project is archived`, specific message |
+| `409` | Unique-key clash among active rows (e.g. a second Accountable); already archived or not archived; writing into an archived project or parent; a design edit in a locked or approved project; locking a locked project or unlocking an unlocked one; run conflicts | `uniqueness_violation`, `project is archived`, `project is locked by an admin`, specific message |
 | `413` | Request body over the limit | `payload_too_large` |
 | `422` | Schema validation failed (wrong type, missing field, non-numeric path id), or a business rule rejected the value | `validation_failed` (with `details: [{path, message}]`), specific message |
 | `429` | Too many failed logins | `too many login attempts; try again later` |
@@ -181,6 +182,31 @@ The API has no `DELETE` verb.
 - Writes into an archived project or under an archived parent return `409`.
 - Lists return active and archived rows together, and clients filter on `archived_at_UTC`. The exceptions are `members` and `dead-letter`, which hide archived rows unless you pass `?archived=true`.
 - Link rows (flow↔connection, flow↔mapping, firewall rule↔connection/flow) are unlinked through `…/archive` routes. Archived links stay as history; linking the same pair again creates a new link row.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Project locks
+
+A project can be **locked** against design edits. There are three lock states, returned as the computed `lock_state` on every project row:
+
+| `lock_state` | Set by | Removed by |
+|---|---|---|
+| `admin` | A platform admin, with `POST /projects/:projectId/lock` | A platform admin, with `POST /projects/:projectId/unlock` |
+| `integration_manager` | The project's integration manager (or a client admin of its client, who inherits the role), with `POST …/lock` | The integration manager or a platform admin, with `POST …/unlock` |
+| `approved` | Moving `status` to `approved` | Moving `status` back to `draft` or `in_review` |
+| `null` | — | Not locked |
+
+A manual lock (`admin` or `integration_manager`) wins over `approved` when both apply. Rows also carry `lock_level`, `locked_UTC`, `locked_by_user_id`, `lock_reason` and the computed `locked_by_name` (see `project` in the data model).
+
+While a project is locked:
+
+- **Blocked with `409`**: design edits, that is creating, updating, linking, unlinking, archiving or restoring the project's entities (systems, endpoints, connections, mappings and field rules, SoR entries, credentials, path intermediaries, flows, firewall rules, people, RACI, requirements, environments, and so on) and `PATCH /projects/:projectId`. The body is `{ "error": "<message>", "details": { "lockState": "admin" | "integration_manager" | "approved" } }`, with one of these messages:
+  - `project is locked by an admin`
+  - `project is locked by an integration manager`
+  - `project is approved and locked; move it back to draft or in_review to edit`
+- **Still allowed**: flow runs, preflight, dead-letter reprocessing, inbound webhooks, reconciliation, access management (members, role grants, appointing the integration manager), validation, all reads, and the admin-only project archive and restore.
+
+An approved project accepts exactly one write: a `PATCH` whose body contains only `status`, set to `draft` or `in_review`, sent by the integration manager or a platform admin. Any other field, or `status: "approved"`, returns `409`; the same move by a plain editor returns `403`. A manual lock blocks even that move until it is removed.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -264,10 +290,12 @@ The tables below write that as "generic CRUD".
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects` | Session | Projects visible to the caller, archived ones included |
+| `GET` | `/projects` | Session | Projects visible to the caller, archived ones included. Each row carries `lock_state` and `locked_by_name` (see [Project locks](#project-locks)) |
 | `GET` | `/projects/:projectId` | Read | One project |
 | `POST` | `/projects` | Global `admin`/`editor` | Create the project. Issues `PROJ-NN`, seeds DEV/TEST/STG/PROD plus a default `error_handling_policy`, and makes the creator a project editor |
-| `PATCH` | `/projects/:projectId` | Editor | Update. Moving to `approved` requires an Accountable in RACI (`422`). A new project can't be created as `approved` |
+| `PATCH` | `/projects/:projectId` | Editor | Update. Moving to `approved` requires an Accountable in RACI (`422`). A new project can't be created as `approved`. `409` while locked; on an approved project only a `status`-only move back to `draft`/`in_review` by the integration manager or an admin is accepted (see [Project locks](#project-locks)) |
+| `POST` | `/projects/:projectId/lock` | Integration manager or global `admin` | Body `{ "reason"?: "…" }` (at most 500 characters, optional). Sets an `integration_manager` lock, or an `admin` lock when the caller is an admin. An admin may raise an `integration_manager` lock to `admin`; any other lock on an already locked project returns `409`. `409` on an archived project. Audited as `lock` |
+| `POST` | `/projects/:projectId/unlock` | Integration manager or global `admin` | Remove the manual lock. `409` if the project has no manual lock; `403` if it is an `admin` lock and the caller isn't an admin. An approved project stays locked until its status changes. Audited as `unlock` |
 | `POST` | `/projects/:projectId/archive`, `/restore` | Global `admin` | Archive or restore |
 | `GET` | `/projects/:projectId/environments` | Read | Environments in `ordinal` order |
 | `GET` | `/projects/:projectId/relationship-map` | Read | Every active (non-archived) record in the project as nodes, and the links between them as edges. Used by the **Map** tab |
@@ -511,7 +539,7 @@ Preflight needs editor access because it makes outbound calls. The report covers
 Error cases:
 
 - `404` if `env` doesn't exist in the project.
-- `409` if the flow or project is archived.
+- `409` if the flow or project is archived. A locked or approved project can still be run.
 - `403` if `env=PROD` and the caller's global role is `viewer`.
 
 [↑ Back to TOC](#table-of-contents)
@@ -527,7 +555,7 @@ Reprocessing replays the single stored payload through that dead letter's mappin
 
 - On `succeeded` or `skipped`, the dead letter is archived.
 - Otherwise it stays open, `reprocessed_run_id` points at the new run, and `attempt_count` goes up.
-- Enqueueing returns `409` if the dead letter is archived, isn't retryable, or already has an active job.
+- Enqueueing returns `409` if the dead letter is archived, isn't retryable, or already has an active job. A project lock doesn't block reprocessing.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -545,7 +573,7 @@ Reprocessing replays the single stored payload through that dead letter's mappin
 |---|---|---|---|
 | `GET` | `/projects/:projectId/audit[?entityType]` | Read | `audit_entry` rows for the project (filtered on `audit_entry.project_id`), newest first |
 
-Each row has `entity_type`, `entity_id`, `action`, `before_json`, `after_json`, `actor_user_id`, `actor_label`, `request_id` and `occurred_at_UTC`. Login and logout are audited too, but those rows aren't tied to a project.
+Each row has `entity_type`, `entity_id`, `action` (including `lock` and `unlock` on the project), `before_json`, `after_json`, `actor_user_id`, `actor_label`, `request_id` and `occurred_at_UTC`. Login and logout are audited too, but those rows aren't tied to a project.
 
 [↑ Back to TOC](#table-of-contents)
 

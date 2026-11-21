@@ -51,6 +51,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [15. Roles and permissions](#15-roles-and-permissions)
 - [16. Clients](#16-clients)
 - [17. The integration manager](#17-the-integration-manager)
+  - [17.1 Locking a project](#171-locking-a-project)
 - [18. Platform admin: users and groups](#18-platform-admin-users-and-groups)
   - [18.1 Users](#181-users)
   - [18.2 Groups](#182-groups)
@@ -75,11 +76,11 @@ The header, on every page, shows:
 
 If the UI cannot reach the API you see "Could not reach the IMP API: …" with a **Retry** button.
 
-**Home** is a full-width dashboard with three cards. **Welcome** briefly explains what IMP is for. On a wide screen, **Recent projects** and **Getting started** sit side by side below it; on a narrow screen they stack. **Recent projects** shows your 10 most recently updated active projects (ID, name, status and last-updated time, in your local time); click one to open it. **Getting started** lists the practical fill-in order described in [section 4](#4-filling-in-the-model-tab-by-tab). When you have a project, each step links to that tab in your most recent project. The **All projects** button opens the project list, and **API docs** opens the API reference.
+**Home** is a full-width dashboard with three cards. **Welcome** briefly explains what IMP is for. On a wide screen, **Recent projects** and **Getting started** sit side by side below it; on a narrow screen they stack. **Recent projects** shows your 10 most recently updated active projects (ID, name, client, systems, status, a lock pill when the project is locked, and last-updated time, in your local time); click one to open it. **Getting started** lists the practical fill-in order described in [section 4](#4-filling-in-the-model-tab-by-tab). When you have a project, each step links to that tab in your most recent project. The **All projects** button opens the project list, and **API docs** opens the API reference.
 
-The **Projects** page lists the projects you can see: all projects for an admin, otherwise the projects you hold a role on, directly, through a group, or through their client (see [section 15](#15-roles-and-permissions)). Projects are grouped by client, with **Unassigned** last; the client name links to its client page. The **Client** select at the top shows one client only, or only the unassigned projects. Columns are ID, Name, Status, My role, Integration manager and Created. Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
+The **Projects** page lists the projects you can see: all projects for an admin, otherwise the projects you hold a role on, directly, through a group, or through their client (see [section 15](#15-roles-and-permissions)). Projects are grouped by client, with **Unassigned** last; the client name links to its client page. The **Client** select at the top shows one client only, or only the unassigned projects. Columns are ID, Name, Status, My role, Integration manager and Created. The Status column also shows a lock pill when the project is locked: **Locked by admin**, **Locked by integration manager**, or **locked** for an approved project (see [17.1](#171-locking-a-project)). Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
 
-If you are an editor or integration manager of a project, its row has **Edit** (opens an inline **Edit project** card with **Save changes** and **Close**) and **Archive** / **Restore**. Archiving and restoring a project is for admins only. Moving a project to another client (the **Client / System** field) needs a platform admin, or a client admin of both clients.
+If you are an editor or integration manager of a project, its row has **Edit** (opens an inline **Edit project** card with **Save changes** and **Close**) and **Archive** / **Restore**. **Edit** is hidden while the project is locked or approved. Archiving and restoring a project is for admins only. Moving a project to another client (the **Client / System** field) needs a platform admin, or a client admin of both clients.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -99,7 +100,7 @@ You need the global role `admin` or `editor`, and (unless you are an admin) the 
 
 ## 3. Tour of the project shell
 
-Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, and your role on the project. If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
+Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
 
 The project has 18 tabs:
 
@@ -135,7 +136,7 @@ Most data tabs share one layout:
 - **Archive** / **Restore** on each row. Nothing is ever deleted;
 - **Prev** / **Next** when there are more than 100 rows.
 
-Fields marked `*` are required. Viewers can open every tab, but see it read-only: **New**, **Edit** and **Archive** are hidden. The server checks every change again, so a stale page still answers with a permission error.
+Fields marked `*` are required. Viewers can open every tab, but see it read-only: **New**, **Edit** and **Archive** are hidden. The same happens for everyone while the project is locked or approved (see [17.1](#171-locking-a-project)). The server checks every change again, so a stale page still answers with a permission error.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -544,6 +545,8 @@ Before you set the project to **Approved**:
 - [ ] Preflight on DEV is **ok** for every flow; a DEV run succeeds; Dead-letter is empty or explained.
 - [ ] Then edit the project on **Projects** and set Status to **Approved**.
 
+Approving the project locks it: nothing in its design can change until an integration manager or admin presses **Back to draft** (see [17.1](#171-locking-a-project)).
+
 [↑ Back to TOC](#table-of-contents)
 
 ## 15. Roles and permissions
@@ -558,7 +561,7 @@ IMP has roles at three levels. Your **global role** is set by a platform admin. 
 | Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it. Acts as integration manager on every project in the client |
 | | editor | Editor on every project in the client |
 | | viewer | Viewer on every project in the client |
-| Project | integration manager | Editor rights, plus managing the project's Access list. Exactly one per project, always a user |
+| Project | integration manager | Editor rights, plus managing the project's Access list and locking or unlocking the project. Exactly one per project, always a user |
 | | editor | Change project data and run flows |
 | | viewer | Read-only |
 
@@ -606,6 +609,41 @@ The **Integration manager** card on the project Overview shows the IM's name and
 3. links the user to a person in the project's **People** tab: an existing person with the same email, or a new one created from the user's name and email.
 
 A group cannot be the integration manager, and a project cannot have two.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 17.1 Locking a project
+
+A **locked** project keeps its design fixed: nobody can change its description, systems, endpoints, connections, mappings, SoR, credentials, firewall rules, path intermediaries, flows, requirements, RACI or people. The **New**, **Edit** and **Archive** buttons are hidden on every tab, and the server refuses such changes with a conflict error (409). Everything that *uses* the design keeps working: running flows, preflight, dead-letter reprocessing, inbound webhooks and reconciliation. Managing **Access** (grants, roles and appointing the integration manager) also still works, and an admin can still archive or restore the project.
+
+A project is locked in one of three ways. The pill in the project header shows which:
+
+| Pill | How it gets there | How it is removed |
+|---|---|---|
+| **Locked by integration manager** | The integration manager (or a client admin of the project's client) presses **Lock**, optionally types a reason, and presses **Lock** again | The integration manager or a platform admin presses **Unlock** |
+| **Locked by admin** | A platform admin presses **Lock**; on a project already locked by the integration manager the button reads **Admin lock** and then **Raise to admin lock** | Only a platform admin can press **Unlock** |
+| **Approved — locked** | The project's status is set to **Approved** | The integration manager or a platform admin presses **Back to draft** |
+
+Hover the pill to see when the project was locked, by whom, and the reason (times in your local time, `yyyy-MM-dd HH:mm:ss`). Each lock and unlock is recorded on the **Audit** tab as `lock` or `unlock`.
+
+Some rules worth knowing:
+
+- An admin lock wins: an integration manager cannot unlock it (permission error, 403), and a project with a manual lock cannot be locked again unless an admin is raising an integration-manager lock.
+- An approved project can also get a manual lock on top; the header then shows the manual-lock pill. A manual lock also blocks **Back to draft**: unlock first, then change the status.
+- On an approved project the only change allowed is moving its status back to draft or in review; a plain editor cannot make that move (403).
+- Through the API, see `POST /projects/:projectId/lock` and `…/unlock` in the [API reference](api-reference.md#project-locks).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Unlocked
+  Unlocked --> LockedByIM: Lock (integration manager)
+  Unlocked --> LockedByAdmin: Lock (admin)
+  LockedByIM --> LockedByAdmin: Raise to admin lock (admin)
+  LockedByIM --> Unlocked: Unlock (integration manager or admin)
+  LockedByAdmin --> Unlocked: Unlock (admin only)
+  Unlocked --> Approved: Status set to Approved
+  Approved --> Unlocked: Back to draft (integration manager or admin)
+```
 
 [↑ Back to TOC](#table-of-contents)
 

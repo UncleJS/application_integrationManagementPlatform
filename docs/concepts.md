@@ -123,6 +123,8 @@ A project carries free-text scoping fields (`problem_statement`, `desired_outcom
 - A project cannot be *created* as `approved`; the API returns 422.
 - Changing a project to `approved` requires an active Accountable on the project itself (a `raci_assignment` with `role='A'` and `work_item_type='project'`). Without one, the update is refused. The readiness check also reports `raci.project.accountable.required` for an approved project that lost its Accountable.
 
+A project can be **locked** against design edits. An approved project is always locked; to change it, the integration manager or a platform admin moves its status back to `draft` or `in_review` (a status-only update; nothing else can change while it is approved). On top of that, the integration manager (or a client admin, who inherits the role) can set an `integration_manager` lock, and a platform admin can set an `admin` lock, which only an admin can remove. While locked, every create, update, link, unlink, archive or restore of the project's design data answers `409`. Runs, preflight, dead-letter reprocessing, webhooks, reconciliation and access management keep working, and an admin can still archive or restore the project. The lock is stored in `project.lock_level` / `locked_UTC` / `locked_by_user_id` / `lock_reason`, and the API reports the effective state as `lock_state` (`admin`, `integration_manager`, `approved` or `null`). See [Project locks](./api-reference.md#project-locks) in the API reference.
+
 [↑ Back to TOC](#table-of-contents)
 
 ## Users, roles and project membership

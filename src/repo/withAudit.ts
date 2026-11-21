@@ -21,7 +21,7 @@ import { type Actor, actorLabel } from "./context.ts";
 // Mirrors the audit_entry.action ENUM.
 export type Action =
   | "create" | "update" | "archive" | "restore" | "redact" | "run" | "reprocess" | "login" | "logout"
-  | "password_reset";
+  | "password_reset" | "lock" | "unlock";
 
 export interface AuditedWrite<T> {
   actor: Actor;

@@ -9,7 +9,8 @@ import { issueProjectStableId } from "../../repo/ids.ts";
 import { assertAccountableExists } from "../../repo/raci.ts";
 import type { Actor } from "../../repo/context.ts";
 import { effectiveClientRank, effectiveProjectRoleSql } from "../../repo/rbac.ts";
-import { authPlugin, isAdmin, projectRoleOf, requireProjectRead, requireProjectWrite, requireRole } from "../auth.ts";
+import { authPlugin, isAdmin, projectRoleOf, requireProjectManage, requireProjectRead, requireProjectWrite, requireRole } from "../auth.ts";
+import { lockedMessage, projectLockState } from "../../repo/scope.ts";
 import { type PageParams, literalUnion, parsePagination, pageClause, paginationQuery, projectIdParams } from "../pagination.ts";
 import { PROJECT_STATUS } from "../../shared/enums.ts";
 
@@ -59,13 +60,21 @@ async function loadProject(conn: { query: typeof rawPool.query }, id: number): P
 }
 
 // Project rows as the API returns them: the project columns plus client_name,
-// the actor's effective role (my_role) and the integration manager. For a
+// system_names (active systems, comma-separated, by name), lock_state
+// (admin / integration_manager / approved / NULL) and locked_by_name, the actor's effective role (my_role) and the integration manager. For a
 // non-admin the effective-role join doubles as the visibility filter.
 function projectSelect(actor: Actor): { sql: string; params: unknown[] } {
-  const base = `SELECT p.*, c.name AS client_name, im.user_id AS im_user_id, imu.display_name AS im_display_name`;
+  const base = `SELECT p.*, c.name AS client_name,
+                  (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM \`system\` s
+                    WHERE s.project_id = p.id AND s.archived_at_UTC IS NULL) AS system_names,
+                  CASE WHEN p.lock_level IS NOT NULL THEN p.lock_level
+                       WHEN p.status = 'approved' THEN 'approved' END AS lock_state,
+                  lu.display_name AS locked_by_name,
+                  im.user_id AS im_user_id, imu.display_name AS im_display_name`;
   const joins = `LEFT JOIN client c ON c.id = p.client_id
                  LEFT JOIN role_assignment im ON im.im_project_active = p.id
-                 LEFT JOIN app_user imu ON imu.id = im.user_id`;
+                 LEFT JOIN app_user imu ON imu.id = im.user_id
+                 LEFT JOIN app_user lu ON lu.id = p.locked_by_user_id`;
   if (actor.kind === "system" || actor.role === "admin") {
     return { sql: `${base}, 'integration_manager' AS my_role FROM project p ${joins}`, params: [] };
   }
@@ -217,6 +226,19 @@ export const projectRoutes = new Elysia({ name: "projects" })
         const cur = await loadProject(conn, id);
         if (!cur) throw new NotFoundError(`project #${id} not found`);
         if (cur.archived_at_UTC != null) throw new ConflictError("project is archived");
+        const lock = projectLockState(cur);
+        if (lock === "admin" || lock === "integration_manager") throw new ConflictError(lockedMessage(lock), { lockState: lock });
+        if (lock === "approved") {
+          // Approved = locked. The only change allowed is moving the status
+          // back out of approved, by the integration manager (or an admin).
+          const fields = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
+          if (fields.length !== 1 || fields[0] !== "status" || b.status === "approved") {
+            throw new ConflictError(lockedMessage(lock), { lockState: lock });
+          }
+          if ((await projectRoleOf(actor, id)) !== "integration_manager") {
+            throw new ForbiddenError("moving a project out of approved needs the integration manager role (or platform admin)");
+          }
+        }
         const set: Record<string, unknown> = {};
         for (const [k, col] of Object.entries(PATCH_COLS) as Array<[Exclude<keyof ProjectPatchBody, "clientId">, string]>) {
           if (b[k] !== undefined) set[col] = b[k];
@@ -241,6 +263,57 @@ export const projectRoutes = new Elysia({ name: "projects" })
     });
     return loadProjectView(actor, id);
   }, { params: projectIdParams, body: projectPatchBody, detail: { tags: ["projects"], summary: "Update project" } })
+  .post("/projects/:projectId/lock", async ({ params, body, actor, requestId }) => {
+    const id = params.projectId;
+    await requireProjectManage(actor, id);
+    const level = isAdmin(actor) ? "admin" : "integration_manager";
+    await withAudit({
+      actor, entityType: "project", entityId: id, action: "lock", table: "project", projectId: id, requestId,
+      run: async (conn) => {
+        const cur = await loadProject(conn, id);
+        if (!cur) throw new NotFoundError(`project #${id} not found`);
+        if (cur.archived_at_UTC != null) throw new ConflictError("project is archived");
+        // An admin may raise an integration-manager lock to an admin lock;
+        // anything else that is already locked is a conflict.
+        if (cur.lock_level === "admin" || (cur.lock_level != null && level !== "admin")) {
+          throw new ConflictError(lockedMessage(cur.lock_level), { lockState: cur.lock_level });
+        }
+        await conn.query(
+          `UPDATE project SET lock_level = ?, locked_UTC = UTC_TIMESTAMP(6), locked_by_user_id = ?, lock_reason = ?,
+                  updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+          [level, actor.kind === "user" ? actor.userId : null, body?.reason?.trim() || null, id],
+        );
+        return (await loadProject(conn, id)) as RowDataPacket;
+      },
+    });
+    return loadProjectView(actor, id);
+  }, {
+    params: projectIdParams,
+    body: t.Optional(t.Object({ reason: t.Optional(t.String({ maxLength: 500 })) })),
+    detail: { tags: ["projects"], summary: "Lock project against design edits (integration manager or admin; an admin lock can only be removed by an admin)" },
+  })
+  .post("/projects/:projectId/unlock", async ({ params, actor, requestId }) => {
+    const id = params.projectId;
+    await requireProjectManage(actor, id);
+    await withAudit({
+      actor, entityType: "project", entityId: id, action: "unlock", table: "project", projectId: id, requestId,
+      run: async (conn) => {
+        const cur = await loadProject(conn, id);
+        if (!cur) throw new NotFoundError(`project #${id} not found`);
+        if (cur.lock_level == null) throw new ConflictError(`project #${id} is not locked`);
+        if (cur.lock_level === "admin" && !isAdmin(actor)) {
+          throw new ForbiddenError("project is locked by an admin; only an admin can unlock it");
+        }
+        await conn.query(
+          `UPDATE project SET lock_level = NULL, locked_UTC = NULL, locked_by_user_id = NULL, lock_reason = NULL,
+                  updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+          [id],
+        );
+        return (await loadProject(conn, id)) as RowDataPacket;
+      },
+    });
+    return loadProjectView(actor, id);
+  }, { params: projectIdParams, detail: { tags: ["projects"], summary: "Remove a manual lock (an approved project stays locked until its status changes)" } })
   .post("/projects/:projectId/archive", async ({ params, actor, requestId }) => {
     requireRole(actor, "admin");
     const id = params.projectId;

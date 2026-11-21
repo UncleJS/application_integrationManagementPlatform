@@ -44,6 +44,27 @@ export const ReloadMeContext = React.createContext<() => void>(() => {});
 // which is fresher than the list in /auth/me.
 export const ProjectRoleContext = React.createContext<ProjectRole | null>(null);
 
+// Why the current project is locked for design edits (from the project row's
+// lock_state), or null. Runs, reprocessing and access management still work.
+export type ProjectLockState = "admin" | "integration_manager" | "approved" | null;
+export const ProjectLockContext = React.createContext<ProjectLockState>(null);
+export const LOCK_LABEL: Record<Exclude<ProjectLockState, null>, string> = {
+  admin: "Locked by admin",
+  integration_manager: "Locked by integration manager",
+  approved: "Approved — locked",
+};
+
+// Integration managers and admins lock; an admin lock is removed only by an
+// admin. An approved project is unlocked by changing its status instead.
+export function canLockProject(role: ProjectRole | null, lock: ProjectLockState, me: Me | null | undefined): boolean {
+  if (role !== "integration_manager") return false;
+  return lock == null || lock === "approved" || (lock === "integration_manager" && isAdmin(me));
+}
+export function canUnlockProject(role: ProjectRole | null, lock: ProjectLockState, me: Me | null | undefined): boolean {
+  if (role !== "integration_manager") return false;
+  return lock === "integration_manager" || (lock === "admin" && isAdmin(me));
+}
+
 export function useMe(): Me {
   const me = useContext(MeContext);
   if (!me) throw new Error("useMe() used outside the signed-in app shell");
@@ -89,10 +110,13 @@ export function useProjectRole(projectId: string | undefined): ProjectRole | nul
   const fromShell = useContext(ProjectRoleContext);
   return projectRoleOf(me, projectId, fromShell);
 }
+// Design edits: editor or higher, and the project is not locked.
 export function useCanWriteProject(projectId: string | undefined): boolean {
   const r = useProjectRole(projectId);
-  return r === "editor" || r === "integration_manager";
+  const lock = useContext(ProjectLockContext);
+  return (r === "editor" || r === "integration_manager") && lock == null;
 }
+export function useProjectLock(): ProjectLockState { return useContext(ProjectLockContext); }
 
 // Creating projects needs global admin/editor (plus a client role the server checks).
 export function canCreateProjects(me: Me | null | undefined): boolean {

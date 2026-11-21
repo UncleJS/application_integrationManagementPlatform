@@ -65,7 +65,7 @@ export function App(): JSX.Element {
       <div className="flex h-screen w-screen">
         <main className="flex flex-1 flex-col bg-background">
           <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-2">
-            <Link to="/projects" className="text-base font-semibold text-foreground">IMP — Integration Management Platform</Link>
+            <Link to="/" className="text-base font-semibold text-foreground">IMP — Integration Management Platform</Link>
             <div className="flex items-center gap-2 text-sm text-foreground">
               <span>{me.email} <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-xs text-foreground">{me.role}</span></span>
               <a className="text-foreground underline" href="/docs" target="_blank" rel="noreferrer">API docs</a>

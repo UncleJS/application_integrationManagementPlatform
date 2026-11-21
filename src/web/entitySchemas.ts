@@ -7,6 +7,7 @@ import { useParams } from "react-router-dom";
 import { useFkLabel, type FkKind } from "./fk.ts";
 import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
 import { SystemSorList } from "./components/SystemSorList.tsx";
+import { SystemPeoplePanel } from "./components/SystemPeoplePanel.tsx";
 import {
   SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD,
   CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
@@ -120,7 +121,9 @@ export const entityScreens: EntityScreenSchema[] = [
     ],
     rowExtras: (row, { projectId }) =>
       projectId
-        ? React.createElement(EndpointsRowPanel, { system: row, projectId })
+        ? React.createElement("div", { className: "space-y-1" },
+            React.createElement(EndpointsRowPanel, { system: row, projectId }),
+            React.createElement(SystemPeoplePanel, { system: row, projectId }))
         : null,
   },
   {

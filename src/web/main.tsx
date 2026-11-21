@@ -16,6 +16,7 @@ import { DeadLetter } from "./screens/DeadLetter.tsx";
 import { Audit } from "./screens/Audit.tsx";
 import { Validate } from "./screens/Validate.tsx";
 import { Members } from "./screens/Members.tsx";
+import { Home } from "./screens/Home.tsx";
 import { entityScreens } from "./entitySchemas.ts";
 
 const root = document.getElementById("root")!;
@@ -25,7 +26,7 @@ createRoot(root).render(
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/" element={<App />}>
-          <Route index element={<Navigate to="/projects" replace />} />
+          <Route index element={<Home />} />
           <Route path="projects" element={<ProjectList />} />
           <Route path="projects/:projectId" element={<ProjectShell />}>
             <Route index element={<ProjectOverview />} />

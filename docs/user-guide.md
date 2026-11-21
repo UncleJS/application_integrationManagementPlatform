@@ -16,7 +16,7 @@ For the model behind the screens, read [concepts.md](./concepts.md) first.
 ## Table of Contents
 
 - [0. Before you start](#0-before-you-start)
-- [1. Sign in and the project list](#1-sign-in-and-the-project-list)
+- [1. Sign in, Home and the project list](#1-sign-in-home-and-the-project-list)
 - [2. Creating a new project](#2-creating-a-new-project)
 - [3. Tour of the project shell](#3-tour-of-the-project-shell)
 - [4. Filling in the model, tab by tab](#4-filling-in-the-model-tab-by-tab)
@@ -74,19 +74,21 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 
 [↑ Back to TOC](#table-of-contents)
 
-## 1. Sign in and the project list
+## 1. Sign in, Home and the project list
 
-Open the web UI. You land on **Sign in to IMP**. Enter the email and password and press **Sign in**. The page reminds you that the first admin comes from `IMP_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD`. If your session expires, any page sends you back here and returns you to where you were after signing in.
+Open the web UI. You land on **Sign in to IMP**. Enter the email and password and press **Sign in**. The page reminds you that the first admin comes from `IMP_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD`. If your session expires, any page sends you back here and returns you to where you were after signing in. Otherwise you land on **Home**.
 
 The header, on every page, shows:
 
-- **IMP — Integration Management Platform** (links to the project list);
+- **IMP — Integration Management Platform** (links to Home);
 - your email and your global role (`admin`, `editor` or `viewer`);
 - **API docs**, which opens the interactive API reference;
 - the theme toggle (dark by default; the button shows **Light** or **Dark** for the theme it switches to, and your choice is remembered in this browser);
 - **Logout**.
 
 If the UI cannot reach the API you see "Could not reach the IMP API: …" with a **Retry** button.
+
+**Home** is a dashboard with three cards. **Welcome** briefly explains what IMP is for. **Recent projects** shows your five most recently updated active projects (ID, name, status and last-updated time, in your local time); click one to open it. **Getting started** lists the practical fill-in order described in [section 4](#4-filling-in-the-model-tab-by-tab). When you have a project, each step links to that tab in your most recent project. The **All projects** button opens the project list, and **API docs** opens the API reference.
 
 The **Projects** page lists the projects you can see: all projects for an admin, otherwise only the projects you are a member of. Columns are ID, Name, Status and Created. Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
 
@@ -116,22 +118,22 @@ The project has 17 tabs:
 | Tab | What it holds |
 |---|---|
 | Overview | Description and active counts |
-| Systems | Systems, each with its endpoints |
-| Mappings | Data mappings |
-| Flows | Flows, and per flow: preflight, run, recent runs |
+| Systems | Systems, each with its endpoints and people |
 | Connections | Network connections between endpoints |
-| Firewall | Firewall rules |
-| Credentials | Credential locations (env var names, never values) |
 | SoR | System-of-record entries |
+| Mappings | Data mappings |
+| Credentials | Credential locations (env var names, never values) |
+| Firewall | Firewall rules |
 | Path | Path intermediaries |
-| People | People involved in the project |
 | Functional reqs | Functional requirements (FR-NN) |
 | Non-functional | Non-functional requirements (NFR-NN) |
 | Business rules | Business rules (BR-NN) |
+| Flows | Flows, and per flow: preflight, run, recent runs |
 | Validate | The readiness check |
 | Dead-letter | Failed records and reprocessing |
-| Audit | Every write to the project |
 | Members | Who can see and change the project |
+| People | People involved in the project |
+| Audit | Every write to the project |
 
 **Overview** shows the project name, ID and status, a **Description** card (problem, desired outcome, scope, out of scope, created, updated) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
 
@@ -150,7 +152,9 @@ Fields marked `*` are required. Viewers can open every tab, but saving answers w
 
 ## 4. Filling in the model, tab by tab
 
-A practical order is: People, Systems and their Endpoints, Connections, SoR, Mappings, then Credentials, Firewall, Path, and the requirements tabs. Flows come last (section 6). The Validate tab tells you what is still missing at any point.
+A practical order is: Systems and their Endpoints, Connections, SoR, Mappings, then Credentials, Firewall, Path, and the requirements tabs. Flows come last (section 6). The project tabs follow this order. The Validate tab tells you what is still missing at any point.
+
+Add people on the **People** tab whenever you know them (it sits near the end of the tab bar). You need them before you can link them to a system in [4.2 Systems](#42-systems).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -160,7 +164,7 @@ The **People** tab lists the people involved in the project: sponsors, SMEs, eng
 
 Columns: #, Name, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
 
-In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing SME, Eve Net Eng and Frank Sec. Their project roles, per-system and per-connection responsibilities are attached through the API (`/project-people`, `/systems/:id/people`, `/connections/:id/people`); the UI does not edit those links yet.
+In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing SME, Eve Net Eng and Frank Sec. Each person can have a **Phone** (contact number), which is shown next to them wherever they are linked to a system. To put a person on a system, use **Manage people** on the Systems tab (see [4.2 Systems](#42-systems)). Project roles and per-connection responsibilities are still attached through the API only (`/project-people`, `/connections/:id/people`).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -172,7 +176,16 @@ Form fields: **Name** (required), Role (source / target / both), Vendor, Product
 
 **System-of-record for** is read-only. It lists the [SoR entries](#46-system-of-record-sor) that point at this system ("Derived from SoR entries that point at this system."). On a new system it says "Save the system first to link SoR entries."
 
-The readiness check warns when a system has no Base URL or no Auth method, and blocks a project with fewer than two active systems. ACME Sync has ACME CRM (source), ACME Billing (target) and ACME Notifier (target; its base URL is deliberately unreachable).
+Under each active system row a line lists its people, for example "People (3): Bob Lead (Manager), Cara CRM SME (SME), Dan Billing SME (Backup SME)", with a **Manage people** button. The button opens a dialog:
+
+- each linked person is shown with their contact number (or "no contact number"; set it on the People tab), email, a **role** dropdown and **Remove**;
+- roles are **Manager**, **SME** and **Backup SME**. A system can have any number of each, so you can add several backup SMEs. One person can also hold more than one role on the same system;
+- to add someone, pick a person and a role and press **Add**. The same person with the same role cannot be added twice ("Already has that role.");
+- changing the dropdown saves the new role straight away. **Remove** archives the link, and the person can be added again later.
+
+Every change is written to the Audit tab. The API is `GET`/`POST /systems/:id/people`, `PATCH /systems/:id/people/:linkId` and `POST /systems/:id/people/:linkId/archive`.
+
+The readiness check warns when a system has no Base URL or no Auth method, and blocks a project with fewer than two active systems. ACME Sync has ACME CRM (source), ACME Billing (target) and ACME Notifier (target; its base URL is deliberately unreachable). Bob Lead is Manager of CRM and Billing. Cara is SME on CRM and Backup SME on Billing; Dan is the reverse.
 
 [↑ Back to TOC](#table-of-contents)
 

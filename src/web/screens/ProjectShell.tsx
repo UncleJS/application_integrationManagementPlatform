@@ -5,28 +5,28 @@ import { NavLink, Outlet, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
 import { ErrorBox } from "../components/ui.tsx";
 
-// Order mirrors the "Visual Map — how the IDs connect" diagram: Systems →
-// Mappings → Flows is the core flow, followed by supporting infra, supporting
-// context, and operational tabs. Endpoints stays nested in the Systems row
-// panel and is not a top-level tab.
+// Order follows the user guide's practical fill-in order (docs/user-guide.md
+// section 4): Overview, then Systems → Connections → SoR → Mappings → infra →
+// requirements → Flows, then the operational tabs, with People and Audit last.
+// Endpoints stays nested in the Systems row panel and is not a top-level tab.
 const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "", label: "Overview", end: true },
   { to: "systems", label: "Systems" },
-  { to: "mappings", label: "Mappings" },
-  { to: "flows", label: "Flows" },
   { to: "connections", label: "Connections" },
-  { to: "firewall-rules", label: "Firewall" },
-  { to: "credential-locations", label: "Credentials" },
   { to: "sor-entries", label: "SoR" },
+  { to: "mappings", label: "Mappings" },
+  { to: "credential-locations", label: "Credentials" },
+  { to: "firewall-rules", label: "Firewall" },
   { to: "path-intermediaries", label: "Path" },
-  { to: "people", label: "People" },
   { to: "functional-reqs", label: "Functional reqs" },
   { to: "non-functional-reqs", label: "Non-functional" },
   { to: "business-rules", label: "Business rules" },
+  { to: "flows", label: "Flows" },
   { to: "validate", label: "Validate" },
   { to: "dead-letter", label: "Dead-letter" },
-  { to: "audit", label: "Audit" },
   { to: "members", label: "Members" },
+  { to: "people", label: "People" },
+  { to: "audit", label: "Audit" },
 ];
 
 export function ProjectShell(): JSX.Element {

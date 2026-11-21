@@ -76,8 +76,8 @@ export function withPage(url: string, limit: number, offset: number): string {
 
 // Only same-origin relative paths are allowed as a post-login target.
 export function safeNext(next: string | null | undefined): string {
-  if (!next) return "/projects";
-  if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/projects";
-  if (next.startsWith("/login")) return "/projects";
+  if (!next) return "/";
+  if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  if (next.startsWith("/login")) return "/";
   return next;
 }

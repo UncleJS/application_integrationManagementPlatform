@@ -136,9 +136,10 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 
 ### From the UI
 
-1. Sign in.
+1. Sign in. You land on **Home**: recent projects and a getting-started checklist. The app name in the header always links back to Home.
 2. **New project** → enter a name (needs global admin or editor). Four environments (DEV/TEST/STG/PROD), a default error-handling policy and a stable ID `PROJ-NN` are created, and you become a project editor.
-3. Project tabs: **Overview, Systems** (with nested Endpoints), **Mappings, Flows, Connections, Firewall, Credentials, SoR, Path, People, Functional reqs, Non-functional, Business rules, Validate, Dead-letter, Audit, Members**.
+3. Project tabs, in the order you fill them in: **Overview, Systems** (with nested Endpoints and people), **Connections, SoR, Mappings, Credentials, Firewall, Path, Functional reqs, Non-functional, Business rules, Flows, Validate, Dead-letter, Members, People, Audit**.
+   - **Systems** — each system row has **Manage people**: link project people as Manager, SME or Backup SME (any number of each), with their contact number shown.
    - Data tabs use a generic table with inline create/edit forms, 100 rows per page and a "Show archived" checkbox.
    - **Validate** — readiness check across every required field and reference.
    - **Flows** — open a flow to **Preflight** or **Run now** in the selected environment. Preflight returns hosts, ports, firewall rules, path intermediaries, credential presence and the responsible people. Run now queues a job and polls for the result.

@@ -7,6 +7,7 @@ import { usePagedList, PAGE_LIMIT } from "../usePagedList.ts";
 import { Pager } from "../components/Pager.tsx";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable } from "../components/EntityTable.tsx";
+import { FlowLinksPanel } from "../components/FlowLinksPanel.tsx";
 import type { PreflightReport, PreflightConnectionReport } from "../../engine/preflight.ts";
 
 interface FlowRow {
@@ -15,6 +16,7 @@ interface FlowRow {
   name?: string;
   trigger_type?: string;
   trigger_cron?: string | null;
+  project_id?: number;
   [k: string]: unknown;
 }
 
@@ -125,6 +127,9 @@ export function FlowDetail(): JSX.Element {
         )} />
       {err && <ErrorBox>{err}</ErrorBox>}
       {notice && <Notice>{notice}</Notice>}
+      {flowId && flow.project_id != null && (
+        <FlowLinksPanel flowId={flowId} projectId={Number(flow.project_id)} onChanged={() => setPreflight(null)} />
+      )}
       {preflight && (
         <Card>
           <CardHeader>

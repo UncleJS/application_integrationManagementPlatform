@@ -3,12 +3,14 @@
 import { Elysia, type Static, t } from "elysia";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
-import { ConflictError, NotFoundError, ValidationError } from "../../shared/errors.ts";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectStableId } from "../../repo/ids.ts";
 import { assertAccountableExists } from "../../repo/raci.ts";
-import { authPlugin, requireProjectRead, requireProjectWrite, requireRole, visibleProjectsFilter } from "../auth.ts";
-import { literalUnion, paginationQuery, parsePagination, pageClause, projectIdParams } from "../pagination.ts";
+import type { Actor } from "../../repo/context.ts";
+import { effectiveClientRank, effectiveProjectRoleSql } from "../../repo/rbac.ts";
+import { authPlugin, isAdmin, projectRoleOf, requireProjectRead, requireProjectWrite, requireRole } from "../auth.ts";
+import { type PageParams, literalUnion, parsePagination, pageClause, paginationQuery, projectIdParams } from "../pagination.ts";
 import { PROJECT_STATUS } from "../../shared/enums.ts";
 
 const projectBody = t.Object({
@@ -18,6 +20,7 @@ const projectBody = t.Object({
   desiredOutcome: t.Optional(t.String()),
   scope: t.Optional(t.String()),
   outOfScope: t.Optional(t.String()),
+  clientId: t.Optional(t.Union([t.Integer({ minimum: 1 }), t.Null()])),
 });
 type ProjectBody = Static<typeof projectBody>;
 
@@ -30,10 +33,11 @@ const projectPatchBody = t.Object({
   desiredOutcome: t.Optional(t.Union([t.String(), t.Null()])),
   scope: t.Optional(t.Union([t.String(), t.Null()])),
   outOfScope: t.Optional(t.Union([t.String(), t.Null()])),
+  clientId: t.Optional(t.Union([t.Integer({ minimum: 1 }), t.Null()])),
 });
 type ProjectPatchBody = Static<typeof projectPatchBody>;
 
-const PATCH_COLS: Record<keyof ProjectPatchBody, string> = {
+const PATCH_COLS: Record<Exclude<keyof ProjectPatchBody, "clientId">, string> = {
   name: "name",
   status: "status",
   problemStatement: "problem_statement",
@@ -54,42 +58,118 @@ async function loadProject(conn: { query: typeof rawPool.query }, id: number): P
   return rows[0];
 }
 
+// Project rows as the API returns them: the project columns plus client_name,
+// the actor's effective role (my_role) and the integration manager. For a
+// non-admin the effective-role join doubles as the visibility filter.
+function projectSelect(actor: Actor): { sql: string; params: unknown[] } {
+  const base = `SELECT p.*, c.name AS client_name, im.user_id AS im_user_id, imu.display_name AS im_display_name`;
+  const joins = `LEFT JOIN client c ON c.id = p.client_id
+                 LEFT JOIN role_assignment im ON im.im_project_active = p.id
+                 LEFT JOIN app_user imu ON imu.id = im.user_id`;
+  if (actor.kind === "system" || actor.role === "admin") {
+    return { sql: `${base}, 'integration_manager' AS my_role FROM project p ${joins}`, params: [] };
+  }
+  const e = effectiveProjectRoleSql(actor.userId);
+  return {
+    sql: `${base}, CASE e.rnk WHEN 3 THEN 'integration_manager' WHEN 2 THEN 'editor' ELSE 'viewer' END AS my_role
+            FROM project p JOIN (${e.sql}) e ON e.project_id = p.id ${joins}`,
+    params: e.params,
+  };
+}
+
+// Visible projects, optionally limited to one client (null = unassigned).
+export async function listProjects(
+  actor: Actor, opts: { clientId?: number | null; page: PageParams },
+): Promise<RowDataPacket[]> {
+  const s = projectSelect(actor);
+  const args = [...s.params];
+  let where = "";
+  if (opts.clientId === null) where = " WHERE p.client_id IS NULL";
+  else if (opts.clientId !== undefined) { where = " WHERE p.client_id = ?"; args.push(opts.clientId); }
+  const [rows] = await rawPool.query<RowDataPacket[]>(
+    `${s.sql}${where} ORDER BY p.created_at_UTC DESC, p.id DESC${pageClause(opts.page)}`, args,
+  );
+  return rows;
+}
+
+async function loadProjectView(actor: Actor, id: number): Promise<RowDataPacket> {
+  const s = projectSelect(actor);
+  const [rows] = await rawPool.query<RowDataPacket[]>(`${s.sql} WHERE p.id = ?`, [...s.params, id]);
+  if (!rows[0]) throw new NotFoundError(`project #${id} not found`);
+  return rows[0];
+}
+
+// A project's client must exist and be active.
+async function assertClientUsable(conn: { query: typeof rawPool.query }, clientId: number): Promise<void> {
+  const [rows] = await conn.query<RowDataPacket[]>("SELECT archived_at_UTC FROM client WHERE id = ?", [clientId]);
+  if (!rows[0]) throw new ValidationError("clientId must reference an existing client", { field: "clientId" });
+  if (rows[0].archived_at_UTC != null) throw new ValidationError("clientId references an archived client", { field: "clientId" });
+}
+
+async function clientRank(actor: Actor, clientId: number): Promise<number> {
+  if (actor.kind === "system" || actor.role === "admin") return 3;
+  return effectiveClientRank(actor.userId, clientId);
+}
+
+// Moving a project between clients: platform admin, or client_admin on each
+// client involved. Moving out of / into "Unassigned" additionally needs the
+// project's integration manager role on the unassigned side.
+async function assertMayMoveProject(actor: Actor, projectId: number, target: number | null): Promise<void> {
+  if (isAdmin(actor) || actor.kind === "system") return;
+  const [rows] = await rawPool.query<RowDataPacket[]>("SELECT client_id FROM project WHERE id = ?", [projectId]);
+  const from = rows[0]?.client_id == null ? null : Number(rows[0].client_id);
+  if (from === target) return;
+  for (const side of [from, target]) {
+    const ok = side == null
+      ? (await projectRoleOf(actor, projectId)) === "integration_manager"
+      : (await clientRank(actor, side)) >= 3;
+    if (!ok) throw new ForbiddenError("moving a project needs the client_admin role on both clients (or platform admin)");
+  }
+}
+
 export const projectRoutes = new Elysia({ name: "projects" })
   .use(authPlugin())
   .get("/projects", async ({ query, actor }) => {
     // Returns archived rows too (the UI filters by default), restricted to
     // the projects the actor can see.
-    const page = parsePagination(query);
-    const f = visibleProjectsFilter(actor, "id");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM project WHERE ${f.sql} ORDER BY created_at_UTC DESC, id DESC${pageClause(page)}`,
-      f.params,
-    );
-    return rows;
-  }, { query: paginationQuery, detail: { tags: ["projects"], summary: "List visible projects (including archived)" } })
+    let clientId: number | null | undefined;
+    if (query.clientId === "none") clientId = null;
+    else if (query.clientId != null && query.clientId !== "") {
+      clientId = Number(query.clientId);
+      if (!Number.isInteger(clientId) || clientId < 1) throw new ValidationError("clientId must be a positive integer or 'none'");
+    }
+    return listProjects(actor, { clientId, page: parsePagination(query) });
+  }, {
+    query: t.Object({ clientId: t.Optional(t.String()), limit: t.Optional(t.String()), offset: t.Optional(t.String()) }),
+    detail: { tags: ["projects"], summary: "List visible projects (including archived); ?clientId=<id>|none" },
+  })
   .get("/projects/:projectId", async ({ params, actor }) => {
     const id = params.projectId;
     await requireProjectRead(actor, id);
-    const r = await loadProject(rawPool, id);
-    if (!r) throw new NotFoundError(`project #${id} not found`);
-    return r;
+    return loadProjectView(actor, id);
   }, { params: projectIdParams, detail: { tags: ["projects"], summary: "Get project" } })
   .post("/projects", async ({ body, actor, requestId }) => {
     requireRole(actor, "admin", "editor");
     const b = body as ProjectBody;
-    return withAudit({
+    // Inside a client, a non-admin also needs client_admin or editor there.
+    if (b.clientId != null && !isAdmin(actor) && (await clientRank(actor, b.clientId)) < 2) {
+      throw new ForbiddenError("creating a project in this client needs the client_admin or editor role there");
+    }
+    const created = await withAudit({
       actor, entityType: "project", action: "create", table: "project", requestId,
       run: async (conn) => {
         if (b.status === "approved") {
           // A brand-new project has no RACI yet, so it can't start approved.
           throw new ValidationError("RACI: a new project has no Accountable person, so it cannot be created as approved");
         }
+        if (b.clientId != null) await assertClientUsable(conn, b.clientId);
         const stableId = await issueProjectStableId(conn);
         const [res] = await conn.query<ResultSetHeader>(
-          `INSERT INTO project (stable_id, name, status, problem_statement, desired_outcome, scope, out_of_scope, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+          `INSERT INTO project (stable_id, client_id, name, status, problem_statement, desired_outcome, scope, out_of_scope, created_at_UTC, updated_at_UTC)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [
             stableId,
+            b.clientId ?? null,
             b.name,
             b.status ?? "draft",
             b.problemStatement ?? null,
@@ -110,32 +190,40 @@ export const projectRoutes = new Elysia({ name: "projects" })
           `INSERT INTO error_handling_policy (project_id, created_at_UTC, updated_at_UTC) VALUES (?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [projectId],
         );
-        // The creator becomes a project editor (admins bypass membership, but
-        // recording it keeps access if the admin role is later removed).
+        // The creator becomes the integration manager (admins bypass grants,
+        // but recording it keeps access if the admin role is later removed).
+        // An admin or client_admin can appoint someone else afterwards.
         if (actor.kind === "user") {
           await conn.query(
-            `INSERT INTO project_member (project_id, user_id, role, created_at_UTC, updated_at_UTC)
-             VALUES (?, ?, 'editor', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
-            [projectId, actor.userId],
+            `INSERT INTO role_assignment (principal_type, user_id, scope_type, project_id, role, granted_by_user_id,
+                                          created_at_UTC, updated_at_UTC)
+             VALUES ('user', ?, 'project', ?, 'integration_manager', ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+            [actor.userId, projectId, actor.userId],
           );
         }
         return (await loadProject(conn, projectId)) as RowDataPacket;
       },
     });
+    return loadProjectView(actor, Number(created.id));
   }, { body: projectBody, detail: { tags: ["projects"], summary: "Create project (auto-issues PROJ-NN, seeds 4 environments + default error policy)" } })
   .patch("/projects/:projectId", async ({ params, body, actor, requestId }) => {
     const id = params.projectId;
     await requireProjectWrite(actor, id);
     const b = body as ProjectPatchBody;
-    return withAudit({
+    if (b.clientId !== undefined) await assertMayMoveProject(actor, id, b.clientId);
+    await withAudit({
       actor, entityType: "project", entityId: id, action: "update", table: "project", projectId: id, requestId,
       run: async (conn) => {
         const cur = await loadProject(conn, id);
         if (!cur) throw new NotFoundError(`project #${id} not found`);
         if (cur.archived_at_UTC != null) throw new ConflictError("project is archived");
         const set: Record<string, unknown> = {};
-        for (const [k, col] of Object.entries(PATCH_COLS) as Array<[keyof ProjectPatchBody, string]>) {
+        for (const [k, col] of Object.entries(PATCH_COLS) as Array<[Exclude<keyof ProjectPatchBody, "clientId">, string]>) {
           if (b[k] !== undefined) set[col] = b[k];
+        }
+        if (b.clientId !== undefined && (b.clientId ?? null) !== (cur.client_id == null ? null : Number(cur.client_id))) {
+          if (b.clientId != null) await assertClientUsable(conn, b.clientId);
+          set.client_id = b.clientId;
         }
         if (set.status === "approved" && cur.status !== "approved") {
           await assertAccountableExists(conn, "project", id);
@@ -151,6 +239,7 @@ export const projectRoutes = new Elysia({ name: "projects" })
         return (await loadProject(conn, id)) as RowDataPacket;
       },
     });
+    return loadProjectView(actor, id);
   }, { params: projectIdParams, body: projectPatchBody, detail: { tags: ["projects"], summary: "Update project" } })
   .post("/projects/:projectId/archive", async ({ params, actor, requestId }) => {
     requireRole(actor, "admin");

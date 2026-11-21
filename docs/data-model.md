@@ -25,6 +25,11 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [`app_user`](#app_user)
   - [`app_session`](#app_session)
   - [`project_member`](#project_member)
+  - [`client`](#client)
+  - [`user_group`](#user_group)
+  - [`user_group_member`](#user_group_member)
+  - [`role_assignment`](#role_assignment)
+  - [Effective roles](#effective-roles)
 - [ID sequencing](#id-sequencing)
   - [`id_sequence`](#id_sequence)
 - [Project and environments](#project-and-environments)
@@ -88,6 +93,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 | `0002_security_api.sql` | `project_member`, `endpoint.webhook_secret_env_var`, `audit_entry.project_id`, extra indexes and foreign keys, hashed session ids |
 | `0003_engine.sql` | job leases and schedule slots, versioned idempotency keys, dead-letter dedupe, outbox claims, one reconciliation report per run |
 | `0004_endpoint_version_jsonpath.sql` | `endpoint.version_jsonpath` (webhook record version) |
+| `0005_clients_rbac.sql` | `client`, `project.client_id`, `user_group`, `user_group_member`, `role_assignment` (backfilled from `project_member`), `app_user.must_change_password` / `password_changed_at_UTC`, `person.user_id`, audit action `password_reset` |
 
 `scripts/migrate.ts` applies the files in name order and records each one in `schema_migrations` (`name`, `applied_at_UTC`). It runs inside the `imp-dev` container:
 
@@ -113,8 +119,11 @@ The main CONFIG and runtime relationships (overlays, people, firewall and docume
 ```mermaid
 erDiagram
   project ||--o{ environment : has
-  project ||--o{ project_member : grants
-  app_user ||--o{ project_member : is
+  client ||--o{ project : groups
+  project ||--o{ role_assignment : "scope project"
+  client ||--o{ role_assignment : "scope client"
+  app_user ||--o{ role_assignment : "granted (user)"
+  user_group ||--o{ role_assignment : "granted (group)"
   project ||--o{ system : has
   system ||--o{ endpoint : exposes
   endpoint ||--o{ connection : "source or dest"
@@ -224,6 +233,8 @@ Application users (people who sign in).
 | `password_hash` | VARCHAR(255) NOT NULL | argon2id via `Bun.password` (`src/auth/passwords.ts`) |
 | `role` | ENUM('admin','editor','viewer') | global role, default `viewer` |
 | `last_login_at_UTC` | DATETIME(6) | set on login |
+| `must_change_password` | TINYINT(1) | since `0005`; set for new users and after an admin reset. While set, the API answers 403 `password_change_required` except for `/auth/me`, `/auth/password` and `/auth/logout` |
+| `password_changed_at_UTC` | DATETIME(6) | since `0005`; last self-service change |
 | `redacted_at_UTC` | DATETIME(6) | PII redaction marker |
 | `created/updated/archived_at_UTC` | | standard |
 
@@ -261,6 +272,139 @@ Added in `0002`. Grants a user access to one project. Admins see every project w
 
 **Unique among active**: `(project_id, user_active)`. Index `idx_project_member_user (user_id, archived_at_UTC)`. The migration made every existing project's creator (from the audit log) an editor.
 
+Since `0005` this table is no longer read: its active rows were copied into `role_assignment` and the API under `/projects/:id/members` now works on direct user grants at project scope. It will be dropped in a later migration.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `client`
+
+Added in `0005`. Groups projects ("Client / System" in the UI). A project with `client_id` NULL is "Unassigned". A client can only be archived when it has no active projects.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | |
+| `code` | VARCHAR(32) | short code, e.g. `ACME` |
+| `name` | VARCHAR(255) | |
+| `description` | TEXT | |
+| `created/updated/archived_at_UTC` | | standard |
+
+**Unique among active**: `code_active`, `name_active`.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `user_group`
+
+Added in `0005`. A named set of users; a role granted to a group applies to each active member while the group is active.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | |
+| `name` | VARCHAR(255) | |
+| `description` | TEXT | |
+| `created/updated/archived_at_UTC` | | standard |
+
+**Unique among active**: `name_active`.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `user_group_member`
+
+Added in `0005`. Membership of a user in a group.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | |
+| `group_id` | FK → user_group | |
+| `user_id` | FK → app_user | |
+| `created/updated/archived_at_UTC` | | standard |
+
+**Unique among active**: `(group_id, user_active)`.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `role_assignment`
+
+Added in `0005`. A role granted to a user or a group, at client or project scope.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | |
+| `principal_type` | ENUM('user','group') | |
+| `user_id` / `group_id` | FK → app_user / user_group | exactly one, matching `principal_type` |
+| `scope_type` | ENUM('client','project') | |
+| `client_id` / `project_id` | FK → client / project | exactly one, matching `scope_type` |
+| `role` | ENUM('client_admin','integration_manager','editor','viewer') | `client_admin` only at client scope; `integration_manager` only at project scope and only for a user |
+| `granted_by_user_id` | FK → app_user | NULL for the backfill and the system actor |
+| `created/updated/archived_at_UTC` | | standard |
+
+The rules in the role column are CHECK constraints. Generated columns back two unique keys:
+
+- `principal_active` + `scope_ref`: one active grant per principal and scope, `(principal_type, principal_active, scope_type, scope_ref)`.
+- `im_project_active` (the project id of an active `integration_manager` row): at most one integration manager per project.
+
+```mermaid
+erDiagram
+  client ||--o{ project : groups
+  app_user ||--o{ user_group_member : in
+  user_group ||--o{ user_group_member : has
+  app_user ||--o{ role_assignment : "granted (user)"
+  user_group ||--o{ role_assignment : "granted (group)"
+  client ||--o{ role_assignment : "scope client"
+  project ||--o{ role_assignment : "scope project"
+  app_user |o--o{ person : "linked contact"
+  project ||--o{ person : has
+  client {
+    bigint id PK
+    varchar code
+    varchar name
+  }
+  user_group {
+    bigint id PK
+    varchar name
+  }
+  user_group_member {
+    bigint id PK
+    bigint group_id FK
+    bigint user_id FK
+  }
+  role_assignment {
+    bigint id PK
+    enum principal_type
+    bigint user_id FK
+    bigint group_id FK
+    enum scope_type
+    bigint client_id FK
+    bigint project_id FK
+    enum role
+  }
+  person {
+    bigint id PK
+    bigint project_id FK
+    bigint user_id FK
+  }
+```
+
+[↑ Back to TOC](#table-of-contents)
+
+### Effective roles
+
+`src/repo/rbac.ts` holds the single definition. A grant applies to a user when it is active and names the user, or names an active group the user is an active member of. Grants at the scope of an archived client are ignored.
+
+- **Project role** = the highest applying grant at project scope or at the project's client scope, ranked viewer < editor < integration_manager (`client_admin` counts as integration_manager). Platform admins and the system actor count as integration_manager everywhere.
+- **Client role** = the highest applying client-scope grant.
+- A project with no applying grant is invisible (404). Editors may change CONFIG; managing members and grants needs integration_manager; appointing the integration manager needs a platform admin or client_admin.
+- Whoever creates a project becomes its integration manager.
+
+```mermaid
+flowchart LR
+  U[app_user] -->|direct| RA[role_assignment]
+  U -->|member of| G[user_group] -->|group grant| RA
+  RA -->|project scope| P[project role]
+  RA -->|client scope| C[client role]
+  C -->|inherited by the client's projects| P
+  P --> E[effective = highest rank]
+```
+
 [↑ Back to TOC](#table-of-contents)
 
 ## ID sequencing
@@ -292,6 +436,7 @@ The top-level scope. Owns systems, endpoints, mappings, flows, RACI and the rest
 |---|---|---|
 | `id` | BIGINT UNSIGNED PK | |
 | `stable_id` | VARCHAR(32) | `PROJ-NN` |
+| `client_id` | FK → client NULL | since `0005`; NULL = unassigned |
 | `name` | VARCHAR(255) | |
 | `status` | ENUM('draft','in_review','approved') | an `approved` project must have an Accountable person |
 | `problem_statement`, `desired_outcome`, `scope`, `out_of_scope` | TEXT | scoping fields |
@@ -330,6 +475,7 @@ Project-scoped people. PII is redacted in place via `redacted_at_UTC`; the row s
 |---|---|---|
 | `id` | BIGINT UNSIGNED PK | |
 | `project_id` | FK → project | |
+| `user_id` | FK → app_user NULL | since `0005`; links the contact to a platform user (set when the user is appointed integration manager). **Unique among active**: `(project_id, user_id_active)` |
 | `full_name` | VARCHAR(255) | |
 | `email`, `phone`, `channel`, `org`, `department` | various | optional |
 | `notes` | TEXT | area of knowledge or ownership |
@@ -823,7 +969,7 @@ Every mutation writes one row in the same transaction as the change, via `src/re
 | `actor_label` | VARCHAR(255) NOT NULL (VARCHAR(128) before `0002`): the user's email, `system:worker`, `system:webhook`, … |
 | `project_id` | `0002`; the project the change belongs to (backfilled), used for the per-project audit view |
 | `entity_type`, `entity_id` | what changed |
-| `action` | `create`/`update`/`archive`/`restore`/`redact`/`run`/`reprocess`/`login`/`logout` |
+| `action` | `create`/`update`/`archive`/`restore`/`redact`/`run`/`reprocess`/`login`/`logout`/`password_reset` (since `0005`; snapshots of `app_user` never include `password_hash`) |
 | `before_json`, `after_json` | row state before and after |
 | `request_id` | UUID that ties the audit rows of one API request together |
 | `occurred_at_UTC` | DATETIME(6) |

@@ -11,6 +11,7 @@ import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm } from "../components/EntityForm.tsx";
 import type { EntityScreenSchema } from "../entitySchemas.ts";
 import { rowToFormValues } from "../rowMap.ts";
+import { useCanWriteProject } from "../access.ts";
 
 // Generic entity screen — list + create + edit + archive + restore + show-
 // archived toggle. `?open=<id>` (used by the Map tab) opens that record's
@@ -22,6 +23,8 @@ import { rowToFormValues } from "../rowMap.ts";
 export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.Element {
   const { projectId } = useParams();
   const list = usePagedList<any>(projectId ? schema.listUrl(projectId) : null);
+  // Viewers get a read-only list (the API refuses writes anyway).
+  const canWrite = useCanWriteProject(projectId);
   const { rows, err, setErr } = list;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
@@ -129,12 +132,12 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
             Show archived
             {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
           </label>
-          <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>{creating ? "Cancel" : "New"}</Button>
+          {canWrite && <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>{creating ? "Cancel" : "New"}</Button>}
         </div>
       } />
       {err && <ErrorBox>{err}</ErrorBox>}
 
-      {creating && (
+      {canWrite && creating && (
         <Card>
           <CardHeader>New {schema.label.replace(/s$/, "")}</CardHeader>
           <CardBody>
@@ -152,7 +155,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
         </Card>
       )}
 
-      {editing && (
+      {canWrite && editing && (
         <div ref={editRef}>
         <Card>
           <CardHeader>
@@ -184,8 +187,8 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
       {rows == null && !err ? <Loading /> : (
         <EntityTable
           rows={visibleRows}
-          columns={[...schema.columns, actionColumn]}
-          onRow={(r) => { setEditing(r); setCreating(false); }}
+          columns={canWrite ? [...schema.columns, actionColumn] : schema.columns}
+          onRow={canWrite ? (r) => { setEditing(r); setCreating(false); } : undefined}
           canOpen={(r) => r.archived_at_UTC == null}
           rowLabel={() => "Open to edit"}
           emptyText={showArchived ? "No rows." : "No active rows. Toggle 'Show archived' to see archived items."}

@@ -4,7 +4,7 @@
 import { ImpClient } from "../src/seed/client.ts";
 
 // Shape of a created row as returned by the API (only the fields used here).
-interface Created { id: number; stable_id?: string }
+interface Created { id: number; stable_id?: string; [k: string]: unknown }
 
 // Seeds the sample "ACME Sync" project by calling the public REST API only.
 // Idempotent-ish: re-running creates a new project, which is fine for demo.
@@ -24,7 +24,32 @@ async function main(): Promise<void> {
   const c = new ImpClient(BASE);
   await c.login(EMAIL, PASS!);
 
+  // Client "ACME" (find or create) with a sample read-only group on it.
+  const clients = await c.get<Created[]>("/api/v1/clients?includeArchived=true");
+  let client = clients.find((x) => x.code === "ACME");
+  if (!client) {
+    client = await c.post<Created>("/api/v1/clients", {
+      code: "ACME", name: "ACME Corp", description: "Sample client for the ACME CRM → Billing integration.",
+    });
+    console.log(`[seed] created client #${client.id} (ACME)`);
+  } else if (client.archived_at_UTC != null) {
+    await c.post(`/api/v1/clients/${client.id}/restore`);
+  }
+  const groups = await c.get<Created[]>(`/api/v1/admin/groups?q=${encodeURIComponent("ACME viewers")}`);
+  let group = groups.find((g) => g.name === "ACME viewers");
+  if (!group) {
+    group = await c.post<Created>("/api/v1/admin/groups", {
+      name: "ACME viewers", description: "Read-only access to every ACME project.",
+    });
+    console.log(`[seed] created group #${group.id} (ACME viewers)`);
+  }
+  const clientRoles = await c.get<Created[]>(`/api/v1/clients/${client.id}/roles`);
+  if (!clientRoles.some((r) => r.group_id === group!.id)) {
+    await c.post(`/api/v1/clients/${client.id}/roles`, { principalType: "group", groupId: group.id, role: "viewer" });
+  }
+
   const project = await c.post<Created>("/api/v1/projects", {
+    clientId: client.id,
     name: `ACME Sync ${Date.now()}`,
     status: "draft",
     problemStatement: "Customers in CRM are not synced to Billing; finance manually re-keys.",

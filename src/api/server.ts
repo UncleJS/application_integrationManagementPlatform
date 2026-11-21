@@ -11,6 +11,10 @@ import { deleteStaleSessions } from "../auth/sessions.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { memberRoutes } from "./routes/members.ts";
+import { adminUserRoutes } from "./routes/admin-users.ts";
+import { groupRoutes } from "./routes/groups.ts";
+import { clientRoutes } from "./routes/clients.ts";
+import { roleRoutes } from "./routes/roles.ts";
 import { entityRoutes } from "./routes/entities.ts";
 import { systemRoutes } from "./routes/systems.ts";
 import { endpointRoutes } from "./routes/endpoints.ts";
@@ -121,6 +125,7 @@ const baseApp = new Elysia({ systemRouter: false }) // Bun-native route params a
         { name: "credentials" }, { name: "path" }, { name: "requirements" }, { name: "environments" },
         { name: "validate" }, { name: "preflight" }, { name: "run" }, { name: "dead-letter" },
         { name: "reconcile" }, { name: "audit" }, { name: "webhooks" },
+        { name: "admin" }, { name: "groups" }, { name: "clients" }, { name: "roles" },
       ],
     },
   }))
@@ -147,6 +152,10 @@ export const app = baseApp
       .use(authPlugin())
       .use(projectRoutes)
       .use(memberRoutes)
+      .use(adminUserRoutes)
+      .use(groupRoutes)
+      .use(clientRoutes)
+      .use(roleRoutes)
       .use(entityRoutes)
       .use(systemRoutes)
       .use(endpointRoutes)

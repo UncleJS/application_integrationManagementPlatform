@@ -20,6 +20,13 @@ function redirectToLogin() {
   loc.assign(`/login?next=${next}`);
 }
 
+// The server refuses everything but me/logout/password until a temporary
+// password has been replaced.
+function redirectToPasswordChange() {
+  if (window.location.pathname === "/account/password") return;
+  window.location.assign("/account/password");
+}
+
 async function request<T>(method: string, path: string, body?: Json, opts: RequestOpts = {}): Promise<T> {
   const r = await fetch(path, {
     method,
@@ -33,6 +40,7 @@ async function request<T>(method: string, path: string, body?: Json, opts: Reque
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!r.ok) {
     if (r.status === 401 && !NO_REDIRECT_ON_401.some((p) => path.startsWith(p))) redirectToLogin();
+    if (r.status === 403 && typeof data === "object" && data?.error === "password_change_required") redirectToPasswordChange();
     const e = new Error(typeof data === "object" && data?.error ? data.error : `${method} ${path} → ${r.status}`) as ApiError;
     e.status = r.status; e.details = data;
     throw e;
@@ -44,6 +52,7 @@ export const api = {
   get: <T,>(p: string, o?: RequestOpts) => request<T>("GET", p, undefined, o),
   post: <T,>(p: string, b?: Json, o?: RequestOpts) => request<T>("POST", p, b, o),
   patch: <T,>(p: string, b?: Json, o?: RequestOpts) => request<T>("PATCH", p, b, o),
+  put: <T,>(p: string, b?: Json, o?: RequestOpts) => request<T>("PUT", p, b, o),
 };
 
 export function isAbortError(e: unknown): boolean {

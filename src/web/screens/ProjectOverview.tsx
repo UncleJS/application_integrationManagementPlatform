@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
 import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
-import { Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
+import { PrincipalPicker } from "../components/PrincipalPicker.tsx";
+import { isClientAdmin, useMe, useReloadMe } from "../access.ts";
 
 interface ProjectRow {
   id: number;
@@ -15,6 +17,8 @@ interface ProjectRow {
   desired_outcome?: string | null;
   scope?: string | null;
   out_of_scope?: string | null;
+  client_id?: number | null;
+  client_name?: string | null;
   [k: string]: unknown;
 }
 
@@ -69,6 +73,12 @@ export function ProjectOverview(): JSX.Element {
       <Card>
         <CardHeader>Description</CardHeader>
         <CardBody className="space-y-2 text-sm">
+          <div>
+            <b>Client / System:</b>{" "}
+            {project.client_id != null
+              ? <Link className="underline" to={`/clients/${project.client_id}`}>{project.client_name ?? `#${project.client_id}`}</Link>
+              : <span>Unassigned</span>}
+          </div>
           {project.problem_statement && (<div><b>Problem:</b> {project.problem_statement}</div>)}
           {project.desired_outcome && (<div><b>Desired outcome:</b> {project.desired_outcome}</div>)}
           {project.scope && (<div><b>Scope:</b> {project.scope}</div>)}
@@ -81,6 +91,7 @@ export function ProjectOverview(): JSX.Element {
           )}
         </CardBody>
       </Card>
+      <IntegrationManagerCard projectId={String(project.id)} clientId={project.client_id ?? null} />
       <Card>
         <CardHeader>Active counts</CardHeader>
         <CardBody>
@@ -104,5 +115,77 @@ export function ProjectOverview(): JSX.Element {
         </CardBody>
       </Card>
     </div>
+  );
+}
+
+interface ImRow { user_id: number; email: string; display_name?: string | null; person_id?: number | null }
+
+// The project's one integration manager: a login user linked to a People
+// contact in this project. Platform admins and client admins appoint or replace.
+function IntegrationManagerCard({ projectId, clientId }: { projectId: string; clientId: number | null }): JSX.Element {
+  const me = useMe();
+  const reloadMe = useReloadMe();
+  const canAppoint = isClientAdmin(me, clientId);
+  const [im, setIm] = useState<ImRow | null | undefined>(undefined);
+  const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [pick, setPick] = useState("");
+  const [busy, setBusy] = useState(false);
+  const url = `/api/v1/projects/${projectId}/integration-manager`;
+
+  useEffect(() => {
+    const ac = new AbortController();
+    api.get<ImRow | null>(url, { signal: ac.signal })
+      .then((r) => { if (!ac.signal.aborted) setIm(r ?? null); })
+      .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) { setIm(null); setErr(errorMessage(e)); } });
+    return () => ac.abort();
+  }, [url]);
+
+  async function appoint() {
+    if (!pick) return;
+    setBusy(true); setErr(null); setNotice(null);
+    try {
+      const r = await api.put<ImRow>(url, { userId: Number(pick) });
+      setIm(r); setEditing(false); setPick("");
+      setNotice(`${r.display_name || r.email} is now the integration manager, linked to a contact in People.`);
+      reloadMe();
+    } catch (e) { setErr(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between gap-2">
+          <span>Integration manager</span>
+          {canAppoint && im !== undefined && !editing && (
+            <Button variant="secondary" onClick={() => setEditing(true)}>{im ? "Replace" : "Appoint"}</Button>
+          )}
+        </div>
+      </CardHeader>
+      <CardBody className="space-y-2 text-sm">
+        {err && <ErrorBox>{err}</ErrorBox>}
+        {notice && <Notice>{notice}</Notice>}
+        {im === undefined ? <Loading /> : im ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">{im.display_name || im.email}</span>
+            {im.display_name && <span>&lt;{im.email}&gt;</span>}
+            {im.person_id != null && (
+              <Link className="underline" to={`/projects/${projectId}/people?open=${im.person_id}`}>Contact in People</Link>
+            )}
+          </div>
+        ) : (
+          <div>No integration manager yet.{canAppoint ? "" : " A platform admin or client admin appoints one."}</div>
+        )}
+        {editing && (
+          <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+            <PrincipalPicker type="user" value={pick} onChange={(id) => setPick(id)} disabled={busy} />
+            <Button onClick={appoint} disabled={busy || !pick}>{busy ? "Saving…" : "Appoint"}</Button>
+            <Button variant="ghost" onClick={() => { setEditing(false); setPick(""); }} disabled={busy}>Cancel</Button>
+          </div>
+        )}
+      </CardBody>
+    </Card>
   );
 }

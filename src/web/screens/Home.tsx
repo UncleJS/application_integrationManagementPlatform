@@ -5,7 +5,7 @@
 import React, { useContext, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
-import { MeContext } from "../App.tsx";
+import { MeContext } from "../access.ts";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 

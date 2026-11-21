@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { NavLink, Outlet, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
-import { ErrorBox } from "../components/ui.tsx";
+import { ErrorBox, Pill } from "../components/ui.tsx";
+import { ProjectRoleContext, roleLabel, useMe, projectRoleOf, type ProjectRole } from "../access.ts";
 
 // Order follows the user guide's practical fill-in order (docs/user-guide.md
 // section 4): Overview, then Systems → Connections → SoR → Mappings → infra →
@@ -24,7 +25,7 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "flows", label: "Flows" },
   { to: "validate", label: "Validate" },
   { to: "dead-letter", label: "Dead-letter" },
-  { to: "members", label: "Members" },
+  { to: "access", label: "Access" },
   { to: "people", label: "People" },
   { to: "map", label: "Map" },
   { to: "audit", label: "Audit" },
@@ -32,6 +33,7 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
 
 export function ProjectShell(): JSX.Element {
   const { projectId } = useParams();
+  const me = useMe();
   const [project, setProject] = useState<any | null>(null);
   const [err, setErr] = useState<{ status?: number; message: string } | null>(null);
   useEffect(() => {
@@ -55,13 +57,20 @@ export function ProjectShell(): JSX.Element {
     );
   }
 
+  const role: ProjectRole | null = projectRoleOf(me, projectId, project?.my_role ?? null);
+
   return (
+    <ProjectRoleContext.Provider value={project ? role : null}>
     <div>
       <div className="mb-2 flex items-center gap-2 text-sm text-foreground">
         <NavLink to="/projects" className="underline">← Projects</NavLink>
+        {project?.client_id != null && (
+          <NavLink to={`/clients/${project.client_id}`} className="underline">{project.client_name ?? "Client"}</NavLink>
+        )}
         {project && <span className="rounded bg-elevated px-2 py-0.5 tabnum">{project.stable_id}</span>}
         <span className="font-semibold">{project?.name ?? (err ? "" : "…")}</span>
         {project?.archived_at_UTC != null && project && <span className="rounded bg-elevated px-2 py-0.5 italic">archived</span>}
+        {project && role && <Pill>{roleLabel(role)}</Pill>}
       </div>
       {err && <div className="mb-3"><ErrorBox>Could not load project: {err.message}</ErrorBox></div>}
       <nav aria-label="Project sections" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2 text-sm">
@@ -74,5 +83,6 @@ export function ProjectShell(): JSX.Element {
       </nav>
       <Outlet />
     </div>
+    </ProjectRoleContext.Provider>
   );
 }

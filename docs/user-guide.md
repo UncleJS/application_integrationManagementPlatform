@@ -32,7 +32,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [4.9 Path intermediaries](#49-path-intermediaries)
   - [4.10 Requirements and business rules](#410-requirements-and-business-rules)
   - [4.11 RACI assignments](#411-raci-assignments)
-  - [4.12 Members](#412-members)
+  - [4.12 Access](#412-access)
 - [5. Validate — the readiness check](#5-validate--the-readiness-check)
 - [6. Map — the relationship map](#6-map--the-relationship-map)
   - [6.1 What the map shows](#61-what-the-map-shows)
@@ -48,6 +48,12 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [12. Audit](#12-audit)
 - [13. Archiving and restoring entities](#13-archiving-and-restoring-entities)
 - [14. Project-manager checklist (sign-off)](#14-project-manager-checklist-sign-off)
+- [15. Roles and permissions](#15-roles-and-permissions)
+- [16. Clients](#16-clients)
+- [17. The integration manager](#17-the-integration-manager)
+- [18. Platform admin: users and groups](#18-platform-admin-users-and-groups)
+  - [18.1 Users](#181-users)
+  - [18.2 Groups](#182-groups)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
 
@@ -55,12 +61,15 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 
 Open the web UI. You land on **Sign in to IMP**. Enter the email and password and press **Sign in**. The page reminds you that the first admin comes from `IMP_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD`. If your session expires, any page sends you back here and returns you to where you were after signing in. Otherwise you land on **Home**.
 
+If an admin created your account or reset your password, you signed in with a **temporary password**. IMP then opens **Change password** and nothing else works until you choose a new one: enter the temporary password, a new password of at least 12 characters, and the new password again, and press **Change password**. Your other sessions are signed out. You can change your password at any time by clicking your name in the header.
+
 The header, on every page, shows:
 
 - **IMP — Integration Management Platform** (links to Home);
-- your email and your global role (`admin`, `editor` or `viewer`);
-- **API docs**, which opens the interactive API reference;
+- **Projects** and **Clients**, and **Admin** for platform admins (see [section 18](#18-platform-admin-users-and-groups));
 - **Documents**, which opens this user guide inside the app (at `/documents/user-guide`). The table-of-contents links jump to each section, and links to other files in the repository open on GitHub;
+- **API docs**, which opens the interactive API reference;
+- your name (or email) and your global role (`admin`, `editor` or `viewer`); click it to change your password;
 - the theme toggle (dark by default; the button shows **Light** or **Dark** for the theme it switches to, and your choice is remembered in this browser);
 - **Logout**.
 
@@ -68,28 +77,29 @@ If the UI cannot reach the API you see "Could not reach the IMP API: …" with a
 
 **Home** is a full-width dashboard with three cards. **Welcome** briefly explains what IMP is for. On a wide screen, **Recent projects** and **Getting started** sit side by side below it; on a narrow screen they stack. **Recent projects** shows your 10 most recently updated active projects (ID, name, status and last-updated time, in your local time); click one to open it. **Getting started** lists the practical fill-in order described in [section 4](#4-filling-in-the-model-tab-by-tab). When you have a project, each step links to that tab in your most recent project. The **All projects** button opens the project list, and **API docs** opens the API reference.
 
-The **Projects** page lists the projects you can see: all projects for an admin, otherwise only the projects you are a member of. Columns are ID, Name, Status and Created. Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
+The **Projects** page lists the projects you can see: all projects for an admin, otherwise the projects you hold a role on, directly, through a group, or through their client (see [section 15](#15-roles-and-permissions)). Projects are grouped by client, with **Unassigned** last; the client name links to its client page. The **Client** select at the top shows one client only, or only the unassigned projects. Columns are ID, Name, Status, My role, Integration manager and Created. Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
 
-Each row has **Edit** (opens an inline **Edit project** card with **Save changes** and **Close**) and **Archive** / **Restore**. Archiving and restoring a project is for admins only.
+If you are an editor or integration manager of a project, its row has **Edit** (opens an inline **Edit project** card with **Save changes** and **Close**) and **Archive** / **Restore**. Archiving and restoring a project is for admins only. Moving a project to another client (the **Client / System** field) needs a platform admin, or a client admin of both clients.
 
 [↑ Back to TOC](#table-of-contents)
 
 ## 2. Creating a new project
 
-You need the global role `admin` or `editor`.
+You need the global role `admin` or `editor`, and (unless you are an admin) the role client admin or editor on the client the project goes into. Without the global role the **New project** button is hidden.
 
 1. On **Projects**, press **New project**. An inline **New project** card opens (the button now reads **Cancel**).
 2. Fill in:
    - **Name** (required; must be unique among active projects);
+   - **Client / System**: the client the project belongs to. The list shows the clients you may create projects in; admins may leave it empty (**Unassigned**). When you start from **New project in this client** on a client page, the client is already set and shown;
    - **Status**: Draft or In review. Approved is listed, but a project cannot be created as approved (the API refuses it); approve it later, once it has an Accountable (see [4.11](#411-raci-assignments));
    - **Problem statement**, **Desired outcome**, **Scope**, **Out of scope**.
-3. Press **Create**. IMP issues the next `PROJ-NN` ID, creates the DEV, TEST, STG and PROD environments and a default error-handling policy, makes you an editor of the project, and opens it.
+3. Press **Create**. IMP issues the next `PROJ-NN` ID, creates the DEV, TEST, STG and PROD environments and a default error-handling policy, makes you the project's **integration manager** (see [section 17](#17-the-integration-manager)), and opens it.
 
 [↑ Back to TOC](#table-of-contents)
 
 ## 3. Tour of the project shell
 
-Inside a project the top bar shows **← Projects**, the project's stable ID, its name, and an **archived** tag if it is archived. If you open a project you are not a member of (or one that does not exist), you see "Project not found, or you are not a member of it."
+Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, and your role on the project. If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
 
 The project has 18 tabs:
 
@@ -109,12 +119,12 @@ The project has 18 tabs:
 | Flows | Flows, and per flow: preflight, run, recent runs |
 | Validate | The readiness check |
 | Dead-letter | Failed records and reprocessing |
-| Members | Who can see and change the project |
+| Access | Who can see and change the project |
 | People | People involved in the project |
 | Map | A relationship map of every active record in the project |
 | Audit | Every write to the project |
 
-**Overview** shows the project name, ID and status, a **Description** card (problem, desired outcome, scope, out of scope, created, updated) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
+**Overview** shows the project name, ID and status, a **Description** card (client, problem, desired outcome, scope, out of scope, created, updated), an **Integration manager** card (see [section 17](#17-the-integration-manager)) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
 
 Most data tabs share one layout:
 
@@ -125,7 +135,7 @@ Most data tabs share one layout:
 - **Archive** / **Restore** on each row. Nothing is ever deleted;
 - **Prev** / **Next** when there are more than 100 rows.
 
-Fields marked `*` are required. Viewers can open every tab, but saving answers with a permission error.
+Fields marked `*` are required. Viewers can open every tab, but see it read-only: **New**, **Edit** and **Archive** are hidden. The server checks every change again, so a stale page still answers with a permission error.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -139,7 +149,7 @@ Add people on the **People** tab whenever you know them (it sits near the end of
 
 ### 4.1 People
 
-The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are project data; they do not sign in (for sign-in access, see [4.12 Members](#412-members)).
+The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are project data; they do not sign in (for sign-in access, see [4.12 Access](#412-access)). The integration manager's contact is linked to their login user (see [section 17](#17-the-integration-manager)).
 
 Columns: #, Name, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
 
@@ -275,15 +285,17 @@ ACME Sync has Ada Sponsor Accountable on the project, and on FLOW-01 Bob Lead (A
 
 [↑ Back to TOC](#table-of-contents)
 
-### 4.12 Members
+### 4.12 Access
 
-The **Members** tab decides who can see and change the project. Admins always have full access; editors can change data and run flows; viewers are read-only. Everyone else does not see the project at all.
+The **Access** tab (it used to be called Members) decides who can see and change the project. Everyone else does not see the project at all. The roles are explained in [section 15](#15-roles-and-permissions).
 
-- **Add member**: enter the **User email** of an existing IMP user, pick a **Role** (editor or viewer), and press **Add**. An unknown email answers "No user with that email exists (404)."
-- Change a member's role with the select in the Role column.
-- **Remove** archives the membership; tick **Show removed** to see removed members and **Restore** them.
+- The **Project roles** card lists every grant on this project: who (a user or a group) and the role.
+- **Grant to**: pick **User** or **Group**, type in **Search** to narrow the list, choose one, pick a **Role** (editor or viewer) and press **Grant**. A user or group can hold one role per project; granting a second answers "already has a role here (409)".
+- Change a role with the select in the Role column; it saves straight away. **Remove** archives the grant; tick **Show removed** to see removed grants and **Restore** them.
+- The integration manager is shown here as read-only ("set on Overview"); appoint or replace them on the Overview tab.
+- **Inherited from the client (read-only)** lists the roles given on the project's client. They apply to this project too and are changed on the client page (see [section 16](#16-clients)).
 
-Only admins and project editors can manage members. Runs, preflights and reprocessing in **PROD** also need the global role admin or editor, whatever the project role.
+Only the integration manager, a client admin of the project's client, or a platform admin can change this list; everyone else sees it read-only. Runs, preflights and reprocessing in **PROD** also need the global role admin or editor, whatever the project role.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -497,7 +509,7 @@ Only reprocessing closes a dead letter. A later normal run that loads the same r
 
 ## 12. Audit
 
-The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `redact`, `run`, `reprocess`, `login` and `logout`. The before and after values are available through `GET /api/v1/projects/:projectId/audit`.
+The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `redact`, `run`, `reprocess`, `login`, `logout` and `password_reset`. The before and after values are available through `GET /api/v1/projects/:projectId/audit`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -505,7 +517,7 @@ The **Audit** tab lists every write to the project, newest first: #, When (local
 
 Nothing in IMP is deleted. **Archive** hides a row from active use; **Restore** brings it back. Uniqueness only counts active rows, so after archiving you can create a new row with the same name.
 
-- Lists hide archived rows by default; tick **Show archived** to see and restore them. (On Members it is **Show removed**.)
+- Lists hide archived rows by default; tick **Show archived** to see and restore them. (On Access it is **Show removed**; on Users it is **Show deactivated**.)
 - Archived projects and flows cannot be opened until restored.
 - Archiving something others depend on can block readiness: an archived endpoint under an active connection blocks the project, and an archived flow cannot run.
 - Project archive and restore are admin-only.
@@ -517,7 +529,8 @@ Nothing in IMP is deleted. **Archive** hides a row from active use; **Restore** 
 Before you set the project to **Approved**:
 
 - [ ] Overview: problem, desired outcome, scope and out of scope are filled in.
-- [ ] Members: the right people are editors and viewers.
+- [ ] Overview: the right integration manager is appointed.
+- [ ] Access: the right people and groups are editors and viewers.
 - [ ] People: everyone involved is listed, with contact details, and linked to their systems (Systems tab, **Manage people**).
 - [ ] Systems: at least two, each with Base URL and Auth method, and each with at least one endpoint.
 - [ ] Connections: one per network path, with both endpoints active.
@@ -530,6 +543,102 @@ Before you set the project to **Approved**:
 - [ ] Flows: mappings and connections linked on each flow's page; Validate shows **ready** for every flow.
 - [ ] Preflight on DEV is **ok** for every flow; a DEV run succeeds; Dead-letter is empty or explained.
 - [ ] Then edit the project on **Projects** and set Status to **Approved**.
+
+[↑ Back to TOC](#table-of-contents)
+
+## 15. Roles and permissions
+
+IMP has roles at three levels. Your **global role** is set by a platform admin. **Client roles** and **project roles** are given to a user or to a group; a group's role applies to every member.
+
+| Level | Role | What it allows |
+|---|---|---|
+| Platform (global) | admin | Everything: users, groups, clients, all projects and all role grants |
+| | editor | May create projects (in clients where you are client admin or editor) and may run, preflight and reprocess in PROD |
+| | viewer | No extra platform rights |
+| Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it. Acts as integration manager on every project in the client |
+| | editor | Editor on every project in the client |
+| | viewer | Viewer on every project in the client |
+| Project | integration manager | Editor rights, plus managing the project's Access list. Exactly one per project, always a user |
+| | editor | Change project data and run flows |
+| | viewer | Read-only |
+
+Your **effective role** on a project is the highest of everything that applies to you: your own grants and your groups' grants, on the project and on its client (client admin counts as integration manager). The order is viewer, then editor, then integration manager. Platform admins count as integration manager everywhere.
+
+For example, one person can be viewer on client A, client admin on client B, and integration manager of one project in client A: they read every project in A, manage that one project, and manage everything in B.
+
+The UI hides buttons you cannot use, but the server checks every request. A project you have no role on answers "not found" (404); an action your role does not allow answers with a permission error (403).
+
+```mermaid
+flowchart LR
+  U[User] -->|direct grant| P[Project role]
+  U -->|member of| G[Group]
+  G -->|group grant| P
+  U -->|direct grant| C[Client role]
+  G -->|group grant| C
+  C -->|inherited by every project in the client| P
+  P --> E[Effective role = highest]
+```
+
+[↑ Back to TOC](#table-of-contents)
+
+## 16. Clients
+
+A **client** (shown as "Client / System") groups projects, for example all the integrations for one customer. A project belongs to at most one client; projects without one are **Unassigned**.
+
+The **Clients** page (in the header) lists the clients you hold a role on; admins see all of them. Columns are Code, Name, Projects (the number of projects) and My role. Click a row to open the client. Admins also see **New client** (Code, Name and Description; the code is a short unique tag such as `ACME`) and **Archive** / **Restore**. A client with active projects cannot be archived (409); move or archive its projects first.
+
+The client page shows:
+
+- **Details**: the description and its created and updated times. Admins and client admins can **Edit** them;
+- **Projects**: the client's active projects with their integration manager and your role. **New project in this client** opens the new-project form with the client already set (you need the global role admin or editor, and client admin or editor on this client);
+- **Client roles (apply to every project in this client)**: the same grant list as the project Access tab, with the roles client admin, editor and viewer. Admins and client admins can grant, change, remove and restore them.
+
+[↑ Back to TOC](#table-of-contents)
+
+## 17. The integration manager
+
+Every project has exactly one **integration manager** (IM): the login user responsible for the project. The IM has editor rights and also manages the project's Access list. Whoever creates a project becomes its IM.
+
+The **Integration manager** card on the project Overview shows the IM's name and email, with a **Contact in People** link to their person record in this project. Platform admins and client admins of the project's client see **Appoint** (when there is none) or **Replace**: search for a user, pick one and press **Appoint**. IMP then, in one step:
+
+1. ends the previous IM's grant;
+2. makes the chosen user the IM;
+3. links the user to a person in the project's **People** tab: an existing person with the same email, or a new one created from the user's name and email.
+
+A group cannot be the integration manager, and a project cannot have two.
+
+[↑ Back to TOC](#table-of-contents)
+
+## 18. Platform admin: users and groups
+
+Platform admins see **Admin** in the header. It has two tabs, **Users** and **Groups**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
+
+[↑ Back to TOC](#table-of-contents)
+
+### 18.1 Users
+
+The **Users** tab lists the login users: Email, Name, Global role, Password (a **temporary** tag while the user still has to change it), Last sign-in and Created. Type in the search box to filter by name or email; tick **Show deactivated** to include deactivated users.
+
+- **New user**: enter Email, Display name and Global role, and optionally a temporary password (at least 12 characters). Leave it empty and IMP generates one. After **Create user**, the **Temporary password** dialog shows the password **once**; press **Copy** and pass it on safely. The user must change it at first sign-in.
+- **Global role**: change it with the select in the row; it saves straight away. You cannot remove your own admin role, and the last active admin cannot be demoted.
+- **Edit** changes the email and display name.
+- **Reset password** (after a confirmation) sets a new temporary password, shows it once in the same dialog, and makes the user change it at next sign-in.
+- **Deactivate** (after a confirmation) archives the user and ends their sessions at once. You cannot deactivate yourself. **Restore** brings a deactivated user back.
+- **Access** lists every client and project role the user holds, with where it comes from: **Direct** or **Group:** followed by the group name. Admins have full access everywhere regardless of this list.
+
+Client and project roles are not given here; use the client page ([section 16](#16-clients)) or the project Access tab ([4.12](#412-access)).
+
+[↑ Back to TOC](#table-of-contents)
+
+### 18.2 Groups
+
+The **Groups** tab lists the user groups: Name, Description and Created.
+
+- **New group**: a name (unique among active groups) and a description. After **Create**, the members dialog opens.
+- **Members** opens the group's members: search for a user and press **Add**, or **Remove** a member. Removing a member takes away the roles they had only through this group.
+- **Edit** changes the name and description; **Archive** / **Restore** (tick **Show archived** to see archived groups).
+
+To give a group a role, grant it on a client page or on a project's Access tab, choosing **Group** under **Grant to**. To see what a group's members can reach, open **Access** for one of them on the Users tab.
 
 [↑ Back to TOC](#table-of-contents)
 

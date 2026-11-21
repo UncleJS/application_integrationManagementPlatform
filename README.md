@@ -24,6 +24,7 @@ Detailed documentation lives in [`docs/`](docs/README.md).
   - [From the UI](#from-the-ui)
   - [From the API](#from-the-api)
   - [Seed the ACME sample project](#seed-the-acme-sample-project)
+- [Access control: clients, groups and roles](#access-control-clients-groups-and-roles)
 - [How a flow runs](#how-a-flow-runs)
 - [How preflight works](#how-preflight-works)
 - [How automated tests work](#how-automated-tests-work)
@@ -38,7 +39,7 @@ Detailed documentation lives in [`docs/`](docs/README.md).
 
 ## Architecture in one paragraph
 
-Two layers, kept clean: **CONFIG** (every entity in the data model lives in MariaDB — project, person, system, endpoint, connection, mapping, flow, firewall, credential location, RACI, requirements, …) and **ENGINE** (one generic pipeline: claim job → readiness → preflight → validate connector config → extract → transform → claim record → load → reconcile → outbox, with pluggable connectors). The API, the worker (job loop, lease reaper, scheduler, outbox publisher) and the Vite web server run as three processes inside the single `imp-dev` container. Secrets are read by *env-var name* (the DB only stores the name, never the value). Data is archive-only (`archived_at_UTC IS NULL` = active; the app never issues `DELETE` on configuration). Every UTC datetime column ends in `_UTC`. Access is scoped per project through `project_member` (editor / viewer), with global admins bypassing membership.
+Two layers, kept clean: **CONFIG** (every entity in the data model lives in MariaDB — project, person, system, endpoint, connection, mapping, flow, firewall, credential location, RACI, requirements, …) and **ENGINE** (one generic pipeline: claim job → readiness → preflight → validate connector config → extract → transform → claim record → load → reconcile → outbox, with pluggable connectors). The API, the worker (job loop, lease reaper, scheduler, outbox publisher) and the Vite web server run as three processes inside the single `imp-dev` container. Secrets are read by *env-var name* (the DB only stores the name, never the value). Data is archive-only (`archived_at_UTC IS NULL` = active; the app never issues `DELETE` on configuration). Every UTC datetime column ends in `_UTC`. Access is role-based: projects are grouped into **clients**, and roles are granted to a user or a group on a client or a project (`role_assignment`); each project has one integration manager, and global admins bypass all of it (see [Access control](#access-control-clients-groups-and-roles)).
 
 ```mermaid
 flowchart LR
@@ -74,7 +75,7 @@ The units live in [`quadlet/`](quadlet/) and carry the label `io.imp.project=imp
 - **DB:** MariaDB 12.3 LTS via raw `mysql2` (pooled; every connection sets `time_zone = '+00:00'` and a strict `sql_mode`), with hand-written SQL migrations `0001`–`0003` in `src/db/migrations/`
 - **Worker:** Bun, single process, MariaDB-backed queue using `SELECT … FOR UPDATE SKIP LOCKED` plus leases and heartbeats
 - **Frontend:** React 18 + Vite + TypeScript + Tailwind; dark theme by default with a light toggle in the header (saved in `localStorage`)
-- **Auth:** local email + password (argon2id via `Bun.password`), HttpOnly session cookie `imp_session` (12 h), global roles `admin | editor | viewer` plus per-project membership `editor | viewer`
+- **Auth:** local email + password (argon2id via `Bun.password`), HttpOnly session cookie `imp_session` (12 h), global roles `admin | editor | viewer`, client roles `client_admin | editor | viewer` and project roles `integration_manager | editor | viewer`, granted to users or groups; temporary passwords force a change at first sign-in
 - **Containers:** rootless Podman + systemd user services via Quadlet
 
 v1 connectors are **REST** and inbound **Webhook**; SOAP / GraphQL / SFTP / MQ / DB ship as `NotImplemented` implementations of the same `Connector` interface so the platform stays generic.
@@ -136,9 +137,10 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 
 ### From the UI
 
-1. Sign in. You land on **Home**, a full-width dashboard: up to 10 recent projects and a getting-started checklist, side by side on wide screens. The app name in the header always links back to Home. The header also has **API docs** and **Documents**, which opens the [user guide](docs/user-guide.md) inside the app at `/documents/user-guide` (its table of contents works; links to other repo files open on GitHub).
-2. **New project** → enter a name (needs global admin or editor). Four environments (DEV/TEST/STG/PROD), a default error-handling policy and a stable ID `PROJ-NN` are created, and you become a project editor.
-3. Project tabs, in the order you fill them in: **Overview, Systems** (with nested Endpoints and people), **Connections, SoR, Mappings, Credentials, Firewall, Path, Functional reqs, Non-functional, Business rules, Flows, Validate, Dead-letter, Members, People, Map, Audit** (18 tabs).
+1. Sign in. You land on **Home**, a full-width dashboard: up to 10 recent projects and a getting-started checklist, side by side on wide screens. The app name in the header always links back to Home. The header also has **Projects**, **Clients**, **Admin** (platform admins only), **API docs** and **Documents**, which opens the [user guide](docs/user-guide.md) inside the app at `/documents/user-guide` (its table of contents works; links to other repo files open on GitHub).
+2. **Projects** groups projects by client, with a client filter. **New project** → enter a name and pick a client (needs global admin or editor, plus client admin or editor on that client). Four environments (DEV/TEST/STG/PROD), a default error-handling policy and a stable ID `PROJ-NN` are created, and you become the project's integration manager.
+3. Project tabs, in the order you fill them in: **Overview, Systems** (with nested Endpoints and people), **Connections, SoR, Mappings, Credentials, Firewall, Path, Functional reqs, Non-functional, Business rules, Flows, Validate, Dead-letter, Access, People, Map, Audit** (18 tabs). Viewers see the data tabs read-only.
+   - **Overview** — description, client, the **Integration manager** card (admins and client admins appoint or replace; the IM is linked to a contact on the People tab) and active counts.
    - **Systems** — each system row has **Manage people**: link project people as Manager, SME or Backup SME (any number of each), with their contact number shown.
    - Data tabs use a generic table with inline create/edit forms, 100 rows per page and a "Show archived" checkbox.
    - **Validate** — readiness check across every required field and reference.
@@ -146,7 +148,10 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
    - **Flows** — open a flow to **Preflight** or **Run now** in the selected environment. Preflight returns hosts, ports, firewall rules, path intermediaries, credential presence and the responsible people. Run now queues a job and polls for the result.
    - **Dead-letter** — open failed records with per-row **Reprocess** and **Reprocess all on this page**.
    - **Audit** — every write in this project, logged atomically with the mutation.
-   - **Members** — add users by email as editor or viewer, change roles, remove and restore.
+   - **Access** — grant editor or viewer to users or groups, change and remove grants; grants inherited from the client are shown read-only. Managed by the integration manager, client admins and admins.
+4. **Clients** — client list and client pages: details, the client's projects, **New project in this client**, and client roles (client admin / editor / viewer) for users and groups.
+5. **Admin** (platform admins) — **Users**: create users with a temporary password shown once, change the global role, reset passwords, deactivate / restore, and an **Access** view of every grant with its source. **Groups**: create, edit, archive and manage members.
+6. Click your name in the header to change your password.
 
 See the [user guide](docs/user-guide.md) for a walkthrough.
 
@@ -165,6 +170,33 @@ OpenAPI spec at `/openapi.json` (non-production). Login via `POST /api/v1/auth/l
 ```
 
 This logs in as the bootstrap admin and POSTs everything (3 systems, their endpoints, connections, a firewall rule, 6 people with RACI, credential locations, an SoR entry, mappings and 3 flows — including a deliberately failing flow so the dead-letter screen is populated) through the **public REST API only**, with no SQL fixtures.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Access control: clients, groups and roles
+
+| Scope | Role | Grants |
+|---|---|---|
+| Platform (global) | `admin` | Everything: users, groups, clients, all projects and grants |
+| | `editor` | May create projects (where they are client admin or editor) and run in PROD |
+| | `viewer` | No extra platform rights |
+| Client | `client_admin` | Edit the client, grant roles in it, appoint integration managers, create projects; integration manager on every project in it |
+| | `editor` / `viewer` | Editor / viewer on every project in the client |
+| Project | `integration_manager` | Editor rights plus managing the project's access. Exactly one per project, always a user |
+| | `editor` / `viewer` | Change data and run flows / read-only |
+
+A user's effective project role is the highest of their direct and group grants on the project and on its client (client admin counts as integration manager). Projects the user cannot see answer 404, actions they may not take answer 403. Users created or reset by an admin get a temporary password and must change it before any other request works (403 `password_change_required`). The UI hides controls by role, but the server enforces every rule. See the [user guide](docs/user-guide.md#15-roles-and-permissions).
+
+```mermaid
+flowchart LR
+  U[User] -->|member of| G[Group]
+  U -->|grant| CR[Client role]
+  G -->|grant| CR
+  U -->|grant| PR[Project role]
+  G -->|grant| PR
+  CR -->|inherited| PR
+  PR --> E[Effective project role]
+```
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -230,16 +262,16 @@ Each project has DEV / TEST / STG / PROD environments created with the project. 
 - `Containerfile`, `.containerignore`, `.env.example` (copy to `.env`), `dev.sh`
 - `quadlet/` — `imp-pod.pod`, `imp-mariadb.container`, `imp-dev.container`, `imp-stub-{crm,billing}.container`, `imp-{workspace,mariadb-data}.volume`
 - `scripts/` — lifecycle scripts (`*.sh`) plus `migrate.ts`, `bootstrap-admin.ts`, `seed-acme.ts`, `dev-entrypoint.sh`
-- `src/db/migrations/0001_initial.sql`, `0002_security_api.sql`, `0003_engine.sql` — the schema (source of truth), with generated columns for active-uniqueness and the RACI single-Accountable index
+- `src/db/migrations/0001_initial.sql`, `0002_security_api.sql`, `0003_engine.sql`, …, `0005_clients_rbac.sql` (clients, groups, role assignments) — the schema (source of truth), with generated columns for active-uniqueness and the RACI single-Accountable index
 - `src/db/client.ts` — `mysql2` pool (UTC session, strict mode)
-- `src/repo/withAudit.ts` — the single mutation chokepoint (audit + uniqueness errors in one transaction); `src/repo/ids.ts` — stable ID issuer (PROJ-NN, SYS-A/B/…, MAP-NN, FLOW-NN, FW-NN, …); `src/repo/scope.ts` — project scoping
+- `src/repo/withAudit.ts` — the single mutation chokepoint (audit + uniqueness errors in one transaction); `src/repo/ids.ts` — stable ID issuer (PROJ-NN, SYS-A/B/…, MAP-NN, FLOW-NN, FW-NN, …); `src/repo/scope.ts` — project scoping; `src/repo/rbac.ts` — effective-role SQL shared by authorization and `/auth/me`
 - `src/api/server.ts`, `src/api/auth.ts`, `src/api/routes/*.ts` — Elysia routes, authorization, OpenAPI spec
 - `src/validate/readiness.ts` — readiness check
 - `src/engine/lifecycle.ts` — job queue, run steps, retries, dead letters, outbox
 - `src/engine/connectors/` — `Connector` interface + REST + Webhook implementations + NotImplemented stubs
 - `src/engine/preflight.ts`, `resolve.ts`, `transform.ts`, `idempotency.ts`, `reconcile.ts`, `net.ts` (outbound SSRF guard)
 - `src/worker/index.ts` — job loop, lease reaper, scheduler, outbox publisher
-- `src/web/` — React app (Vite + Tailwind, theme tokens in `styles.css` / `tailwind.config.ts`)
+- `src/web/` — React app (Vite + Tailwind, theme tokens in `styles.css` / `tailwind.config.ts`); `src/web/access.ts` holds the UI-side role helpers, `src/web/screens/admin/` the Users and Groups pages
 - `src/stubs/{crm,billing}/index.ts` — in-memory REST stubs
 - `tests/` — `bun:test` suite
 

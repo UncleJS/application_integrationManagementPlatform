@@ -13,3 +13,14 @@ export async function verifyPassword(plain: string, hash: string): Promise<boole
   try { return await bunPassword.verify(plain, hash); }
   catch { return false; }
 }
+
+// Password policy (shared by /auth/password and the admin user routes).
+export const MIN_PASSWORD_LENGTH = 12;
+export const MAX_PASSWORD_LENGTH = 256;
+
+// A random temporary password (24 base64url chars, ~144 bits).
+export function generateTempPassword(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  return Buffer.from(bytes).toString("base64url");
+}

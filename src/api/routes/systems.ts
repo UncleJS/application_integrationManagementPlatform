@@ -1,11 +1,15 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { Elysia, type Static, t } from "elysia";
-import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
-import { authPlugin, requireRole } from "../auth.ts";
-import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { assertParentWritable, assertProjectWritable, assertSameProject } from "../../repo/scope.ts";
+import { authPlugin, authorizeRow, requireProjectRead, requireProjectWrite } from "../auth.ts";
+import { loadRow, patchSchema, pickCols, setArchived, updateRow } from "../crud.ts";
+import { literalUnion, numericParams, paginationQuery, parsePagination, pageClause, projectIdParams } from "../pagination.ts";
 import { SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD } from "../../shared/enums.ts";
 
 const systemBody = t.Object({
@@ -26,34 +30,45 @@ const systemBody = t.Object({
 type SystemBody = Static<typeof systemBody>;
 
 const systemPersonBody = t.Object({
-  personId: t.Number(),
+  personId: t.Integer({ minimum: 1 }),
   responsibility: t.String({ minLength: 1, maxLength: 64 }),
   notes: t.Optional(t.String()),
 });
 
+const SYSTEM_COLS: Record<string, string> = {
+  name: "name", role: "role", vendor: "vendor", product: "product", version: "version",
+  hosting: "hosting", authMethod: "auth_method", baseUrl: "base_url", apiDocUrl: "api_doc_url",
+  rateLimitNotes: "rate_limit_notes", sandboxAvailable: "sandbox_available", sorFor: "sor_for", notes: "notes",
+};
+
+const systemIdParams = numericParams("systemId");
+
 export const systemRoutes = new Elysia({ name: "systems" })
   .use(authPlugin())
-  .get("/projects/:projectId/systems", async ({ params, query }) => {
+  .get("/projects/:projectId/systems", async ({ params, query, actor }) => {
+    await requireProjectRead(actor, params.projectId);
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM \`system\` WHERE project_id = ? ORDER BY id${pageClause(parsePagination(query))}`,
-      [Number(params.projectId)],
+      `SELECT * FROM \`system\` WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
+      [params.projectId],
     );
     return rows;
-  }, { query: paginationQuery, detail: { tags: ["systems"], summary: "List systems in project" } })
-  .get("/systems/:systemId", async ({ params }) => {
-    const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM `system` WHERE id = ?", [Number(params.systemId)]);
-    if (!rows[0]) throw new NotFoundError(`system #${params.systemId}`);
-    return rows[0];
-  }, { detail: { tags: ["systems"], summary: "Get system" } })
-  .post("/projects/:projectId/systems", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const projectId = Number(params.projectId);
+  }, { params: projectIdParams, query: paginationQuery, detail: { tags: ["systems"], summary: "List systems in project" } })
+  .get("/systems/:systemId", async ({ params, actor }) => {
+    await authorizeRow(actor, "system", params.systemId, "read");
+    const r = await loadRow(rawPool, "system", params.systemId);
+    if (!r) throw new NotFoundError(`system #${params.systemId} not found`);
+    return r;
+  }, { params: systemIdParams, detail: { tags: ["systems"], summary: "Get system" } })
+  .post("/projects/:projectId/systems", async ({ params, body, actor, requestId }) => {
+    const projectId = params.projectId;
+    await requireProjectWrite(actor, projectId);
+    const b = body as SystemBody;
     return withAudit({
-      actor, entityType: "system", action: "create", table: "system",
+      actor, entityType: "system", action: "create", table: "system", projectId, requestId,
       run: async (conn) => {
+        await assertProjectWritable(conn, projectId);
         const stableId = await issueProjectScopedStableId(conn, projectId, "system");
-        const b = body as SystemBody;
-        const [res] = await conn.query(
+        const [res] = await conn.query<ResultSetHeader>(
           `INSERT INTO \`system\` (project_id, stable_id, name, role, vendor, product, version, hosting, auth_method, base_url, api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [
@@ -61,80 +76,52 @@ export const systemRoutes = new Elysia({ name: "systems" })
             b.hosting ?? null, b.authMethod ?? null, b.baseUrl ?? null, b.apiDocUrl ?? null,
             b.rateLimitNotes ?? null, !!b.sandboxAvailable, b.sorFor ?? null, b.notes ?? null,
           ],
-        ) as any;
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM `system` WHERE id = ?", [res.insertId]);
-        return out[0];
+        );
+        return (await loadRow(conn, "system", res.insertId)) as RowDataPacket;
       },
     });
-  }, { body: systemBody, detail: { tags: ["systems"], summary: "Create system (auto-issues SYS-A/B/C…)" } })
-  .patch("/systems/:systemId", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.systemId);
-    return withAudit({
-      actor, entityType: "system", entityId: id, action: "update", table: "system",
-      run: async (conn) => {
-        const map: Record<string, string> = {
-          name: "name", role: "role", vendor: "vendor", product: "product", version: "version",
-          hosting: "hosting", authMethod: "auth_method", baseUrl: "base_url", apiDocUrl: "api_doc_url",
-          rateLimitNotes: "rate_limit_notes", sandboxAvailable: "sandbox_available", sorFor: "sor_for", notes: "notes",
-        };
-        const sets: string[] = []; const vals: unknown[] = [];
-        const b = body as Partial<SystemBody>;
-        for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
-        }
-        if (sets.length === 0) { const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM `system` WHERE id = ?", [id]); return out[0]; }
-        await conn.query(`UPDATE \`system\` SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM `system` WHERE id = ?", [id]);
-        return out[0];
-      },
-    });
-  }, { body: t.Partial(systemBody), detail: { tags: ["systems"], summary: "Update system" } })
-  .post("/systems/:systemId/archive", async ({ params, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.systemId);
-    return withAudit({
-      actor, entityType: "system", entityId: id, action: "archive", table: "system",
-      run: async (conn) => {
-        await conn.query("UPDATE `system` SET archived_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM `system` WHERE id = ?", [id]);
-        return out[0];
-      },
-    });
-  }, { detail: { tags: ["systems"], summary: "Archive system" } })
-  .post("/systems/:systemId/restore", async ({ params, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.systemId);
-    return withAudit({
-      actor, entityType: "system", entityId: id, action: "restore", table: "system",
-      run: async (conn) => {
-        await conn.query("UPDATE `system` SET archived_at_UTC = NULL WHERE id = ?", [id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM `system` WHERE id = ?", [id]);
-        return out[0];
-      },
-    });
-  }, { detail: { tags: ["systems"], summary: "Restore system" } })
-  .get("/systems/:systemId/people", async ({ params, query }) => {
+  }, { params: projectIdParams, body: systemBody, detail: { tags: ["systems"], summary: "Create system (auto-issues SYS-A/B/C…)" } })
+  .patch("/systems/:systemId", async ({ params, body, actor, requestId }) => {
+    const id = params.systemId;
+    const projectId = await authorizeRow(actor, "system", id, "write");
+    const set = pickCols(body as Record<string, unknown>, SYSTEM_COLS);
+    if (set.sandbox_available === null) set.sandbox_available = false;
+    return updateRow({ actor, requestId, table: "system", entityType: "system", id, projectId, set });
+  }, { params: systemIdParams, body: patchSchema(systemBody), detail: { tags: ["systems"], summary: "Update system" } })
+  .post("/systems/:systemId/archive", async ({ params, actor, requestId }) => {
+    const id = params.systemId;
+    const projectId = await authorizeRow(actor, "system", id, "write");
+    return setArchived({ actor, requestId, table: "system", entityType: "system", id, projectId, archive: true });
+  }, { params: systemIdParams, detail: { tags: ["systems"], summary: "Archive system" } })
+  .post("/systems/:systemId/restore", async ({ params, actor, requestId }) => {
+    const id = params.systemId;
+    const projectId = await authorizeRow(actor, "system", id, "write");
+    return setArchived({ actor, requestId, table: "system", entityType: "system", id, projectId, archive: false });
+  }, { params: systemIdParams, detail: { tags: ["systems"], summary: "Restore system" } })
+  .get("/systems/:systemId/people", async ({ params, query, actor }) => {
+    await authorizeRow(actor, "system", params.systemId, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT sp.*, p.full_name, p.email FROM system_person sp JOIN person p ON p.id = sp.person_id WHERE sp.system_id = ?${pageClause(parsePagination(query))}`,
-      [Number(params.systemId)],
+      `SELECT sp.*, p.full_name, p.email FROM system_person sp JOIN person p ON p.id = sp.person_id
+        WHERE sp.system_id = ? ORDER BY sp.created_at_UTC DESC, sp.id DESC${pageClause(parsePagination(query))}`,
+      [params.systemId],
     );
     return rows;
-  }, { query: paginationQuery, detail: { tags: ["systems"], summary: "List people attached to a system" } })
-  .post("/systems/:systemId/people", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const systemId = Number(params.systemId);
+  }, { params: systemIdParams, query: paginationQuery, detail: { tags: ["systems"], summary: "List people attached to a system" } })
+  .post("/systems/:systemId/people", async ({ params, body, actor, requestId }) => {
+    const systemId = params.systemId;
+    const projectId = await authorizeRow(actor, "system", systemId, "write");
+    const b = body as Static<typeof systemPersonBody>;
     return withAudit({
-      actor, entityType: "system_person", action: "create", table: "system_person",
+      actor, entityType: "system_person", action: "create", table: "system_person", projectId, requestId,
       run: async (conn) => {
-        const b = body as Static<typeof systemPersonBody>;
-        const [res] = await conn.query(
+        await assertParentWritable(conn, "system", systemId);
+        await assertSameProject(conn, "person", b.personId, projectId, { field: "personId" });
+        const [res] = await conn.query<ResultSetHeader>(
           `INSERT INTO system_person (system_id, person_id, responsibility, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [systemId, b.personId, b.responsibility, b.notes ?? null],
-        ) as any;
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM system_person WHERE id = ?", [res.insertId]);
-        return out[0];
+        );
+        return (await loadRow(conn, "system_person", res.insertId)) as RowDataPacket;
       },
     });
-  }, { body: systemPersonBody, detail: { tags: ["systems"], summary: "Attach a person to a system with a responsibility" } });
+  }, { params: systemIdParams, body: systemPersonBody, detail: { tags: ["systems"], summary: "Attach a person to a system with a responsibility" } });

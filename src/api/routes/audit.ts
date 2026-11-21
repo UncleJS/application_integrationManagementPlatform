@@ -1,36 +1,26 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { Elysia, t } from "elysia";
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
-import { parsePagination, pageClause } from "../pagination.ts";
+import { authPlugin, requireProjectRead } from "../auth.ts";
+import { parsePagination, pageClause, projectIdParams } from "../pagination.ts";
 
 export const auditRoutes = new Elysia({ name: "audit" })
-  .get("/projects/:projectId/audit", async ({ params, query }) => {
-    // Audit is global; we filter to entities that reference this project where possible.
-    // For simplicity we join via entity_id present in tables that carry project_id.
-    const projectId = Number(params.projectId);
+  .use(authPlugin())
+  .get("/projects/:projectId/audit", async ({ params, query, actor }) => {
+    const projectId = params.projectId;
+    await requireProjectRead(actor, projectId);
     const args: unknown[] = [projectId];
-    let sql = `
-      SELECT a.* FROM audit_entry a
-      WHERE
-        (a.entity_type = 'project'   AND a.entity_id = ?)
-        OR a.entity_id IN (
-          SELECT id FROM person          WHERE project_id = ?
-          UNION ALL SELECT id FROM \`system\` WHERE project_id = ?
-          UNION ALL SELECT id FROM connection    WHERE project_id = ?
-          UNION ALL SELECT id FROM data_mapping  WHERE project_id = ?
-          UNION ALL SELECT id FROM flow          WHERE project_id = ?
-          UNION ALL SELECT id FROM firewall_rule WHERE project_id = ?
-          UNION ALL SELECT id FROM credential_location WHERE project_id = ?
-          UNION ALL SELECT id FROM raci_assignment     WHERE project_id = ?
-        )`;
-    for (let i = 0; i < 8; i++) args.push(projectId);
-    if (query.entityType) { sql += " AND a.entity_type = ?"; args.push(String(query.entityType)); }
-    sql += ` ORDER BY a.occurred_at_UTC DESC${pageClause(parsePagination(query, { default: 500, max: 5000 }))}`;
+    let sql = "SELECT a.* FROM audit_entry a WHERE a.project_id = ?";
+    if (query.entityType) { sql += " AND a.entity_type = ?"; args.push(query.entityType); }
+    sql += ` ORDER BY a.occurred_at_UTC DESC, a.id DESC${pageClause(parsePagination(query))}`;
     const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
     return rows;
   }, {
+    params: projectIdParams,
     query: t.Object({
-      entityType: t.Optional(t.String()),
+      entityType: t.Optional(t.String({ maxLength: 64 })),
       limit: t.Optional(t.String()),
       offset: t.Optional(t.String()),
     }),

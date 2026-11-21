@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../db/client.ts";
-import { NotFoundError } from "../shared/errors.ts";
+import { NotFoundError, ValidationError } from "../shared/errors.ts";
 
 export type Finding = {
   severity: "error" | "warning";
@@ -19,11 +21,11 @@ export interface ReadinessReport {
   flows: Array<{ flowId: number; flowStableId: string; ready: boolean; reasons: string[] }>;
 }
 
-interface ProjectRow extends RowDataPacket { id: number; stable_id: string; name: string; }
+interface ProjectRow extends RowDataPacket { id: number; stable_id: string; name: string; status: string; }
 
 export async function runReadinessCheck(projectId: number): Promise<ReadinessReport> {
   const [pRows] = await rawPool.query<ProjectRow[]>(
-    "SELECT id, stable_id, name FROM project WHERE id = ?", [projectId],
+    "SELECT id, stable_id, name, status FROM project WHERE id = ?", [projectId],
   );
   if (!pRows[0]) throw new NotFoundError(`project #${projectId}`);
 
@@ -161,7 +163,7 @@ export async function runReadinessCheck(projectId: number): Promise<ReadinessRep
   }
 
   // ── RACI: every Approved project must have an Accountable on PROJECT ──
-  if (pRows[0] && (pRows[0] as any).status === "approved") {
+  if (pRows[0] && pRows[0].status === "approved") {
     const [racRows] = await rawPool.query<RowDataPacket[]>(
       `SELECT COUNT(*) AS n FROM raci_assignment
         WHERE work_item_type='project' AND work_item_id = ? AND role='A' AND archived_at_UTC IS NULL`, [projectId],
@@ -188,6 +190,6 @@ export async function assertFlowReady(flowId: number): Promise<void> {
   const fr = report.flows.find((f) => f.flowId === flowId);
   if (!fr || !fr.ready) {
     const reasons = fr ? fr.reasons.join("; ") : "flow not found in readiness report";
-    throw new NotFoundError(`flow ${rows[0].stable_id} is not ready: ${reasons}`);
+    throw new ValidationError(`flow ${rows[0].stable_id} is not ready: ${reasons}`, { reasons: fr?.reasons ?? [] });
   }
 }

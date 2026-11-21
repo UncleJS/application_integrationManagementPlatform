@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
@@ -13,6 +15,7 @@ import { FlowDetail } from "./screens/FlowDetail.tsx";
 import { DeadLetter } from "./screens/DeadLetter.tsx";
 import { Audit } from "./screens/Audit.tsx";
 import { Validate } from "./screens/Validate.tsx";
+import { Members } from "./screens/Members.tsx";
 import { entityScreens } from "./entitySchemas.ts";
 
 const root = document.getElementById("root")!;
@@ -31,10 +34,12 @@ createRoot(root).render(
             <Route path="flows/:flowId" element={<FlowDetail />} />
             <Route path="dead-letter" element={<DeadLetter />} />
             <Route path="audit" element={<Audit />} />
+            <Route path="members" element={<Members />} />
             {entityScreens.map((es) => (
-              <Route key={es.path} path={es.path} element={<EntityScreen schema={es} />} />
+              <Route key={es.path} path={es.path} element={<EntityScreen key={es.path} schema={es} />} />
             ))}
           </Route>
+          <Route path="*" element={<Navigate to="/projects" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

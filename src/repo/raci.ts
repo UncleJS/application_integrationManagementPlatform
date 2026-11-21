@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { ConflictError, ValidationError } from "../shared/errors.ts";
 

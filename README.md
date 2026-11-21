@@ -1,13 +1,17 @@
 # Integration Management Platform (IMP)
 
-![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
-![Runtime](https://img.shields.io/badge/runtime-Bun-black)
-![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
-![API](https://img.shields.io/badge/api-Elysia-7c3aed)
-![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
-![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC_BY--NC--SA_4.0-lightgrey.svg)](LICENSE.md)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](package.json)
+[![Bun](https://img.shields.io/badge/Bun-1.4.4-000000?logo=bun&logoColor=white)](https://bun.sh)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Elysia](https://img.shields.io/badge/Elysia-1.1-8B5CF6)](https://elysiajs.com)
+[![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![MariaDB](https://img.shields.io/badge/MariaDB-12.3_LTS-003545?logo=mariadb&logoColor=white)](https://mariadb.org)
+[![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-A meta-tool that lets a team **define, store, validate, run, and monitor many integration projects**. Each project is captured as data; the same data is the runtime configuration of a generic engine. Adding a new system / endpoint / mapping / flow happens through the UI/API — never through code. The same engine runs ANY project defined through the app, with no per-project changes.
+A meta-tool that lets a team **define, store, validate, run, and monitor many integration projects**. Each project is captured as data; the same data is the runtime configuration of a generic engine. Adding a new system / endpoint / mapping / flow happens through the UI/API — never through code. The same engine runs any project defined through the app, with no per-project changes.
+
+Detailed documentation lives in [`docs/`](docs/README.md).
 
 ## Table of Contents
 
@@ -15,7 +19,11 @@ A meta-tool that lets a team **define, store, validate, run, and monitor many in
 - [Container topology (rootless Podman + Quadlet)](#container-topology-rootless-podman--quadlet)
 - [Tech stack](#tech-stack)
 - [First-time setup](#first-time-setup)
+- [Lifecycle scripts](#lifecycle-scripts)
 - [How to drive it](#how-to-drive-it)
+  - [From the UI](#from-the-ui)
+  - [From the API](#from-the-api)
+  - [Seed the ACME sample project](#seed-the-acme-sample-project)
 - [How a flow runs](#how-a-flow-runs)
 - [How preflight works](#how-preflight-works)
 - [How automated tests work](#how-automated-tests-work)
@@ -23,207 +31,277 @@ A meta-tool that lets a team **define, store, validate, run, and monitor many in
 - [Multi-environment](#multi-environment)
 - [Where things live](#where-things-live)
 - [Common operations](#common-operations)
+- [Security & reliability changes (2026-11-21)](#security--reliability-changes-2026-11-21)
 - [Open assumptions resolved during the build](#open-assumptions-resolved-during-the-build)
 - [Notes](#notes)
 - [License](#license)
 
 ## Architecture in one paragraph
 
-Two layers, kept clean: **CONFIG** (every entity in the data model lives in MariaDB — project, person, system, endpoint, connection, mapping, flow, firewall, credential location, RACI, requirements, …) and **ENGINE** (one generic pipeline: dequeue → preflight → extract → transform → match → load → reconcile → outbox, with pluggable connectors). A separate worker container runs the scheduler + flow runner. Secrets are read by *env-var name* (the DB only stores the name, not the value). Archive-only data lifecycle (`archived_at_UTC IS NULL` = active; never `DELETE`). Every UTC datetime column ends in `_UTC`. RACI Accountable is enforced "exactly one" by a stored generated column + unique index.
+Two layers, kept clean: **CONFIG** (every entity in the data model lives in MariaDB — project, person, system, endpoint, connection, mapping, flow, firewall, credential location, RACI, requirements, …) and **ENGINE** (one generic pipeline: claim job → readiness → preflight → validate connector config → extract → transform → claim record → load → reconcile → outbox, with pluggable connectors). The API, the worker (job loop, lease reaper, scheduler, outbox publisher) and the Vite web server run as three processes inside the single `imp-dev` container. Secrets are read by *env-var name* (the DB only stores the name, never the value). Data is archive-only (`archived_at_UTC IS NULL` = active; the app never issues `DELETE` on configuration). Every UTC datetime column ends in `_UTC`. Access is scoped per project through `project_member` (editor / viewer), with global admins bypassing membership.
 
-[↑ Back to top](#table-of-contents)
+```mermaid
+flowchart LR
+  Browser -->|":28600"| Vite["Vite (web)"]
+  Browser -->|":28601"| API["Elysia API"]
+  Vite -->|"/api proxy"| API
+  API --> DB[("MariaDB 12.3")]
+  Worker["Worker: jobs, reaper, scheduler, outbox"] --> DB
+  Worker -->|"safeFetch"| Stubs["CRM / Billing stubs"]
+  API -->|"inline runs"| Stubs
+```
+
+[↑ Back to TOC](#table-of-contents)
 
 ## Container topology (rootless Podman + Quadlet)
 
 | Container | Image | Ports | Notes |
 |---|---|---|---|
-| `imp-pod` (pod) | — | publishes `127.0.0.1:28601` (API) and `127.0.0.1:28600` (web) | one pod, no host network |
-| `imp-mariadb` | `docker.io/library/mariadb:11.4` | pod-internal only | named volume `imp-mariadb-data` |
-| `imp-dev` | `localhost/imp-dev:latest` | — | dev container: runs API + worker + Vite + migrations + bootstrap admin |
-| `imp-stub-crm` | `localhost/imp-dev:latest` (different `Exec=`) | pod-internal :28602 | in-memory CRM REST stub |
-| `imp-stub-billing` | `localhost/imp-dev:latest` (different `Exec=`) | pod-internal :28603 | in-memory Billing REST stub |
+| `imp-pod` (pod) | — | publishes `127.0.0.1:28600` (web) and `127.0.0.1:28601` (API) only | one pod, no host network |
+| `imp-mariadb` | `docker.io/library/mariadb:12.3` | `3306`, pod-internal only | named volume `imp-mariadb-data`; server time zone `+00:00`; health check `healthcheck.sh --connect --innodb_initialized` |
+| `imp-dev` | `localhost/imp-dev:latest` | 28600, 28601 (via the pod) | waits for the DB, runs migrations and the bootstrap admin, then API + worker + Vite; named volume `imp-workspace` at `/workspace-state` |
+| `imp-stub-crm` | `localhost/imp-dev:latest` (different `Exec=`) | `28602`, pod-internal only | in-memory CRM REST stub |
+| `imp-stub-billing` | `localhost/imp-dev:latest` (different `Exec=`) | `28603`, pod-internal only | in-memory Billing REST stub |
 
-No bind mounts. Source is `COPY`d into the image at build time and pushed via the rebuild-and-restart loop (`./dev.sh restart`).
+The units live in [`quadlet/`](quadlet/) and carry the label `io.imp.project=imp`. No bind mounts: the source is `COPY`d into the image at build time (UBI 10.3 minimal + Bun 1.4.4, checksum-verified, running as the non-root user `bun`). There is no hot reload: after a code change run `./scripts/restart.sh --build` (or `./scripts/build.sh && ./scripts/restart.sh`).
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## Tech stack
 
-- **Runtime:** Bun
-- **API:** Elysia + OpenAPI (spec at `/openapi.json`, Swagger UI at `/docs`, auth-protected in prod)
-- **DB:** MariaDB 11.x + Drizzle ORM + hand-written SQL migration
-- **Worker:** Bun, single process, MariaDB-backed queue using `SELECT ... FOR UPDATE SKIP LOCKED`
-- **Frontend:** React 18 + Vite + TypeScript + Tailwind (high-contrast dark theme — `text-foreground` only, never muted/zinc/gray/slate)
-- **Auth:** local email+password (argon2id via Bun.password), HttpOnly session cookie, roles `admin | editor | viewer`
+- **Runtime:** Bun 1.4.4
+- **API:** Elysia + OpenAPI (spec at `/openapi.json`, Swagger UI at `/docs`; both return 404 when `IMP_NODE_ENV=production`)
+- **DB:** MariaDB 12.3 LTS via raw `mysql2` (pooled; every connection sets `time_zone = '+00:00'` and a strict `sql_mode`), with hand-written SQL migrations `0001`–`0003` in `src/db/migrations/`
+- **Worker:** Bun, single process, MariaDB-backed queue using `SELECT … FOR UPDATE SKIP LOCKED` plus leases and heartbeats
+- **Frontend:** React 18 + Vite + TypeScript + Tailwind; dark theme by default with a light toggle in the header (saved in `localStorage`)
+- **Auth:** local email + password (argon2id via `Bun.password`), HttpOnly session cookie `imp_session` (12 h), global roles `admin | editor | viewer` plus per-project membership `editor | viewer`
 - **Containers:** rootless Podman + systemd user services via Quadlet
 
-Choices were locked in per the global standards in `~/.claude/CLAUDE.md`. v1 connectors are **REST** and inbound **Webhook**; SOAP / GraphQL / SFTP / MQ / DB ship as `NotImplemented` impls of the same `Connector` interface so the platform stays generic.
+v1 connectors are **REST** and inbound **Webhook**; SOAP / GraphQL / SFTP / MQ / DB ship as `NotImplemented` implementations of the same `Connector` interface so the platform stays generic.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## First-time setup
+
+Prerequisites: rootless `podman` with Quadlet support and a systemd user session (`systemctl --user`).
 
 ```sh
 git clone <your-fork>
 cd application_integrationManagementPlatform
-cp .env.example .env
-./dev.sh up        # builds image, installs Quadlet, starts pod
-./dev.sh logs      # tail dev container
+cp .env.example .env      # then set real passwords and secrets
+./scripts/install.sh      # build image, pull MariaDB, install Quadlet units, daemon-reload
+./scripts/start.sh        # start the pod and print the URLs
+./scripts/logs.sh         # follow the imp-dev logs
 ```
 
-What `./dev.sh up` does:
+In `.env`, `IMP_DB_PASSWORD` must equal `MARIADB_PASSWORD`, and `IMP_BOOTSTRAP_ADMIN_PASSWORD` must be at least 12 characters. The env file stays out of git.
 
-1. Verifies repo-local `.env` is present (the only env file IMP ever reads)
-2. Renders Quadlet units into `~/.config/containers/systemd/` with `@REPO_DIR@` replaced
-3. Runs `podman build` for the dev image
-4. Starts `imp-pod.pod`, `imp-mariadb`, the stubs, then `imp-dev` (which waits for the DB, runs migrations, bootstraps the admin user, and launches API + worker + Vite)
+`./scripts/install.sh` renders the units from `quadlet/` (replacing `@REPO_DIR@`) into `~/.config/containers/systemd/` and runs `systemctl --user daemon-reload`. It does not start anything. When `imp-dev` starts it waits for MariaDB, applies migrations, creates the bootstrap admin, and launches the API, worker and Vite.
 
-Once it's up:
+Once it is up:
 
 - Web UI: <http://localhost:28600>
 - API: <http://localhost:28601>
-- API docs (Swagger UI): <http://localhost:28601/docs>
-- Login: `admin@example.com` / `admin` (or whatever you set in `.env`)
+- API docs (Swagger UI, non-production only): <http://localhost:28601/docs>
+- Login: the `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD` you set in `.env`
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
+
+## Lifecycle scripts
+
+All scripts live in [`scripts/`](scripts/), work from any directory, support `-h`/`--help`, and only call `podman` and `systemctl --user`. Shared names (pod, units, image, volumes, ports) are in `scripts/common.sh`.
+
+| Script | Does |
+|---|---|
+| `install.sh [--no-build]` | Check prerequisites, build the image, pull MariaDB, install the Quadlet units, `daemon-reload`. |
+| `build.sh [podman build args]` | Build `localhost/imp-dev:latest` and prune dangling labelled images. |
+| `start.sh` | `systemctl --user start` the pod and print the URLs. |
+| `stop.sh` | Stop the units (containers are removed; images and volumes are kept). |
+| `restart.sh [--build]` | Stop, then start; `--build` rebuilds the image first. |
+| `uninstall.sh [--purge] [--remove-quadlets]` | Remove containers, pod, images (base images unless still used), networks, secrets and files under `$HOME`. Volumes and units are kept unless the flags are given. Ends with a leftover check and exits non-zero if anything remains. |
+| `test.sh [bun test args]` | Run the test suite against the `imp_test` database with a second API on pod-internal port 28611. |
+| `logs.sh [unit\|all] [--no-follow] [journalctl args]` | `journalctl --user -o short-iso` for a unit (default `imp-dev`). |
+| `exec.sh [cmd]` | Run a command inside `imp-dev` (default `bash`), e.g. `./scripts/exec.sh bun run typecheck`. |
+| `migrate.sh` | Apply DB migrations (they also run automatically when `imp-dev` starts). |
+| `seed.sh` | Seed the ACME Sync sample project through the API. |
+| `lock.sh [--fresh]` | Regenerate `bun.lock` in a throwaway container. |
+
+`./dev.sh` is a compatibility wrapper (`up`, `down`, `restart`, `logs`, `exec`, `migrate`, `seed`, `test`, `lock`, `purge`) that forwards to these scripts.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## How to drive it
+
+[↑ Back to TOC](#table-of-contents)
 
 ### From the UI
 
 1. Sign in.
-2. **New project** → enter a name. Four environments (DEV/TEST/STG/PROD) and a default error-handling policy are created for you, plus a stable ID `PROJ-NN`.
-3. Per project tabs:
-   - **People / Systems / Endpoints / Connections / Mappings / Firewall / Credentials / SoR / Path / Requirements** — the data model. Forms enforce required fields; CRUD is generic.
+2. **New project** → enter a name (needs global admin or editor). Four environments (DEV/TEST/STG/PROD), a default error-handling policy and a stable ID `PROJ-NN` are created, and you become a project editor.
+3. Project tabs: **Overview, Systems** (with nested Endpoints), **Mappings, Flows, Connections, Firewall, Credentials, SoR, Path, People, Functional reqs, Non-functional, Business rules, Validate, Dead-letter, Audit, Members**.
+   - Data tabs use a generic table with inline create/edit forms, 100 rows per page and a "Show archived" checkbox.
    - **Validate** — readiness check across every required field and reference.
-   - **Flows** — list, create. Open a flow to **Preflight (DEV)** or **Run now (DEV)**. Preflight returns hosts, ports, FW rules, path intermediaries, and the responsible people.
-   - **Dead-letter** — failed records, with one-click reprocess (idempotency-key short-circuits successful sinks).
-   - **Audit** — every write logged atomically with the mutation.
+   - **Flows** — open a flow to **Preflight** or **Run now** in the selected environment. Preflight returns hosts, ports, firewall rules, path intermediaries, credential presence and the responsible people. Run now queues a job and polls for the result.
+   - **Dead-letter** — open failed records with per-row **Reprocess** and **Reprocess all on this page**.
+   - **Audit** — every write in this project, logged atomically with the mutation.
+   - **Members** — add users by email as editor or viewer, change roles, remove and restore.
+
+See the [user guide](docs/user-guide.md) for a walkthrough.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### From the API
 
-OpenAPI spec at `/openapi.json`. Tags: `auth`, `projects`, `people`, `raci`, `systems`, `endpoints`, `connections`, `mappings`, `field-rules`, `flows`, `firewall`, `sor`, `credentials`, `path`, `requirements`, `environments`, `validate`, `preflight`, `run`, `dead-letter`, `reconcile`, `audit`, `webhooks`. Login via `POST /api/v1/auth/login` (sets `imp_session` cookie); all other endpoints expect the cookie.
+OpenAPI spec at `/openapi.json` (non-production). Login via `POST /api/v1/auth/login` (sets the `imp_session` cookie); all other endpoints except `/health` and the inbound webhook expect the cookie. Unsafe methods from a browser must come from an origin listed in `IMP_CORS_ORIGINS`. Lists are paged with `limit` / `offset` (default 100, max 1000). See the [API reference](docs/api-reference.md).
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Seed the ACME sample project
 
 ```sh
-./dev.sh seed
+./scripts/seed.sh
 ```
 
-This logs in as the bootstrap admin and POSTs everything (3 systems, 4+ endpoints, 3 connections, 1 firewall rule, ~6 people with RACI, credential locations, 1 SoR entry, 3 mappings, and 3 flows — including a deliberately failing flow so the dead-letter UI is populated) through the **public REST API only** — no SQL fixtures.
+This logs in as the bootstrap admin and POSTs everything (3 systems, their endpoints, connections, a firewall rule, 6 people with RACI, credential locations, an SoR entry, mappings and 3 flows — including a deliberately failing flow so the dead-letter screen is populated) through the **public REST API only**, with no SQL fixtures.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## How a flow runs
 
-1. `POST /api/v1/flows/:id/run?env=DEV[&inline=true]` enqueues a job (`job_queue`). With `inline=true` the request runs the job synchronously (used by tests and the "Run now" UI).
-2. Worker picks the job up with `SELECT … FOR UPDATE SKIP LOCKED LIMIT 1` and marks it `running`.
-3. Engine asserts readiness → runs preflight → for each mapping, calls the source connector's `extract()`, applies the transform, computes `idempotency_key = sha256(flow_id|source_system|source_pk|source_version)`, looks up `record_sync_log` (skips if already succeeded), calls the target connector's `load()`, writes `record_sync_log` (UNIQUE on `idempotency_key`) or `dead_letter`.
-4. Reconciliation report written. Outbox event emitted (`flow.finished`).
+1. `POST /api/v1/flows/:id/run?env=DEV` enqueues a job in `job_queue` and returns `202 {jobId, queued: true}`. With `inline=true` the request runs the job synchronously and returns `{jobId, run}`. Running needs project editor; running in PROD also needs global admin or editor.
+2. The worker claims the job atomically (`FOR UPDATE SKIP LOCKED` + `UPDATE … WHERE status='ready'`), takes a lease and heartbeats it. A reaper returns expired leases to `ready`, or fails them after the last attempt.
+3. The engine checks readiness, then records steps in `flow_run_step`: `preflight`, `validate-config`, one `extract-transform-load:<mapping>` per mapping, and `reconcile`. For each record it computes the v2 idempotency key (flow, environment, mapping, target endpoint, source system, source PK, source version), claims the `record_sync_log` row as `pending`, skips it if it already succeeded, calls the target connector's `load()`, and marks it succeeded or writes a deduplicated `dead_letter` row.
+4. A reconciliation report is written, and the final run status (`succeeded`, `partial`, `failed`) is saved together with an outbox event (`flow.finished` / `flow.failed`) in one transaction.
 
-Re-running a flow is safe because the `record_sync_log.idempotency_key` UNIQUE constraint makes the second run a no-op on successful records. Reprocessing a `dead_letter` row reuses the same key, so partial-success records short-circuit.
+Failed worker jobs are retried with exponential backoff up to `IMP_WORKER_MAX_ATTEMPTS`; config and readiness errors are not retried. Re-running a flow is safe: records that already succeeded are skipped. Reprocessing a dead letter replays only the stored record for its mapping. Details are in the [engine doc](docs/engine.md).
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## How preflight works
 
-`POST /api/v1/flows/:id/preflight?env=DEV` performs a read-only walk:
+`POST /api/v1/flows/:id/preflight?env=DEV` performs a read-only walk and stores the result in `preflight_report`:
 
-- Flow → `flow_mapping` → mapping → source/target endpoint (resolved per env via the overlay table) → connector preflight (e.g. HTTP GET `/health` for REST)
-- Flow → `flow_connection` → connection (resolved per env) → joined firewall rules (both `firewall_rule_connection` and `firewall_rule_flow`) → path intermediaries → credential location (asserts env-var NAMES exist in `process.env`; **never reads the value**) → RACI for flow + each connection + each system
+- Flow → `flow_mapping` → mapping → source/target endpoint (resolved per environment via the overlay table) → connector preflight (for REST, `GET /health`; any status below 500 passes)
+- Flow → `flow_connection` → connection (resolved per environment) → joined firewall rules (both `firewall_rule_connection` and `firewall_rule_flow`) → path intermediaries → credential location (checks that the env-var **name** is set; **never returns the value**) → RACI for the flow, each connection and each system
 
-The returned report enumerates hosts, ports, firewall rule IDs, path intermediaries, credential presence, and the people responsible for each hop.
+The report lists hosts, ports, firewall rule IDs, path intermediaries, credential presence, and the people responsible for each hop. Preflight needs project editor (and global admin or editor for PROD).
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## How automated tests work
 
 ```sh
-./dev.sh test    # runs `bun test` inside imp-dev
+./scripts/test.sh                       # whole suite
+./scripts/test.sh tests/transform.test.ts
 ```
 
-The suite resets the DB, bootstraps an admin user, then drives everything via the public REST API. It covers:
+`test.sh` never touches the dev database. It creates `imp_test` inside `imp-mariadb`, applies the migrations to it, starts a second API and worker inside `imp-dev` on pod-internal port 28611 with `IMP_DB_NAME=imp_test`, runs `bun test`, and stops them again (also on failure). Integration helpers refuse to reset any database whose name does not end in `_test`.
 
-- **validation:** "<2 systems" blocks the project; missing `idempotency_key_jsonpath` blocks a webhook flow
-- **referential integrity:** archived endpoints flagged on connections
-- **idempotency:** flow re-run does not create duplicate `record_sync_log` rows; stub Billing customer count stays at 3
-- **transforms:** enum lookup (`A` → `active`), trim, copy, coerce
-- **RACI:** second Accountable on the same work item is rejected (DB ER_DUP_ENTRY → 409)
+The suite has pure unit tests (transforms, idempotency, outbound network guard) and integration tests that drive everything through the public REST API, including:
+
+- **validation:** fewer than 2 systems blocks the project
+- **idempotency:** a flow re-run does not create duplicate `record_sync_log` rows
+- **RACI:** a second Accountable on the same work item is rejected (409)
 - **audit:** every mutation has a paired `audit_entry` row
-- **genericness:** builds a brand-new project end-to-end through REST (3 systems, 1 mapping, 1 flow) and runs it — **with zero project-specific code**. If this test passes, the platform is generic.
+- **genericness:** builds a brand-new project end-to-end through REST and runs it, **with zero project-specific code**
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## How secrets work
 
-The DB stores only **where** a secret lives, not the value. For each connection / endpoint, `credential_location.store_location` is something like `env:IMP_SYS_A_API_KEY` and `env_var_name = IMP_SYS_A_API_KEY`. At run time the engine reads `process.env[envVarName]`. The actual values live in the repo-local `.env` (gitignored). The engine never persists the value back; the value is never returned by any API response.
+The DB stores only **where** a secret lives, not the value. For each connection / endpoint, `credential_location.store_location` is something like `env:IMP_SYS_A_API_KEY` and `env_var_name = IMP_SYS_A_API_KEY`. Names must match `^IMP_SYS_[A-Z0-9_]+$`; the API rejects anything else with 422 and the engine refuses to read it. At run time the engine reads `process.env[envVarName]`. The values live in the repo-local `.env` (gitignored). The value is never persisted and never returned by any API response.
 
-To rotate: change the value in `.env`, restart the dev container (`./dev.sh restart`).
+Inbound webhooks are signed with HMAC-SHA256. The secret comes from the env var named in `endpoint.webhook_secret_env_var` (`IMP_SYS_*` or `IMP_WEBHOOK_*`), falling back to `IMP_WEBHOOK_SHARED_SECRET`. The shared fallback is accepted only for non-PROD environments; PROD webhooks need a per-endpoint secret.
 
-[↑ Back to top](#table-of-contents)
+To rotate: change the value in `.env`, then `./scripts/restart.sh`.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## Multi-environment
 
-Each project has DEV / TEST / STG / PROD environments created at project-creation time. Env-varying fields live in overlay tables (`connection_env_overlay`, `endpoint_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay`). Env-invariant fields (mapping rules, RACI, business rules) stay on the parent. All resolution flows through `src/engine/resolve.ts` — there is no scattered overlay lookup logic, by design.
+Each project has DEV / TEST / STG / PROD environments created with the project. Env-varying fields live in overlay tables (`connection_env_overlay`, `endpoint_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay`). Env-invariant fields (mapping rules, RACI, business rules) stay on the parent. All resolution goes through `src/engine/resolve.ts`, by design. The scheduler only fires scheduled flows in DEV; other environments are run on demand.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## Where things live
 
-- `Containerfile.dev`, `dev.sh`, `.containerignore`, `.env`, `.env.example`
-- `.quadlet/imp-pod.pod`, `imp-mariadb.container`, `imp-dev.container`, `imp-stub-{crm,billing}.container`, `imp-{workspace,mariadb-data}.volume`
-- `src/db/migrations/0001_initial.sql` — the schema, with generated columns for active-uniqueness and the RACI Accountable single-row index
-- `src/db/schema/index.ts` — Drizzle table types
-- `src/repo/withAudit.ts` — the single mutation chokepoint (audit + outbox + uniqueness errors in one txn)
-- `src/repo/ids.ts` — stable ID issuer (PROJ-NN, SYS-A/B/…, MAP-NN, FLOW-NN, FW-NN, etc.)
-- `src/api/server.ts` + `src/api/routes/*.ts` — Elysia routes, OpenAPI spec
+- `Containerfile`, `.containerignore`, `.env.example` (copy to `.env`), `dev.sh`
+- `quadlet/` — `imp-pod.pod`, `imp-mariadb.container`, `imp-dev.container`, `imp-stub-{crm,billing}.container`, `imp-{workspace,mariadb-data}.volume`
+- `scripts/` — lifecycle scripts (`*.sh`) plus `migrate.ts`, `bootstrap-admin.ts`, `seed-acme.ts`, `dev-entrypoint.sh`
+- `src/db/migrations/0001_initial.sql`, `0002_security_api.sql`, `0003_engine.sql` — the schema (source of truth), with generated columns for active-uniqueness and the RACI single-Accountable index
+- `src/db/client.ts` — `mysql2` pool (UTC session, strict mode)
+- `src/repo/withAudit.ts` — the single mutation chokepoint (audit + uniqueness errors in one transaction); `src/repo/ids.ts` — stable ID issuer (PROJ-NN, SYS-A/B/…, MAP-NN, FLOW-NN, FW-NN, …); `src/repo/scope.ts` — project scoping
+- `src/api/server.ts`, `src/api/auth.ts`, `src/api/routes/*.ts` — Elysia routes, authorization, OpenAPI spec
 - `src/validate/readiness.ts` — readiness check
-- `src/engine/lifecycle.ts` — dequeue → preflight → extract → transform → match → load → reconcile → outbox
-- `src/engine/connectors/` — `Connector` interface + REST + Webhook impls + NotImplemented stubs
-- `src/engine/preflight.ts`, `src/engine/resolve.ts`, `src/engine/transform.ts`, `src/engine/idempotency.ts`, `src/engine/reconcile.ts`
-- `src/worker/index.ts` — job loop + scheduler + outbox publisher
-- `src/web/` — React app (Vite + Tailwind, dark theme tokens, `EntityTable` + `EntityForm` + `DateTimeInput`)
+- `src/engine/lifecycle.ts` — job queue, run steps, retries, dead letters, outbox
+- `src/engine/connectors/` — `Connector` interface + REST + Webhook implementations + NotImplemented stubs
+- `src/engine/preflight.ts`, `resolve.ts`, `transform.ts`, `idempotency.ts`, `reconcile.ts`, `net.ts` (outbound SSRF guard)
+- `src/worker/index.ts` — job loop, lease reaper, scheduler, outbox publisher
+- `src/web/` — React app (Vite + Tailwind, theme tokens in `styles.css` / `tailwind.config.ts`)
 - `src/stubs/{crm,billing}/index.ts` — in-memory REST stubs
-- `scripts/migrate.ts`, `scripts/bootstrap-admin.ts`, `scripts/seed-acme.ts`, `scripts/dev-entrypoint.sh`
-- `tests/` — bun:test suite
+- `tests/` — `bun:test` suite
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## Common operations
 
 ```sh
-./dev.sh up           # build image + install quadlet + start pod
-./dev.sh restart      # rebuild dev image + restart imp-dev (source is COPY'd at build)
-./dev.sh logs [unit]  # tail journalctl for a unit (default: imp-dev)
-./dev.sh exec sh      # shell into imp-dev
-./dev.sh migrate      # apply DB migrations
-./dev.sh seed         # POST the ACME sample project via REST
-./dev.sh test         # bun test
-./dev.sh down         # stop services
-./dev.sh purge        # stop + remove containers + image + volumes (named only)
+./scripts/restart.sh --build      # rebuild the image after a code change, then restart
+./scripts/logs.sh imp-dev         # follow a unit's logs
+./scripts/exec.sh bash            # shell into imp-dev
+./scripts/exec.sh bun run typecheck
+./scripts/migrate.sh              # apply DB migrations
+./scripts/seed.sh                 # POST the ACME sample project via REST
+./scripts/test.sh                 # run the tests against imp_test
+./scripts/stop.sh                 # stop services
+./scripts/uninstall.sh --purge --remove-quadlets   # remove everything, including data and units
+systemctl --user status imp-pod-pod.service
 ```
 
-[↑ Back to top](#table-of-contents)
+More in the [operations guide](docs/operations.md).
+
+[↑ Back to TOC](#table-of-contents)
+
+## Security & reliability changes (2026-11-21)
+
+- **Authorization:** new `project_member` table (editor / viewer). Non-members get 404 for a project's rows; viewers get 403 on writes. Run, preflight and dead-letter reprocess need project editor; PROD additionally needs global admin or editor. Project archive/restore is admin-only. New Members API and UI tab.
+- **Sessions & login:** session tokens are stored as SHA-256 (all older sessions were revoked by migration 0002); the session is rotated at login; login failures are rate-limited per IP + email (`IMP_LOGIN_MAX_ATTEMPTS` per 15 minutes → 429); the bootstrap admin password has no default and must be at least 12 characters.
+- **Browser hardening:** CORS allow-list from `IMP_CORS_ORIGINS`; unsafe requests from other origins get 403 `origin_not_allowed`; `/docs` and `/openapi.json` are off in production.
+- **Webhooks:** HMAC-SHA256 signature over `env + "." + body` (`x-imp-signature`), per-endpoint secret, 1 MiB body limit, 503 when no secret is configured.
+- **Outbound calls:** `safeFetch` blocks private, loopback, link-local and metadata addresses unless listed in `IMP_OUTBOUND_ALLOWLIST`, re-checks redirects, and enforces a timeout and response size cap.
+- **Secrets:** credential env-var names are restricted to `IMP_SYS_*`.
+- **API:** consistent error shape `{error, details?}` (422 for validation), `limit`/`offset` paging with stable ordering, audit scoped by project, PATCH `null` clears a field.
+- **Engine:** atomic job claims with leases, heartbeats and a reaper; retries with backoff; graceful worker shutdown; idempotency key v2 including environment, mapping and target; per-record `pending` claims; deduplicated dead letters with attempt counts and single-record reprocess; outbox events written in the same transaction as the run result; minute-slot dedupe for scheduled runs; unknown transforms logged as warnings and prototype keys rejected.
+- **Database:** Drizzle removed (raw `mysql2` + SQL migrations 0002 and 0003); UTC enforced on the server and on every connection; new foreign keys and indexes; MariaDB 12.3 LTS.
+- **Containers & scripts:** Quadlet units moved to `quadlet/`; `Containerfile` on pinned UBI 10.3 with checksum-verified Bun 1.4.4, non-root, frozen lockfile; only 28600/28601 published on `127.0.0.1`; new `scripts/` lifecycle set; tests run against a separate `imp_test` database; dev container exits non-zero if any child process dies.
+- **UI:** login form no longer prefilled and returns to the requested page; any 401 redirects to login; dark/light theme toggle; license footer; paging; "Show archived" filters; dead-letter attempts and bulk reprocess.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## Open assumptions resolved during the build
 
-- The web Vite dev server, the worker, and the API all run in the single `imp-dev` container during development (one fewer hop for iteration). Production split (separate `imp-api` / `imp-worker` / `imp-web` containers) is straightforward — duplicate the dev Quadlet unit with the relevant `Exec=`.
-- v1 secret store is the repo-local `.env` + env-var indirection. Migrating to Vault (sidecar in the same pod) is a drop-in: add a `vault:` store_location and extend `resolveCredentialForConnection` with a Vault read path.
-- `flow.operation_types` is stored as a comma-separated text (`'upsert'`, `'create,update'`) rather than a SQL `SET`, because MariaDB's `SET` semantics are awkward to map through Drizzle types.
+- The Vite dev server, the worker, and the API all run in the single `imp-dev` container during development (one fewer hop for iteration). A production split (separate API / worker / web containers) means duplicating the dev Quadlet unit with the relevant `Exec=`.
+- The v1 secret store is the repo-local `.env` + env-var indirection. Moving to Vault (a sidecar in the same pod) would add a `vault:` store location and a Vault read path in `src/engine/resolve.ts`.
+- `flow.operation_types` is a MariaDB `SET('create','read','update','delete','upsert')`; the API sends and receives it as a comma-separated string (`'upsert'`, `'create,update'`).
 - Scheduling cron is minimal (`@minutely`, `@hourly`, `@daily`, `*/N * * * *`). Anything richer would mean adding a real cron parser.
-- The reconciliation step is intra-pipeline (counts/checksums over `record_sync_log`) rather than a fresh re-pull of source + target. A real production reconciler would re-extract from the source and the target and diff — that's a clean extension.
+- Reconciliation is intra-pipeline (counts over `record_sync_log`; `target_checksum` is left NULL) rather than a fresh re-pull of source and target.
+- The outbox publisher only logs events; there is no external broker yet.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## Notes
 
-This is a single, runnable build of the platform — not a sample integration. Adding a real integration to a real organisation is a config-only exercise: create a project, add the relevant systems and endpoints, link them with connections and mappings, attach the responsible people, validate, and run.
+This is a single, runnable build of the platform — not a sample integration. Adding a real integration is a config-only exercise: create a project, add the relevant systems and endpoints, link them with connections and mappings, attach the responsible people, validate, and run.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## License
 
-This work is licensed under **[CC BY-NC-SA 4.0](./LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
-Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](./LICENSE.md) for the full terms.
+This work is licensed under **[CC BY-NC-SA 4.0](LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](LICENSE.md) for the full terms.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
+
+---
+
+© 2026 Jaco Steyn — Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)

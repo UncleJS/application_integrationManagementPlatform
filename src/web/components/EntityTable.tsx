@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import React from "react";
 import { Pill } from "./ui.tsx";
 import { formatUTCToLocal } from "./DateTimeInput.tsx";
@@ -10,12 +12,14 @@ export interface ColumnDef<T = any> {
 }
 
 export function EntityTable<T extends Record<string, any>>({
-  rows, columns, onRow, emptyText = "No rows yet.",
+  rows, columns, onRow, canOpen, rowLabel, emptyText = "No rows yet.",
   showArchived = true, rowExtras,
 }: {
   rows: T[];
   columns: ColumnDef<T>[];
   onRow?: (row: T) => void;
+  canOpen?: (row: T) => boolean;          // default: every row is openable when onRow is set
+  rowLabel?: (row: T) => string;          // tooltip hint for an openable row
   emptyText?: string;
   showArchived?: boolean;
   rowExtras?: (row: T) => React.ReactNode;
@@ -39,11 +43,19 @@ export function EntityTable<T extends Record<string, any>>({
             const archived = r.archived_at_UTC != null;
             const totalCols = columns.length + (showArchived ? 1 : 0);
             const extras = rowExtras && !archived ? rowExtras(r) : null;
+            const openable = !!onRow && (canOpen ? canOpen(r) : true);
             return (
               <React.Fragment key={r.id ?? i}>
                 <tr
-                  onClick={() => onRow?.(r)}
-                  className={`border-t border-border ${onRow ? "cursor-pointer hover:bg-elevated" : ""} ${archived ? "italic" : ""}`}>
+                  onClick={openable ? () => onRow!(r) : undefined}
+                  onKeyDown={openable ? (e) => {
+                    // Only when the row itself has focus — never hijack keys from inner buttons/inputs.
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow!(r); }
+                  } : undefined}
+                  tabIndex={openable ? 0 : undefined}
+                  title={openable && rowLabel ? rowLabel(r) : undefined}
+                  className={`border-t border-border ${openable ? "cursor-pointer hover:bg-elevated" : ""} ${archived ? "italic" : ""}`}>
                   {columns.map((c) => (
                     <td key={c.key} className={`px-3 py-2 text-foreground ${c.className ?? ""}`}>
                       {c.render ? c.render(r) : pathAt(r, c.key)}

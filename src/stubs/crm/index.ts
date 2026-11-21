@@ -1,4 +1,6 @@
-import { json, serve } from "../shared.ts";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import { json, listResponse, readJsonObject, serve } from "../shared.ts";
 
 // In-memory CRM stub. Exposes:
 //   GET  /customers                 → { items: [...] }
@@ -29,24 +31,30 @@ const customers = new Map<string, Customer>();
 const orders = new Map<string, Order>();
 
 // Seed with a few customers so the nightly flow has something to extract.
-customers.set("c-1001", { id: "c-1001", email: "ada@example.com", fullName: "Ada Lovelace", status: "A", version: "1" });
-customers.set("c-1002", { id: "c-1002", email: "alan@example.com", fullName: "Alan Turing", status: "A", version: "1" });
-customers.set("c-1003", { id: "c-1003", email: "grace@example.com", fullName: "Grace Hopper", status: "I", version: "1" });
+function seed(): void {
+  customers.clear();
+  orders.clear();
+  customers.set("c-1001", { id: "c-1001", email: "ada@example.com", fullName: "Ada Lovelace", status: "A", version: "1" });
+  customers.set("c-1002", { id: "c-1002", email: "alan@example.com", fullName: "Alan Turing", status: "A", version: "1" });
+  customers.set("c-1003", { id: "c-1003", email: "grace@example.com", fullName: "Grace Hopper", status: "I", version: "1" });
+}
+seed();
 
 const PORT = Number(process.env.IMP_STUB_PORT ?? 28602);
 
 serve({
   port: PORT,
   name: process.env.IMP_STUB_NAME ?? "CRM",
+  onReset: seed,
   routes: [
     {
       method: "GET", match: (p) => p === "/customers",
-      handler: () => json({ items: Array.from(customers.values()) }),
+      handler: (_req, url) => listResponse(Array.from(customers.values()), url),
     },
     {
       method: "POST", match: (p) => p === "/customers/upsert",
       handler: async (req) => {
-        const body = (await req.json()) as Record<string, unknown>;
+        const body = await readJsonObject(req);
         const id = String(body.id ?? body.externalId ?? body.email ?? "");
         if (!id) return json({ error: "missing id" }, { status: 400 });
         const cur = customers.get(id) ?? {
@@ -64,12 +72,12 @@ serve({
     },
     {
       method: "GET", match: (p) => p === "/orders",
-      handler: () => json({ items: Array.from(orders.values()) }),
+      handler: (_req, url) => listResponse(Array.from(orders.values()), url),
     },
     {
       method: "POST", match: (p) => p === "/orders/upsert",
       handler: async (req) => {
-        const body = (await req.json()) as Record<string, unknown>;
+        const body = await readJsonObject(req);
         const id = String(body.id ?? body.externalId ?? "");
         if (!id) return json({ error: "missing id" }, { status: 400 });
         const cur = orders.get(id) ?? { id, customerId: "", total: 0, currency: "USD", status: "open", version: "0" };

@@ -1,0 +1,13 @@
+[Unit]
+Description=IMP pod (Integration Management Platform)
+
+[Pod]
+PodName=imp-pod
+Label=io.imp.project=imp
+# Only the app's own ports are published, and only on loopback.
+# MariaDB (3306) and the stub services (28602/28603) stay pod-internal.
+PublishPort=127.0.0.1:28600:28600
+PublishPort=127.0.0.1:28601:28601
+
+[Install]
+WantedBy=default.target

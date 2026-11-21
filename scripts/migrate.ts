@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import mysql from "mysql2/promise";
@@ -19,44 +21,72 @@ async function appliedSet(conn: mysql.Connection): Promise<Set<string>> {
   return new Set(rows.map((r) => String(r.name)));
 }
 
-function splitStatements(sql: string): string[] {
-  // Naïve splitter that respects single-line `--` comments and quoted strings.
+// Statement splitter. Handles `-- ` / `#` line comments, `/* */` block
+// comments, and '…' "…" `…` quoted text including backslash escapes and
+// doubled-quote escapes ('it''s'). No DELIMITER / stored-program support —
+// migrations must not define procedures or triggers.
+export function splitStatements(sql: string): string[] {
   const out: string[] = [];
   let buf = "";
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
+  let quote: "'" | '"' | "`" | null = null;
   for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
+    const c = sql[i]!;
     const next = sql[i + 1];
-    if (!inSingle && !inDouble && !inBacktick && c === "-" && next === "-") {
+    if (quote) {
+      buf += c;
+      if (c === "\\" && quote !== "`" && i + 1 < sql.length) {
+        buf += sql[++i];
+        continue;
+      }
+      if (c === quote) {
+        if (next === quote) { buf += next; i++; continue; } // doubled-quote escape
+        quote = null;
+      }
+      continue;
+    }
+    if ((c === "-" && next === "-" && (sql[i + 2] === undefined || /\s/.test(sql[i + 2]!))) || c === "#") {
       while (i < sql.length && sql[i] !== "\n") i++;
       buf += "\n";
       continue;
     }
-    if (!inDouble && !inBacktick && c === "'") inSingle = !inSingle;
-    else if (!inSingle && !inBacktick && c === '"') inDouble = !inDouble;
-    else if (!inSingle && !inDouble && c === "`") inBacktick = !inBacktick;
-    if (!inSingle && !inDouble && !inBacktick && c === ";") {
+    if (c === "/" && next === "*") {
+      const close = sql.indexOf("*/", i + 2);
+      i = close === -1 ? sql.length : close + 1;
+      buf += " ";
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") {
+      quote = c;
+      buf += c;
+      continue;
+    }
+    if (c === ";") {
       const stmt = buf.trim();
       if (stmt.length > 0) out.push(stmt);
       buf = "";
-    } else {
-      buf += c;
+      continue;
     }
+    buf += c;
   }
+  if (quote) throw new Error(`unterminated ${quote} quote in migration`);
   const tail = buf.trim();
   if (tail.length > 0) out.push(tail);
   return out;
+}
+
+function requiredEnv(name: string): string {
+  const v = process.env[name];
+  if (v == null || v === "") throw new Error(`missing required environment variable ${name}`);
+  return v;
 }
 
 async function main(): Promise<void> {
   const conn = await mysql.createConnection({
     host: process.env.IMP_DB_HOST ?? "localhost",
     port: Number(process.env.IMP_DB_PORT ?? 3306),
-    user: process.env.IMP_DB_USER ?? "imp",
-    password: process.env.IMP_DB_PASSWORD ?? "",
-    database: process.env.IMP_DB_NAME ?? "imp",
+    user: requiredEnv("IMP_DB_USER"),
+    password: requiredEnv("IMP_DB_PASSWORD"),
+    database: requiredEnv("IMP_DB_NAME"),
     multipleStatements: false,
     timezone: "Z",
   });
@@ -73,6 +103,10 @@ async function main(): Promise<void> {
     console.log(`[migrate] apply ${file}`);
     const sql = await readFile(join(MIGRATIONS_DIR, file), "utf8");
     const stmts = splitStatements(sql);
+    // MariaDB DDL is non-transactional: every CREATE/ALTER commits implicitly,
+    // so a failed migration cannot be rolled back. On failure we record
+    // nothing in schema_migrations and exit non-zero; fix the cause (and any
+    // partially applied statements) before re-running.
     for (const stmt of stmts) {
       try {
         await conn.query(stmt);
@@ -82,13 +116,13 @@ async function main(): Promise<void> {
         process.exit(1);
       }
     }
-    await conn.query("INSERT INTO schema_migrations (name) VALUES (?)", [file]);
+    await conn.query("INSERT INTO schema_migrations (name, applied_at_UTC) VALUES (?, UTC_TIMESTAMP(6))", [file]);
     console.log(`[migrate] ok ${file}`);
   }
   await conn.end();
 }
 
-main().catch((err) => {
+if (import.meta.main) main().catch((err) => {
   console.error("[migrate] fatal", err);
   process.exit(1);
 });

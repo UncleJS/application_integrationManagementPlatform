@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api.ts";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, errorMessage, isAbortError } from "../api.ts";
 import { invalidateFk } from "../fk.ts";
 import { endpointFields } from "../endpointFields.ts";
 import { rowToFormValues } from "../rowMap.ts";
@@ -41,15 +43,27 @@ export function EndpointsRowPanel({
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
-  const listUrl = `/api/v1/systems/${system.id}/endpoints`;
+  // Endpoints per system are a short list; fetch up to the API max.
+  const listUrl = `/api/v1/systems/${system.id}/endpoints?limit=1000`;
+  const acRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    acRef.current?.abort();
+    const ac = new AbortController();
+    acRef.current = ac;
     setErr(null);
-    try { setRows(await api.get<EndpointRow[]>(listUrl)); }
-    catch (e) { setErr((e as Error).message); }
+    try {
+      const r = await api.get<EndpointRow[]>(listUrl, { signal: ac.signal });
+      if (!ac.signal.aborted) { setRows(r); setErr(null); }
+    }
+    catch (e) { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); }
   }, [listUrl]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setRows(null);
+    load();
+    return () => { acRef.current?.abort(); };
+  }, [load]);
 
   const active = useMemo(() => (rows ?? []).filter((r) => r.archived_at_UTC == null), [rows]);
 
@@ -69,7 +83,7 @@ export function EndpointsRowPanel({
   return (
     <div className="flex items-center justify-between gap-2 text-sm text-foreground">
       <div className="flex items-baseline gap-2">
-        <span className="text-foreground/80">└─</span>
+        <span aria-hidden="true" className="text-foreground/80">└─</span>
         <span className="text-foreground">{summary}</span>
         {err && <span className="text-danger">— {err}</span>}
       </div>
@@ -78,6 +92,7 @@ export function EndpointsRowPanel({
       </Button>
       <Modal
         open={open}
+        label={`Endpoints for ${system.name ?? system.stable_id ?? "system"}`}
         onClose={() => setOpen(false)}
         title={
           <div className="flex items-center gap-2">
@@ -112,14 +127,14 @@ function EndpointsManageBody({
 
   async function onArchive(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`/api/v1/endpoints/${id}/archive`); await onReload(); }
-    catch (e) { setErr((e as Error).message); }
+    try { await api.post(`/api/v1/endpoints/${id}/archive`); if (editing?.id === id) setEditing(null); await onReload(); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
   async function onRestore(id: number) {
     setBusy(id); setErr(null);
     try { await api.post(`/api/v1/endpoints/${id}/restore`); await onReload(); }
-    catch (e) { setErr((e as Error).message); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
 
@@ -212,6 +227,7 @@ function EndpointsManageBody({
           </CardHeader>
           <CardBody>
             <EntityForm
+              key={editing.id}
               fields={endpointFields}
               initial={rowToFormValues(editing, endpointFields)}
               submitLabel="Save changes"
@@ -228,7 +244,9 @@ function EndpointsManageBody({
       <EntityTable
         rows={visibleRows}
         columns={[...columns, actionColumn]}
-        onRow={(r) => { if (r.archived_at_UTC == null) { setEditing(r); setCreating(false); } }}
+        onRow={(r) => { setEditing(r); setCreating(false); }}
+        canOpen={(r) => r.archived_at_UTC == null}
+        rowLabel={() => "Open to edit"}
         emptyText={showArchived ? "No endpoints." : "No active endpoints. Click 'New endpoint' to add one."}
       />
     </div>

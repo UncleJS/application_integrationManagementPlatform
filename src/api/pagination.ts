@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { type TSchema, t } from "elysia";
 
 // Build a t.Union of t.Literal for a readonly string-tuple enum. Lets the
@@ -8,9 +10,21 @@ export function literalUnion<T extends readonly string[]>(values: T) {
 }
 
 
-// Shared limit/offset pagination. Every list endpoint that can grow unbounded
-// goes through this so a single tenant with >1k rows of one type can still
-// scroll, and clients can pick the page size they want up to MAX_LIMIT.
+// Numeric path params. t.Numeric() coerces "12" -> 12 and rejects "abc" with a
+// 422 validation error instead of letting NaN reach SQL.
+export const idParams = t.Object({ id: t.Numeric() });
+export const projectIdParams = t.Object({ projectId: t.Numeric() });
+export function numericParams<K extends string>(...keys: K[]) {
+  const shape: Record<string, ReturnType<typeof t.Numeric>> = {};
+  for (const k of keys) shape[k] = t.Numeric();
+  return t.Object(shape as Record<K, ReturnType<typeof t.Numeric>>);
+}
+
+// Shared limit/offset pagination. Every list endpoint goes through this.
+// Default page 100, max 1000. Callers must pair it with a stable ORDER BY
+// (`<ts> DESC, id DESC`) — never LIMIT without ORDER BY.
+export const DEFAULT_LIMIT = 100;
+export const MAX_LIMIT = 1000;
 
 export const paginationQuery = t.Object({
   limit: t.Optional(t.String()),
@@ -21,7 +35,7 @@ export interface PageParams { limit: number; offset: number }
 
 export function parsePagination(
   q: { limit?: string; offset?: string } | undefined,
-  defaults: { default: number; max: number } = { default: 1000, max: 5000 },
+  defaults: { default: number; max: number } = { default: DEFAULT_LIMIT, max: MAX_LIMIT },
 ): PageParams {
   const rawLimit = q?.limit != null ? Number(q.limit) : defaults.default;
   const rawOffset = q?.offset != null ? Number(q.offset) : 0;

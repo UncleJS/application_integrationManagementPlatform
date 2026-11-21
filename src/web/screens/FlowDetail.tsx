@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from "react";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api } from "../api.ts";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
+import { api, errorMessage, isAbortError, withPage } from "../api.ts";
+import { usePagedList, PAGE_LIMIT } from "../usePagedList.ts";
+import { Pager } from "../components/Pager.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable } from "../components/EntityTable.tsx";
 import type { PreflightReport, PreflightConnectionReport } from "../../engine/preflight.ts";
 
@@ -16,7 +20,8 @@ interface FlowRow {
 
 interface FlowRunRow {
   id: number;
-  status: "succeeded" | "partial" | "failed" | "running" | "queued" | string;
+  job_id?: number;
+  status: "succeeded" | "partial" | "failed" | "running" | "queued" | "cancelled" | string;
   trigger_source?: string;
   records_total?: number;
   records_succeeded?: number;
@@ -27,54 +32,99 @@ interface FlowRunRow {
   [k: string]: unknown;
 }
 
+const POLL_INTERVAL_MS = 2000;
+const POLL_TIMEOUT_MS = 60000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const isActive = (status: string) => status === "running" || status === "queued";
+
 export function FlowDetail(): JSX.Element {
-  const { projectId, flowId } = useParams();
+  const { flowId } = useParams();
+  const envId = useId();
   const [flow, setFlow] = useState<FlowRow | null>(null);
-  const [runs, setRuns] = useState<FlowRunRow[]>([]);
+  const [flowErr, setFlowErr] = useState<string | null>(null);
+  const runsUrl = flowId ? `/api/v1/flows/${flowId}/runs` : null;
+  const runs = usePagedList<FlowRunRow>(runsUrl);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
   const [env, setEnv] = useState("DEV");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Bumped whenever the flow changes or the screen unmounts; a running poll
+  // loop stops as soon as its token is stale.
+  const pollToken = useRef(0);
 
-  async function load() {
-    setErr(null);
-    try {
-      setFlow(await api.get<FlowRow>(`/api/v1/flows/${flowId}`));
-      setRuns(await api.get<FlowRunRow[]>(`/api/v1/flows/${flowId}/runs`));
-    } catch (e) { setErr((e as Error).message); }
-  }
-  useEffect(() => { load(); }, [flowId]);
+  useEffect(() => {
+    const ac = new AbortController();
+    const token = ++pollToken.current;
+    setFlow(null); setFlowErr(null); setErr(null); setNotice(null); setPreflight(null); setBusy(null);
+    api.get<FlowRow>(`/api/v1/flows/${flowId}`, { signal: ac.signal })
+      .then((f) => { if (!ac.signal.aborted) { setFlow(f); setFlowErr(null); } })
+      .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setFlowErr(errorMessage(e)); });
+    return () => { ac.abort(); if (pollToken.current === token) pollToken.current++; };
+  }, [flowId]);
 
   async function runNow() {
-    setBusy("run"); setErr(null);
+    if (!runsUrl) return;
+    const token = ++pollToken.current;
+    const live = () => pollToken.current === token;
+    setBusy("run"); setErr(null); setNotice(null);
     try {
-      const out = await api.post<{ jobId: number; run: FlowRunRow }>(`/api/v1/flows/${flowId}/run?env=${encodeURIComponent(env)}&inline=true`);
-      setRuns([out.run, ...runs]);
-    } catch (e) { setErr((e as Error).message); }
-    finally { setBusy(null); }
+      const out = await api.post<{ jobId: number; queued?: boolean; run?: FlowRunRow }>(
+        `/api/v1/flows/${flowId}/run?env=${encodeURIComponent(env)}`,
+      );
+      if (!live()) return;
+      runs.setOffset(0);
+      if (out.run) { runs.reload(); setNotice(`Run #${out.run.id} finished: ${out.run.status}.`); return; }
+      setNotice(`Queued job #${out.jobId}; waiting for the worker to pick it up…`);
+      const deadline = Date.now() + POLL_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        await sleep(POLL_INTERVAL_MS);
+        if (!live()) return;
+        let latest: FlowRunRow[];
+        try { latest = await api.get<FlowRunRow[]>(withPage(runsUrl, PAGE_LIMIT, 0)); }
+        catch (e) { if (live()) setErr(errorMessage(e)); return; }
+        if (!live()) return;
+        runs.setRows(latest);
+        const mine = latest.find((r) => r.job_id === out.jobId);
+        if (mine && !isActive(mine.status)) {
+          setNotice(`Run #${mine.id} (job #${out.jobId}) finished: ${mine.status}.`);
+          return;
+        }
+        if (mine) setNotice(`Run #${mine.id} (job #${out.jobId}) is ${mine.status}…`);
+      }
+      if (live()) setNotice(`Job #${out.jobId} is still queued or running after ${POLL_TIMEOUT_MS / 1000}s. Refresh later to see the result.`);
+    } catch (e) { if (live()) setErr(errorMessage(e)); }
+    finally { if (live()) setBusy(null); }
   }
   async function runPreflight() {
+    const token = pollToken.current;
     setBusy("preflight"); setErr(null);
-    try { setPreflight(await api.post<PreflightReport>(`/api/v1/flows/${flowId}/preflight?env=${encodeURIComponent(env)}`)); }
-    catch (e) { setErr((e as Error).message); }
-    finally { setBusy(null); }
+    try {
+      const r = await api.post<PreflightReport>(`/api/v1/flows/${flowId}/preflight?env=${encodeURIComponent(env)}`);
+      if (pollToken.current === token) setPreflight(r);
+    }
+    catch (e) { if (pollToken.current === token) setErr(errorMessage(e)); }
+    finally { if (pollToken.current === token) setBusy(null); }
   }
 
-  if (!flow) return <div className="text-foreground">Loading…</div>;
+  if (flowErr) return <ErrorBox>{flowErr}</ErrorBox>;
+  if (!flow) return <Loading />;
   return (
     <div className="space-y-3">
       <ScreenHeader title={`${flow.stable_id} ${flow.name}`} subtitle={`trigger=${flow.trigger_type}${flow.trigger_cron ? ` cron=${flow.trigger_cron}` : ""}`}
         actions={(
           <div className="flex items-center gap-2">
-            <select className="rounded-md border border-border bg-elevated px-2 py-1 text-sm text-foreground"
+            <label htmlFor={envId} className="text-sm text-foreground">Environment</label>
+            <select id={envId} className="rounded-md border border-border bg-elevated px-2 py-1 text-sm text-foreground"
               value={env} onChange={(e) => setEnv(e.target.value)}>
               {["DEV","TEST","STG","PROD"].map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
-            <Button variant="secondary" onClick={runPreflight} disabled={busy != null}>Preflight</Button>
-            <Button onClick={runNow} disabled={busy != null}>Run now</Button>
+            <Button variant="secondary" onClick={runPreflight} disabled={busy != null}>{busy === "preflight" ? "Checking…" : "Preflight"}</Button>
+            <Button onClick={runNow} disabled={busy != null}>{busy === "run" ? "Running…" : "Run now"}</Button>
           </div>
         )} />
       {err && <ErrorBox>{err}</ErrorBox>}
+      {notice && <Notice>{notice}</Notice>}
       {preflight && (
         <Card>
           <CardHeader>
@@ -120,9 +170,11 @@ export function FlowDetail(): JSX.Element {
       )}
       <Card>
         <CardHeader>Recent runs</CardHeader>
-        <CardBody>
+        <CardBody className="space-y-3">
+          {runs.err && <ErrorBox>{runs.err}</ErrorBox>}
+          {runs.rows == null ? (runs.err ? null : <Loading />) : (
           <EntityTable
-            rows={runs}
+            rows={runs.rows}
             columns={[
               { key: "id", label: "Run", className: "tabnum" },
               { key: "status", label: "Status", render: (r) => (
@@ -133,12 +185,14 @@ export function FlowDetail(): JSX.Element {
               { key: "records_succeeded", label: "OK", className: "tabnum" },
               { key: "records_failed", label: "Fail", className: "tabnum" },
               { key: "records_skipped", label: "Skip", className: "tabnum" },
-              { key: "started_at_UTC", label: "Started" },
-              { key: "finished_at_UTC", label: "Finished" },
+              { key: "started_at_UTC", label: "Started", className: "tabnum" },
+              { key: "finished_at_UTC", label: "Finished", className: "tabnum" },
             ]}
             showArchived={false}
             emptyText="No runs yet for this flow."
           />
+          )}
+          <Pager offset={runs.offset} limit={runs.limit} count={runs.rows?.length ?? 0} loading={runs.loading} onChange={runs.setOffset} />
         </CardBody>
       </Card>
     </div>

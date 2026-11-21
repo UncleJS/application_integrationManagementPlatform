@@ -1,4 +1,6 @@
-import { json, serve } from "../shared.ts";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import { json, listResponse, readJsonObject, serve } from "../shared.ts";
 
 // In-memory Billing stub. Mirrors the CRM API surface so the engine can use the
 // same REST connector for both sides.
@@ -27,12 +29,13 @@ const PORT = Number(process.env.IMP_STUB_PORT ?? 28603);
 serve({
   port: PORT,
   name: process.env.IMP_STUB_NAME ?? "Billing",
+  onReset: () => { customers.clear(); orders.clear(); },
   routes: [
-    { method: "GET", match: (p) => p === "/customers", handler: () => json({ items: Array.from(customers.values()) }) },
+    { method: "GET", match: (p) => p === "/customers", handler: (_req, url) => listResponse(Array.from(customers.values()), url) },
     {
       method: "POST", match: (p) => p === "/customers/upsert",
       handler: async (req) => {
-        const body = (await req.json()) as Record<string, unknown>;
+        const body = await readJsonObject(req);
         const id = String(body.id ?? body.externalId ?? body.email ?? "");
         if (!id) return json({ error: "missing id" }, { status: 400 });
         // Billing enforces a stricter business rule: emails must contain '@'.
@@ -44,11 +47,11 @@ serve({
         return json({ id: next.id, version: next.version });
       },
     },
-    { method: "GET", match: (p) => p === "/orders", handler: () => json({ items: Array.from(orders.values()) }) },
+    { method: "GET", match: (p) => p === "/orders", handler: (_req, url) => listResponse(Array.from(orders.values()), url) },
     {
       method: "POST", match: (p) => p === "/orders/upsert",
       handler: async (req) => {
-        const body = (await req.json()) as Record<string, unknown>;
+        const body = await readJsonObject(req);
         const id = String(body.id ?? body.externalId ?? "");
         if (!id) return json({ error: "missing id" }, { status: 400 });
         const cur = orders.get(id) ?? { id, customerId: "", total: 0, currency: "USD", status: "open", version: "0" };

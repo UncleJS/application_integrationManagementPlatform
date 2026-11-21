@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import React, { useEffect, useState } from "react";
 import { NavLink, Outlet, useParams } from "react-router-dom";
-import { api } from "../api.ts";
+import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
+import { ErrorBox } from "../components/ui.tsx";
 
 // Order mirrors the "Visual Map — how the IDs connect" diagram: Systems →
 // Mappings → Flows is the core flow, followed by supporting infra, supporting
@@ -23,21 +26,44 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "validate", label: "Validate" },
   { to: "dead-letter", label: "Dead-letter" },
   { to: "audit", label: "Audit" },
+  { to: "members", label: "Members" },
 ];
 
 export function ProjectShell(): JSX.Element {
   const { projectId } = useParams();
   const [project, setProject] = useState<any | null>(null);
-  useEffect(() => { api.get<any>(`/api/v1/projects/${projectId}`).then(setProject).catch(() => {}); }, [projectId]);
+  const [err, setErr] = useState<{ status?: number; message: string } | null>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    setProject(null); setErr(null);
+    api.get<any>(`/api/v1/projects/${projectId}`, { signal: ac.signal })
+      .then((p) => { if (!ac.signal.aborted) setProject(p); })
+      .catch((e) => {
+        if (ac.signal.aborted || isAbortError(e)) return;
+        setErr({ status: statusOf(e), message: errorMessage(e) });
+      });
+    return () => ac.abort();
+  }, [projectId]);
+
+  if (err?.status === 404) {
+    return (
+      <div className="space-y-3">
+        <NavLink to="/projects" className="text-sm text-foreground underline">← Projects</NavLink>
+        <ErrorBox>Project not found, or you are not a member of it.</ErrorBox>
+      </div>
+    );
+  }
 
   return (
     <div>
       <div className="mb-2 flex items-center gap-2 text-sm text-foreground">
         <NavLink to="/projects" className="underline">← Projects</NavLink>
         {project && <span className="rounded bg-elevated px-2 py-0.5 tabnum">{project.stable_id}</span>}
-        <span className="font-semibold">{project?.name ?? "…"}</span>
+        <span className="font-semibold">{project?.name ?? (err ? "" : "…")}</span>
+        {project?.archived_at_UTC != null && project && <span className="rounded bg-elevated px-2 py-0.5 italic">archived</span>}
       </div>
-      <nav className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2 text-sm">
+      {err && <div className="mb-3"><ErrorBox>Could not load project: {err.message}</ErrorBox></div>}
+      <nav aria-label="Project sections" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2 text-sm">
         {ORDERED_TABS.map((t) => (
           <NavLink end={t.end} key={t.to} to={t.to}
             className={({ isActive }) =>

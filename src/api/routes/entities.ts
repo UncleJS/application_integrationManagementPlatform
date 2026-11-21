@@ -1,9 +1,24 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { Elysia, t } from "elysia";
 import { crudRoutes } from "../crud.ts";
+import { issueProjectScopedStableId } from "../../repo/ids.ts";
+import { ValidationError } from "../../shared/errors.ts";
 
 // Generic CRUD for entities that don't need special stable-id issuance.
 // Adding a new sub-entity to the platform is, by design, just a new entry here
 // — no per-entity code, the schema descriptor is everything.
+
+// credential_location.env_var_name may only name IMP_SYS_* variables; the
+// engine refuses to read anything else (so no route can exfiltrate e.g.
+// IMP_DB_PASSWORD through an outbound request).
+export const CREDENTIAL_ENV_VAR_RE = /^IMP_SYS_[A-Z0-9_]+$/;
+function validateCredential(body: Record<string, unknown>): void {
+  const v = body.envVarName;
+  if (v != null && !CREDENTIAL_ENV_VAR_RE.test(String(v))) {
+    throw new ValidationError("envVarName must match ^IMP_SYS_[A-Z0-9_]+$", { field: "envVarName" });
+  }
+}
 
 const peopleBody = t.Object({
   fullName: t.String({ minLength: 1, maxLength: 255 }),
@@ -16,14 +31,14 @@ const peopleBody = t.Object({
 });
 
 const projectPersonBody = t.Object({
-  personId: t.Number(),
+  personId: t.Integer({ minimum: 1 }),
   role: t.String({ minLength: 1, maxLength: 64 }),
   notes: t.Optional(t.String()),
 });
 
 const credentialBody = t.Object({
-  connectionId: t.Optional(t.Number()),
-  endpointId: t.Optional(t.Number()),
+  connectionId: t.Optional(t.Integer({ minimum: 1 })),
+  endpointId: t.Optional(t.Integer({ minimum: 1 })),
   secretType: t.String({ minLength: 1, maxLength: 64 }),
   storeLocation: t.String({ minLength: 1, maxLength: 255 }),
   envVarName: t.Optional(t.String({ maxLength: 255 })),
@@ -33,7 +48,7 @@ const credentialBody = t.Object({
 
 const sorBody = t.Object({
   entity: t.String({ minLength: 1, maxLength: 128 }),
-  systemId: t.Number(),
+  systemId: t.Integer({ minimum: 1 }),
   conflictPolicy: t.Optional(t.Union([
     t.Literal("source_wins"), t.Literal("target_wins"), t.Literal("last_write_wins"),
     t.Literal("field_merge"), t.Literal("manual_queue"),
@@ -49,31 +64,28 @@ const pathBody = t.Object({
 });
 
 const errorHandlingBody = t.Object({
-  retryMax: t.Optional(t.Number()),
+  retryMax: t.Optional(t.Integer({ minimum: 0 })),
   retryBackoff: t.Optional(t.Union([t.Literal("fixed"), t.Literal("linear"), t.Literal("exponential")])),
-  retryBaseMs: t.Optional(t.Number()),
+  retryBaseMs: t.Optional(t.Integer({ minimum: 0 })),
   partialFailure: t.Optional(t.Union([t.Literal("continue"), t.Literal("halt"), t.Literal("rollback")])),
   deadLetterEnabled: t.Optional(t.Boolean()),
-  alertThreshold: t.Optional(t.Number()),
+  alertThreshold: t.Optional(t.Integer({ minimum: 0 })),
   notificationTarget: t.Optional(t.String({ maxLength: 255 })),
   notes: t.Optional(t.String()),
 });
 
 const frBody = t.Object({
-  stableId: t.Optional(t.String({ maxLength: 32 })),
   statement: t.String({ minLength: 1 }),
   priority: t.Optional(t.Union([t.Literal("must"), t.Literal("should"), t.Literal("could"), t.Literal("wont")])),
   acceptance: t.Optional(t.String()),
   notes: t.Optional(t.String()),
 });
 const nfrBody = t.Object({
-  stableId: t.Optional(t.String({ maxLength: 32 })),
   category: t.String({ minLength: 1, maxLength: 64 }),
   target: t.String({ minLength: 1 }),
   notes: t.Optional(t.String()),
 });
 const brBody = t.Object({
-  stableId: t.Optional(t.String({ maxLength: 32 })),
   rule: t.String({ minLength: 1 }),
   appliesTo: t.Optional(t.String({ maxLength: 255 })),
   conflictPolicy: t.Optional(t.Union([
@@ -91,7 +103,7 @@ const glossaryBody = t.Object({ term: t.String({ minLength: 1, maxLength: 255 })
 const envBody = t.Object({
   code: t.String({ minLength: 1, maxLength: 16 }),
   name: t.String({ minLength: 1, maxLength: 64 }),
-  ordinal: t.Optional(t.Number()),
+  ordinal: t.Optional(t.Integer({ minimum: 0 })),
   notes: t.Optional(t.String()),
 });
 
@@ -106,17 +118,21 @@ export const entityRoutes = new Elysia({ name: "entities" })
     basePath: "/projects/:projectId/project-people", parentParam: "projectId", parentColumn: "project_id",
     table: "project_person", entityType: "project_person", bodySchema: projectPersonBody,
     cols: { personId: "person_id", role: "role", notes: "notes" }, tags: ["people"],
+    fkChecks: { personId: "person" },
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/credential-locations", parentParam: "projectId", parentColumn: "project_id",
     table: "credential_location", entityType: "credential_location", bodySchema: credentialBody,
     cols: { connectionId: "connection_id", endpointId: "endpoint_id", secretType: "secret_type", storeLocation: "store_location", envVarName: "env_var_name", rotationCadence: "rotation_cadence", notes: "notes" },
+    fkChecks: { connectionId: "connection", endpointId: "endpoint" },
+    validate: validateCredential,
     tags: ["credentials"],
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/sor-entries", parentParam: "projectId", parentColumn: "project_id",
     table: "system_of_record", entityType: "system_of_record", bodySchema: sorBody,
     cols: { entity: "entity", systemId: "system_id", conflictPolicy: "conflict_policy", notes: "notes" },
+    fkChecks: { systemId: "system" },
     tags: ["sor"],
   }))
   .use(crudRoutes({
@@ -138,19 +154,22 @@ export const entityRoutes = new Elysia({ name: "entities" })
   .use(crudRoutes({
     basePath: "/projects/:projectId/functional-reqs", parentParam: "projectId", parentColumn: "project_id",
     table: "functional_req", entityType: "functional_req", bodySchema: frBody,
-    cols: { stableId: "stable_id", statement: "statement", priority: "priority", acceptance: "acceptance", notes: "notes" },
+    beforeCreate: async ({ conn, parentId }) => ({ stable_id: await issueProjectScopedStableId(conn, parentId, "functional_req") }),
+    cols: { statement: "statement", priority: "priority", acceptance: "acceptance", notes: "notes" },
     tags: ["requirements"],
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/non-functional-reqs", parentParam: "projectId", parentColumn: "project_id",
     table: "non_functional_req", entityType: "non_functional_req", bodySchema: nfrBody,
-    cols: { stableId: "stable_id", category: "category", target: "target", notes: "notes" },
+    beforeCreate: async ({ conn, parentId }) => ({ stable_id: await issueProjectScopedStableId(conn, parentId, "non_functional_req") }),
+    cols: { category: "category", target: "target", notes: "notes" },
     tags: ["requirements"],
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/business-rules", parentParam: "projectId", parentColumn: "project_id",
     table: "business_rule", entityType: "business_rule", bodySchema: brBody,
-    cols: { stableId: "stable_id", rule: "rule", appliesTo: "applies_to", conflictPolicy: "conflict_policy", notes: "notes" },
+    beforeCreate: async ({ conn, parentId }) => ({ stable_id: await issueProjectScopedStableId(conn, parentId, "business_rule") }),
+    cols: { rule: "rule", appliesTo: "applies_to", conflictPolicy: "conflict_policy", notes: "notes" },
     tags: ["requirements"],
   }))
   .use(crudRoutes({

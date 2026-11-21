@@ -1,15 +1,17 @@
-# User Guide
+# IMP user guide
 
-![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
-![Runtime](https://img.shields.io/badge/runtime-Bun-black)
-![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
-![API](https://img.shields.io/badge/api-Elysia-7c3aed)
-![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
-![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC_BY--NC--SA_4.0-lightgrey.svg)](../LICENSE.md)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](../package.json)
+[![Bun](https://img.shields.io/badge/Bun-1.4.4-000000?logo=bun&logoColor=white)](https://bun.sh)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Elysia](https://img.shields.io/badge/Elysia-1.1-8B5CF6)](https://elysiajs.com)
+[![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![MariaDB](https://img.shields.io/badge/MariaDB-12.3_LTS-003545?logo=mariadb&logoColor=white)](https://mariadb.org)
+[![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-This guide walks through the IMP web UI screen-by-screen using the seeded **ACME Sync** project as the worked example. Whatever your role — project manager, integration designer, platform operator, or webhook sender — there is a section for you. If you want the conceptual model behind the screens first, read [`concepts.md`](./concepts.md); if you want the API surface for any of the actions described here, read [`api-reference.md`](./api-reference.md).
+This guide walks a project manager or integration lead through the IMP web UI, from signing in to signing off a project, using the sample **ACME Sync** project as the running example. It describes what the UI does today. Some parts of the model (RACI, field rules, flow links, overlays) can only be edited through the API for now; each section says so where it matters, and [What's not in this guide](#whats-not-in-this-guide) lists them in one place.
 
-Throughout: tab names use **bold**; field names use *italics*; UI buttons and pill labels use ` `, e.g. `Run now (DEV)` or `ready`. Stable IDs (`PROJ-NN`, `SYS-A`, `FLOW-01`, ...) appear verbatim.
+For the model behind the screens, read [concepts.md](./concepts.md) first.
 
 ## Table of Contents
 
@@ -18,11 +20,26 @@ Throughout: tab names use **bold**; field names use *italics*; UI buttons and pi
 - [2. Creating a new project](#2-creating-a-new-project)
 - [3. Tour of the project shell](#3-tour-of-the-project-shell)
 - [4. Filling in the model, tab by tab](#4-filling-in-the-model-tab-by-tab)
-- [5. Validate — the readiness check](#5-validate-the-readiness-check)
-- [6. Flows — creating and configuring](#6-flows-creating-and-configuring)
+  - [4.1 People](#41-people)
+  - [4.2 Systems](#42-systems)
+  - [4.3 Endpoints (nested under Systems)](#43-endpoints-nested-under-systems)
+  - [4.4 Connections](#44-connections)
+  - [4.5 Mappings and field rules](#45-mappings-and-field-rules)
+  - [4.6 System of record (SoR)](#46-system-of-record-sor)
+  - [4.7 Firewall rules](#47-firewall-rules)
+  - [4.8 Credentials](#48-credentials)
+  - [4.9 Path intermediaries](#49-path-intermediaries)
+  - [4.10 Requirements and business rules](#410-requirements-and-business-rules)
+  - [4.11 RACI assignments](#411-raci-assignments)
+  - [4.12 Members](#412-members)
+- [5. Validate — the readiness check](#5-validate--the-readiness-check)
+- [6. Flows — creating and configuring](#6-flows--creating-and-configuring)
 - [7. Preflight on DEV](#7-preflight-on-dev)
 - [8. Run now (DEV)](#8-run-now-dev)
 - [9. Triggering flows](#9-triggering-flows)
+  - [9.1 From the UI](#91-from-the-ui)
+  - [9.2 From a scheduled cron](#92-from-a-scheduled-cron)
+  - [9.3 From an inbound webhook](#93-from-an-inbound-webhook)
 - [10. Dead-letter](#10-dead-letter)
 - [11. Audit](#11-audit)
 - [12. Archiving and restoring entities](#12-archiving-and-restoring-entities)
@@ -32,558 +49,448 @@ Throughout: tab names use **bold**; field names use *italics*; UI buttons and pi
 
 ## 0. Before you start
 
-```sh
-git clone <your-fork>
-cd application_integrationManagementPlatform
-cp .env.example .env
-./dev.sh up        # build image, install Quadlet, start pod
-./dev.sh seed      # POST the ACME sample project through the public REST API
-```
+You need a running IMP. The setup is covered in [operations.md](./operations.md#lifecycle-scripts-reference); in short, on a host with rootless Podman and a systemd user session:
 
-Then open <http://localhost:28600>. The login defaults from `.env.example` are `admin@example.com` / `admin`. Change them in `.env` for anything beyond a throwaway demo.
+1. Copy `.env.example` to `.env` in the repo and set at least `IMP_BOOTSTRAP_ADMIN_EMAIL` and `IMP_BOOTSTRAP_ADMIN_PASSWORD`. The `IMP_SYS_*` and `IMP_WEBHOOK_SHARED_SECRET` values in the example match the bundled stub systems.
+2. Install and start:
 
-After `./dev.sh seed` completes, you'll have one project named **ACME Sync \<timestamp\>** with 3 systems, 5 endpoints, 3 connections, 3 mappings (one of them deliberately broken), 3 flows, 1 firewall rule, RACI assignments, and credential locations. Re-running `./dev.sh seed` creates a *new* project — the original one stays.
+   ```bash
+   ./scripts/install.sh
+   ./scripts/start.sh
+   ```
 
-If something doesn't look like the screenshots in your head, run `./dev.sh logs` in another terminal to see what the API + worker are doing.
+   `start.sh` prints the URLs. By default the web UI is at `http://localhost:28600` and the API (with its interactive docs at `/docs`) at `http://localhost:28601`. On first start the container runs the database migrations and creates the admin user from the two `.env` values.
+3. Optionally load the sample project:
 
-[↑ Back to top](#table-of-contents)
+   ```bash
+   ./scripts/seed.sh
+   ```
+
+   This creates a project named `ACME Sync <number>` with six people, three systems (ACME CRM, ACME Billing, ACME Notifier), their endpoints, three connections, credential locations, one firewall rule, two SoR entries, three mappings with field rules, three flows, and RACI assignments. The CRM and Billing systems point at the stub services that run in the pod.
+
+To follow the logs while you work, use `./scripts/logs.sh`. To restart after changing `.env`, use `./scripts/restart.sh`.
+
+Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH:mm:ss` (for example `2026-11-21 14:05:09`). The database stores UTC.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## 1. Sign in and the project list
 
-After login you land on **Projects** (`/projects`).
+Open the web UI. You land on **Sign in to IMP**. Enter the email and password and press **Sign in**. The page reminds you that the first admin comes from `IMP_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD`. If your session expires, any page sends you back here and returns you to where you were after signing in.
 
-- The list shows every project, including archived ones. The `Show archived` toggle at the top right hides or reveals them. The badge next to it counts archived rows.
-- Each row carries `ID` (the stable ID, `PROJ-NN`), `Name`, `Status` (`draft` / `in_review` / `approved`), `Created`, and per-row actions (Edit, Archive, Restore).
-- Clicking a project row navigates into it.
-- The **New project** button opens an inline form: *Name*, *Status*, *Problem statement*, *Desired outcome*, *Scope*, *Out of scope*. On submit, IMP assigns the next `PROJ-NN`, creates 4 environments (DEV, TEST, STG, PROD) and a default `error_handling_policy`, then navigates into the project.
+The header, on every page, shows:
 
-Project managers usually start here: a project = one integration program. Treat the *Problem statement* / *Desired outcome* / *Scope* / *Out of scope* fields as your single source of truth for that program's scope.
+- **IMP — Integration Management Platform** (links to the project list);
+- your email and your global role (`admin`, `editor` or `viewer`);
+- **API docs**, which opens the interactive API reference;
+- the theme toggle (dark by default; the button shows **Light** or **Dark** for the theme it switches to, and your choice is remembered in this browser);
+- **Logout**.
 
-[↑ Back to top](#table-of-contents)
+If the UI cannot reach the API you see "Could not reach the IMP API: …" with a **Retry** button.
+
+The **Projects** page lists the projects you can see: all projects for an admin, otherwise only the projects you are a member of. Columns are ID, Name, Status and Created. Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
+
+Each row has **Edit** (opens an inline **Edit project** card with **Save changes** and **Close**) and **Archive** / **Restore**. Archiving and restoring a project is for admins only.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## 2. Creating a new project
 
-From the **New project** form:
+You need the global role `admin` or `editor`.
 
-- *Name* must be unique among **active** projects. (You can have an archived `PROJ-01: ACME Sync` and create a new active one with the same name.)
-- *Status* defaults to `draft`. Move to `in_review` when scope is signed off internally; to `approved` when ready to validate. (When `approved`, the readiness check enforces an Accountable person on the project itself; see §13.)
-- *Problem statement*, *Desired outcome*, *Scope*, *Out of scope* — free text. Use them as your scoping doc.
+1. On **Projects**, press **New project**. An inline **New project** card opens (the button now reads **Cancel**).
+2. Fill in:
+   - **Name** (required; must be unique among active projects);
+   - **Status**: Draft or In review. Approved is listed, but a project cannot be created as approved (the API refuses it); approve it later, once it has an Accountable (see [4.11](#411-raci-assignments));
+   - **Problem statement**, **Desired outcome**, **Scope**, **Out of scope**.
+3. Press **Create**. IMP issues the next `PROJ-NN` ID, creates the DEV, TEST, STG and PROD environments and a default error-handling policy, makes you an editor of the project, and opens it.
 
-On submit, the URL becomes `/projects/<id>` and you're inside the project shell.
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 3. Tour of the project shell
 
-Inside any project you see 16 tabs in this order:
+Inside a project the top bar shows **← Projects**, the project's stable ID, its name, and an **archived** tag if it is archived. If you open a project you are not a member of (or one that does not exist), you see "Project not found, or you are not a member of it."
 
-1. **Overview** — counts of systems, flows, recent runs.
-2. **Systems** — the participating applications.
-3. **Mappings** — entity-to-entity flows.
-4. **Flows** — pipelines that run.
-5. **Connections** — network paths between endpoints.
-6. **Firewall** — tracked ACL entries.
-7. **Credentials** — env var pointers to secrets.
-8. **SoR** — system-of-record entries.
-9. **Path** — egress proxies, gateways, bastions.
-10. **People** — humans involved.
-11. **Functional reqs** — `FR-NN`.
-12. **Non-functional** — `NFR-NN`.
-13. **Business rules** — `BR-NN`.
-14. **Validate** — readiness check.
-15. **Dead-letter** — failed records.
-16. **Audit** — change log.
+The project has 17 tabs:
 
-The order reflects the "natural fill" order: define systems → describe how they map data → connect them into flows → describe the supporting infrastructure → document context → operate.
+| Tab | What it holds |
+|---|---|
+| Overview | Description and active counts |
+| Systems | Systems, each with its endpoints |
+| Mappings | Data mappings |
+| Flows | Flows, and per flow: preflight, run, recent runs |
+| Connections | Network connections between endpoints |
+| Firewall | Firewall rules |
+| Credentials | Credential locations (env var names, never values) |
+| SoR | System-of-record entries |
+| Path | Path intermediaries |
+| People | People involved in the project |
+| Functional reqs | Functional requirements (FR-NN) |
+| Non-functional | Non-functional requirements (NFR-NN) |
+| Business rules | Business rules (BR-NN) |
+| Validate | The readiness check |
+| Dead-letter | Failed records and reprocessing |
+| Audit | Every write to the project |
+| Members | Who can see and change the project |
 
-Every tab follows the same shape: a list with `Show archived` toggle and a "New \<entity\>" button; clicking a row opens an inline edit card; archive/restore are per-row actions. The mental model is the same everywhere; you only need to learn the *fields*.
+**Overview** shows the project name, ID and status, a **Description** card (problem, desired outcome, scope, out of scope, created, updated) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
 
-[↑ Back to top](#table-of-contents)
+Most data tabs share one layout:
+
+- a header with the tab title and its API path;
+- **Show archived** (off by default; a badge counts archived rows on the current page);
+- **New**, which opens an inline create card with a **Create** button (the button reads **Cancel** while open);
+- a table; click a row (or **Edit**) to open an inline edit card showing the stable ID and `#id`, with **Save changes** and **Close**;
+- **Archive** / **Restore** on each row. Nothing is ever deleted;
+- **Prev** / **Next** when there are more than 100 rows.
+
+Fields marked `*` are required. Viewers can open every tab, but saving answers with a permission error.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## 4. Filling in the model, tab by tab
 
-The walkthrough below uses ACME values — what `./dev.sh seed` already populated. Open ACME in one window and follow along.
+A practical order is: People, Systems and their Endpoints, Connections, SoR, Mappings, then Credentials, Firewall, Path, and the requirements tabs. Flows come last (section 6). The Validate tab tells you what is still missing at any point.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.1 People
 
-The ACME seed populates 6 people:
+The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are project data; they do not sign in (for sign-in access, see [4.12 Members](#412-members)).
 
-| Name | Role | Org |
-|---|---|---|
-| Ada Sponsor | sponsor | ACME |
-| Bob Lead | lead_engineer | ACME |
-| Cara CRM SME | system_sme | ACME |
-| Dan Billing SME | system_sme | ACME |
-| Eve Net Eng | firewall_engineer | ACME |
-| Frank Sec | security_approver | ACME |
+Columns: #, Name, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
 
-Required field is *Full name*. Optional: *Email*, *Phone*, *Channel* (Slack/Teams handle), *Org*, *Department*, *Notes*. Use *Notes* for "their area of knowledge" — e.g. "Owns the CRM side" — so SMEs are searchable later.
+In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing SME, Eve Net Eng and Frank Sec. Their project roles, per-system and per-connection responsibilities are attached through the API (`/project-people`, `/systems/:id/people`, `/connections/:id/people`); the UI does not edit those links yet.
 
-PII redaction is in-place via the `redacted_at_UTC` column (set with SQL — see [`operations.md`](./operations.md#pii-redaction)). Archive vs redact: archive hides the row; redact also overwrites the personal fields. Either way the row stays so RACI and audit history don't break.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.2 Systems
 
-Three ACME systems:
+The **Systems** tab lists the applications taking part. Columns: ID (`SYS-A`, `SYS-B`, …), Name, Role, Vendor, Auth, Base URL, Created.
 
-- **ACME CRM** (`SYS-A`) — source, SaaS, API key auth, base URL `http://localhost:28602`, SoR for `Customer`
-- **ACME Billing** (`SYS-B`) — target, SaaS, API key auth, base URL `http://localhost:28603`, SoR for `Invoice`
-- **ACME Notifier** (`SYS-C`) — target, base URL `http://nonexistent.acme.test` (deliberately unreachable, to demonstrate dead-letter)
+Form fields: **Name** (required), Role (source / target / both), Vendor, Product, Version, Hosting, Auth method, Base URL, API doc URL, Sandbox available, **System-of-record for**, Notes.
 
-The form fields are:
+**System-of-record for** is read-only. It lists the [SoR entries](#46-system-of-record-sor) that point at this system ("Derived from SoR entries that point at this system."). On a new system it says "Save the system first to link SoR entries."
 
-- *Name* (required)
-- *Role*: `source`, `target`, or `both`
-- *Vendor*, *Product*, *Version* (free text)
-- *Hosting*: `saas` / `on_prem` / `private_cloud` / `hybrid`
-- *Auth method*: `api_key` / `oauth2` / `basic` / `mtls` / `saml` / `token` / `none`
-- *Base URL*, *API doc URL*
-- *Rate limit notes* (free text)
-- *Sandbox available* (checkbox)
-- *SoR for* (free text, comma list) — documentary; the formal SoR entries live in the **SoR** tab
-- *Notes*
+The readiness check warns when a system has no Base URL or no Auth method, and blocks a project with fewer than two active systems. ACME Sync has ACME CRM (source), ACME Billing (target) and ACME Notifier (target; its base URL is deliberately unreachable).
 
-The system's stable ID is auto-issued (`SYS-A`, then `SYS-B`, ..., wrapping `SYS-Z` → `SYS-AA`). You can't change it after creation.
-
-The readiness check requires **≥2 active systems** before any flow can run. With only one system there's no integration to do.
-
-Expanding a system row reveals an endpoint panel — see §4.3.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.3 Endpoints (nested under Systems)
 
-Endpoints aren't a top-level tab; they're managed inside their parent system's expanded row. The dotted stable ID format is `<system>.E<local seq>`, e.g. `SYS-A.E1`.
+Endpoints belong to a system. On the Systems tab, press **Manage endpoints** on a system's row. A dialog **Endpoints for &lt;system&gt;** opens with the usual list, **New endpoint**, Edit and Archive / Restore.
 
-ACME's endpoints:
+Columns: ID (`SYS-A.E1`, `SYS-A.E2`, …), Name, Mechanism, Path / resource, Created.
 
-- `SYS-A.E1` — *List customers* — `rest GET /customers`, no pagination, no delta
-- `SYS-A.E2` — *Order webhook in* — `webhook SUBSCRIBE /webhooks/orders`, `idempotency_key_jsonpath = $.id`
-- `SYS-B.E1` — *Upsert customer* — `rest POST /customers`
-- `SYS-B.E2` — *Upsert order* — `rest POST /orders`
-- `SYS-C.E1` — *Notify order* — `rest POST /orders` (broken)
-- `SYS-A.E3` — *Upsert order* (the order webhook flow's target endpoint on CRM)
+Form fields: **Name** (required), Purpose, **Mechanism** (required: rest, soap, graphql, webhook, file_sftp, message_queue, db), Operation (GET, POST, …), Path / resource, Auth method override, Rate-limit notes, Pagination model, Delta supported, Delta field, Idempotency key (JSONPath), Version (JSONPath), Notes.
 
-The form fields are:
+Things to know:
 
-- *Name* (required)
-- *Mechanism* — see [Connectors](./engine.md#built-in-connectors). For v1, `rest` and `webhook` are functional; the others are NotImplemented stubs.
-- *Operation* — `GET`/`POST`/`PUT`/`DELETE`/`SUBSCRIBE`/`PUBLISH`/`QUERY`
-- *Path or resource* — e.g. `/customers`
-- *Auth method override* — leave blank to inherit from the system
-- *Pagination model* — `none` / `offset` / `cursor` / `token` / `link_header`
-- *Delta supported*, *Delta field* — for incremental extracts
-- *Idempotency key JSONPath* — **required for webhook endpoints**. The webhook connector reads this path from the inbound payload to compute the source PK. ACME uses `$.id`.
-- *Notes*
+- Only `rest` and `webhook` endpoints can run today; the other mechanisms are accepted as documentation but fail at preflight (see [engine.md](./engine.md#built-in-connectors)).
+- A `webhook` endpoint can be a mapping source, never a target.
+- A webhook trigger endpoint needs **Idempotency key (JSONPath)**, for example `$.id`, or its flow is not ready.
+- **Version (JSONPath)** (optional, webhook endpoints), for example `$.updatedAt`: a redelivered record with the same key but a changed version is processed again instead of skipped.
+- The webhook signing-secret variable (`webhookSecretEnvVar`) is set through the API only; without it the shared `IMP_WEBHOOK_SHARED_SECRET` is used, which is accepted for non-PROD environments only.
+- Every active system needs at least one active endpoint.
 
-Per-environment overrides: each endpoint can have a `base_url` overlay per environment, set via the "Overlays" action on the row. So `SYS-A.E1` might use `http://crm.dev.acme.test` in DEV and `https://crm.acme.test` in PROD with the rest of the config unchanged.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.4 Connections
 
-Three ACME connections:
+A connection records the network path from a source endpoint to a destination endpoint. Columns include ID (`CONN-NN`), Name, Ports, Proto and Direction.
 
-- `CONN-01` — **CRM → Billing customers** — outbound, port 28603, HTTPS. Source endpoint `SYS-A.E1`, dest endpoint `SYS-B.E1`.
-- `CONN-02` — **Billing → CRM order webhook** — inbound, port 28601, HTTPS (demonstrates inbound direction).
-- `CONN-03` — **CRM → Notifier orders** — outbound to `nonexistent.acme.test:443` (intentionally broken).
+Form fields: **Name** (required), **Source endpoint** and **Dest endpoint** (required, picked from the project's endpoints), Ports, Protocol, **Direction** (required: outbound / inbound), Source host, Dest host, Notes.
 
-The form fields are:
+The source and destination CIDRs, per-environment hosts and ports (overlays), and the people responsible for a connection are API-only for now. Both endpoints must stay active: archiving an endpoint that an active connection uses blocks the project in Validate.
 
-- *Name* (required)
-- *Source endpoint*, *Dest endpoint* — FK dropdowns that list endpoints across all systems in the project. The dropdown shows `SYS-X.E<n> — name`.
-- *Source host*, *Source CIDR*, *Dest host*, *Dest CIDR* — network details
-- *Ports* — CSV (`"443"` or `"443,8443"`)
-- *Protocol* — `tcp`/`udp`/`http`/`https`/`grpc`/`amqp`/`sftp`/`custom`
-- *Direction* — `outbound` or `inbound`
-- *Notes*
-
-The connection's stable ID is `CONN-NN`. People can be attached via the "People" sub-action (per-connection responsibilities like `firewall_engineer`, `security_approver`, `source_sme`, `destination_sme`, `cert_owner`, ...) with `side` set to `source` / `destination` / `network` / `both`.
-
-Env overlays: per-environment override of `source_host`, `dest_host`, `ports`. So `CONN-01` might be `crm.dev → billing.dev` in DEV and `crm → billing` in PROD.
-
-The readiness check requires both endpoints to be **active** (not archived). An archived endpoint with a still-active connection pointing at it is an error.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.5 Mappings and field rules
 
-Three ACME mappings:
+A mapping says how one entity moves from a source endpoint to a target endpoint. Columns include ID (`MAP-NN`), Entity, Dir and Match by.
 
-- `MAP-01` — **Customer**: `SYS-A.E1` → `SYS-B.E1`, one-way, source unique field `id`, enum lookups `{ status: { A: "active", I: "inactive" } }`. Field rules: `id → externalId (copy, required)`, `email → email (trim)`, `fullName → fullName (trim)`, `status → status (enum_lookup, default "active")`.
-- `MAP-02` — **Order**: `SYS-A.E2` (webhook) → `SYS-A.E3` (upsert order), source unique field `id`. Field rules: `id → id (copy, required)`, `customerId → customerId (copy)`, `total → total (coerce number)`, `currency → currency (upper)`, `status → status (copy)`.
-- `MAP-03` — **Customer (notify)**: `SYS-A.E1` → `SYS-C.E1` (broken endpoint), source unique field `id`. Single rule `id → id (copy, required)`. Used by FLOW-03 to demonstrate dead-letter.
+Form fields: **Entity** (required, e.g. `Customer`), **Source endpoint** and **Target endpoint** (required), Direction, Match strategy, Source unique field, Target unique field, Unmapped policy, Enum lookups (JSON), Notes.
 
-The mapping form fields are:
+- With Match strategy `source_field`, **Source unique field** is required (Validate blocks otherwise).
+- **Enum lookups (JSON)** holds named translation tables, for example `{"status":{"A":"active","I":"inactive"}}`.
+- Every entity you map needs an [SoR entry](#46-system-of-record-sor).
 
-- *Entity* — free text (`Customer`, `Order`, `Invoice`). Use the same name in your SoR entry.
-- *Source endpoint*, *Target endpoint* — FK dropdowns.
-- *Direction* — `one_way` / `two_way`
-- *Unique key strategy* — `source_field` / `target_field` / `xref_table` / `composite`
-- *Source unique field*, *Target unique field*
-- *Unmapped field policy* — `ignore` (drop), `store` (pass through), `error` (refuse)
-- *Enum lookups JSON* — a JSON object of translation tables. e.g. `{ "status": { "A": "active", "I": "inactive" } }`
-- *Notes*
+**Field rules** (which source field goes to which target field, through which operator) are not editable in the UI yet. Add them through `POST /api/v1/mappings/:id/field-rules` (try it from **API docs**). The operators are described in [engine.md](./engine.md#the-transform-dsl). In ACME Sync the Customer mapping copies `id` to `externalId`, trims `email` and `fullName`, and translates `status` through the enum table above.
 
-Field rules are managed in the mapping's sub-panel. Each rule has:
-
-- *Ordinal* — execution order
-- *Source field*, *Target field*
-- *Source type*, *Target type* — informational + used by `coerce` default
-- *Transform* — one of `copy`, `trim`, `upper`, `lower`, `constant`, `concat`, `coerce`, `enum_lookup`, `json_path`. See [`engine.md`](./engine.md#the-transform-dsl) for shapes.
-- *Transform args* — JSON object, shape depends on the operator
-- *Required* — empty result raises an error → dead-letter
-- *Default if empty* — substitute literal when source value is null / undefined / empty string
-- *Notes*
-
-A rule with *Required* set and an empty result causes the record to go to the dead-letter with `retryable=false` (the data is malformed; retry won't help). A transient connector failure during load causes a dead-letter with `retryable=true`.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.6 System of record (SoR)
 
-For every entity that appears in a mapping, exactly one system must own the truth. ACME's SoR entries:
+The **SoR** tab says which system owns the truth for each entity. Columns: #, Entity, System, Conflict policy, Created. Form fields: **Entity** (required), **System (SoR)** (required), Conflict policy (source_wins / target_wins / last_write_wins / field_merge / manual_queue), Notes.
 
-- `Customer` → `SYS-A` (CRM), conflict policy `source_wins`
-- `Order` → `SYS-B` (Billing), conflict policy `source_wins`
+Only one active entry per entity is allowed; a second one is refused with a uniqueness error. ACME Sync has Customer owned by ACME CRM and Order owned by ACME Billing. The entry also shows up, read-only, on the system's form.
 
-Form fields:
-
-- *Entity* — must match the entity name on the mapping
-- *System* — FK to a system in the project
-- *Conflict policy* — `source_wins` / `target_wins` / `last_write_wins` / `field_merge` / `manual_queue`
-- *Notes*
-
-The readiness check requires every entity used by a mapping to have an SoR entry. If you map `Customer` but no system claims it, the project is blocked until you decide.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.7 Firewall rules
 
-ACME's single firewall rule:
+The **Firewall** tab tracks firewall changes; IMP does not change any firewall. Columns: Source, Dest, Ports, Proto, Status.
 
-- `FW-01` — allow CRM (source) → Billing (dest), port 28603, TCP, device `edge-fw-01`, status `verified`. Linked to `CONN-01` and `FLOW-01`.
+Form fields: Source host, Source CIDR, Dest host, Dest CIDR, Ports, Protocol, Device / firewall / SG, Change ticket ref, Status (requested / open / verified), Notes.
 
-Form fields:
+A rule only shows up in a flow's preflight once it is linked to a connection the flow uses. That link (and the optional link to a flow) is made through the API (`/firewall-rules/:id/connections`, `/firewall-rules/:id/flows`). Preflight warns for any linked rule that is not `verified`. In ACME Sync, FW-01 (CRM to Billing, port 28603, verified) is linked to the CRM to Billing connection and to FLOW-01.
 
-- *Source host*, *Source CIDR*, *Dest host*, *Dest CIDR*, *Ports*
-- *Protocol* — `tcp` / `udp` / `any`
-- *Device* — which firewall? (free text)
-- *Change ref* — ticket reference
-- *Status* — `requested` / `open` / `verified`
-- *Notes*
-
-After creating the rule, link it to one or more connections (via "Connections" sub-action) and optionally to specific flows. Preflight will then show this rule under each connection that uses it, with its env-specific status.
-
-Per-env overlays let you have a rule that's `requested` in DEV and `verified` in PROD without duplicating the row.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.8 Credentials
 
-ACME's credential locations:
+The **Credentials** tab records where each secret lives, never its value. Columns: #, Type, Location, Env var, Created.
 
-- Connection-level on `CONN-01`: `env:IMP_SYS_A_API_KEY` (CRM), `env:IMP_SYS_B_API_KEY` (Billing)
-- Connection-level on `CONN-02`: `env:IMP_WEBHOOK_SHARED_SECRET`
-- Per-endpoint: `SYS-A.E1` → `IMP_SYS_A_API_KEY`, `SYS-B.E1` → `IMP_SYS_B_API_KEY`, `SYS-B.E2` → `IMP_SYS_B_API_KEY`, `SYS-A.E2` → `IMP_WEBHOOK_SHARED_SECRET`, `SYS-C.E1` → `IMP_SYS_C_API_KEY`
+Form fields: Connection (optional), Endpoint (optional), **Secret type** (required, e.g. `api_key`), **Store location** (required, e.g. `env:IMP_SYS_A_API_KEY`), Env var name, Rotation cadence, Notes.
 
-Form fields:
+- **Env var name** is what the engine reads. It must match `IMP_SYS_` followed by capitals, digits or underscores, for example `IMP_SYS_A_API_KEY`; anything else is refused. Store location is descriptive.
+- Attach the credential to an endpoint, a connection, or both. For an endpoint on a flow's connection, the engine uses the most specific match: connection and endpoint, then endpoint only, then connection only.
+- The value goes in `.env`; run `./scripts/restart.sh` after changing it. Preflight reports any variable that is not set.
 
-- *Connection* and/or *Endpoint* — at least one. Per-endpoint credentials are how the REST connector finds its `x-api-key` value.
-- *Secret type* — `api_key` / `oauth2_client` / `basic` / `mtls_cert` / `mtls_key` / `shared_secret` / ...
-- *Store location* — `env:IMP_SYS_A_API_KEY`, `vault:/imp/sys-a/key`, etc.
-- *Env var name* — for `env:*` stores, denormalised for convenience
-- *Rotation cadence* — e.g. "90 days"
-- *Notes*
-
-The DB never stores the secret value. To rotate: edit `.env`, `./dev.sh restart`. See [`operations.md`](./operations.md#secrets) for the rotation procedure.
-
-Per-env overlays let DEV read `IMP_SYS_A_API_KEY_DEV` while PROD reads `IMP_SYS_A_API_KEY_PROD`.
-
-Preflight reports for each connection whether the env var is **present** in `process.env` (without reading the value).
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.9 Path intermediaries
 
-If your traffic goes through an egress proxy, an API gateway, a load balancer, a VPN concentrator, an ingress controller, a NAT, a bastion, or a service mesh, declare them here. ACME doesn't seed any (the stubs are pod-internal), but for a real integration these would all be first-class.
+The **Path** tab lists infrastructure the traffic passes through (proxies, gateways, load balancers, bastions). Form fields: **Component** (required), Role, Host / address, Notes (timeouts, IP allow-list, TLS termination…).
 
-Form fields:
+Linking an intermediary to the connections, flows or endpoints it sits in front of is done through the API; once linked, it appears in the preflight report.
 
-- *Component* — `egress_proxy` / `api_gateway` / `load_balancer` / `vpn` / `ingress` / `nat` / `bastion` / `mesh`
-- *Role* — free text
-- *Host* — where it lives
-- *Notes*
-
-After creation, attach the intermediary to specific connections / endpoints / flows via "Targets". Preflight will list them as "via \<component\> \<host\>" under each connection.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.10 Requirements and business rules
 
-These tabs are documentary — IMP doesn't enforce them at run time. They're there so a project doc is the project's runtime state, with stable IDs you can reference in commits and tickets.
+Three tabs capture requirements:
 
-- **Functional reqs** (`FR-NN`): *Statement*, *Priority* (`must` / `should` / `could` / `wont`), *Acceptance*, *Notes*.
-- **Non-functional** (`NFR-NN`): *Category* (e.g. "Latency", "Throughput", "Compliance"), *Target* (e.g. "p95 < 5s"), *Notes*.
-- **Business rules** (`BR-NN`): *Rule*, *Applies to* (entity name), *Conflict policy* (when rules contradict), *Notes*.
+- **Functional reqs**: Statement (required), Priority (must / should / could / wont), Acceptance criteria.
+- **Non-functional**: Category (required), Target (required).
+- **Business rules**: Rule (required), Applies to entity, Conflict policy.
 
-The Overview tab links to counts of each so they're visible at a glance.
+IMP issues the IDs (`FR-01`, `NFR-01`, `BR-01`, …) itself. The create form has no ID field; the edit form shows the **Stable ID** read-only.
 
-There's also a single per-project **error handling policy** (no tab; managed via API or the Overview): *Retry max* (default 5), *Retry backoff* (`fixed` / `linear` / `exponential`), *Retry base ms* (default 1000), *Partial failure* (`continue` / `halt` / `rollback`), *Dead letter enabled*, *Alert threshold*, *Notification target*.
+[↑ Back to TOC](#table-of-contents)
 
 ### 4.11 RACI assignments
 
-RACI is the only matrix-style data in IMP. Every work item (`project`, `system`, `connection`, `flow`, `mapping`, ...) can have multiple R / C / I rows and **exactly one A row**, enforced at the DB level.
+RACI (Responsible, Accountable, Consulted, Informed) ties a person to a work item, such as the project or a flow. The UI has no RACI screen yet; assignments are made through `/api/v1/projects/:projectId/raci` (try it from **API docs**) with a work item type, work item ID, role (`R`, `A`, `C` or `I`) and person.
 
-ACME seed:
+Rules that affect you in the UI:
 
-- Project: Ada Sponsor = `A` (Accountable on the program).
-- FLOW-01:
-  - Bob Lead = `A`
-  - Cara CRM SME = `R`
-  - Frank Sec = `C`
+- At most one active Accountable per work item. To change it, archive the old assignment first (`POST /api/v1/raci/:id/archive`).
+- A project can only be set to **Approved** (Projects, Edit) once it has an active Accountable on the project itself.
+- Preflight warns when a flow has no Accountable.
 
-To add a RACI assignment, you typically use the Overview's RACI panel (or the API directly):
+ACME Sync has Ada Sponsor Accountable on the project, and on FLOW-01 Bob Lead (A), Cara CRM SME (R) and Frank Sec (C).
 
-- *Work item type* — `project` / `system` / `connection` / `flow` / `mapping` / `requirement`
-- *Work item ID* — the entity ID
-- *Role* — `R` / `A` / `C` / `I`
-- *Person* — FK to a person
-- *Notes*
+[↑ Back to TOC](#table-of-contents)
 
-A second active `A` row for the same `(work_item_type, work_item_id)` triggers a `409 Conflict` — the UI surfaces this as a red error box. The fix is either archiving the existing A or assigning to someone else.
+### 4.12 Members
 
-[↑ Back to top](#table-of-contents)
+The **Members** tab decides who can see and change the project. Admins always have full access; editors can change data and run flows; viewers are read-only. Everyone else does not see the project at all.
+
+- **Add member**: enter the **User email** of an existing IMP user, pick a **Role** (editor or viewer), and press **Add**. An unknown email answers "No user with that email exists (404)."
+- Change a member's role with the select in the Role column.
+- **Remove** archives the membership; tick **Show removed** to see removed members and **Restore** them.
+
+Only admins and project editors can manage members. Runs, preflights and reprocessing in **PROD** also need the global role admin or editor, whatever the project role.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## 5. Validate — the readiness check
 
-The **Validate** tab runs the readiness check (`POST /api/v1/projects/:projectId/validate`). The result is a `ReadinessReport`:
+Open **Validate readiness** and press **Run check**. The result shows a status (**ready**, **warnings** or **blocked**), error and warning counts, the findings, and a **Per-flow readiness** list.
 
-- Top-level pill: `ready` (green), `warnings` (yellow), or `blocked` (red).
-- Counts: errors and warnings.
-- Findings list: each row has a `severity` pill, a `rule` code, and a human-readable message. Each rule code is stable and corresponds to one of the rules in `src/validate/readiness.ts`.
-- Per-flow readiness: each flow gets a `ready` / `blocked` pill and (if blocked) a list of reasons.
+| Rule | Severity | Meaning |
+|---|---|---|
+| `project.systems.min2` | error | fewer than 2 active systems |
+| `system.endpoints.min1` | error | a system has no active endpoint |
+| `system.base_url.recommended` | warning | a system has no Base URL |
+| `system.auth_method.recommended` | warning | a system has no Auth method |
+| `connection.source_endpoint.active` / `connection.dest_endpoint.active` | error | a connection points at an archived endpoint |
+| `mapping.unique_key.source_field.required` | error | strategy `source_field` without a Source unique field |
+| `sor.entity.required` | error | a mapped entity has no SoR entry |
+| `flow.ready` | error | a flow is not ready (reasons below) |
+| `raci.project.accountable.required` | error | an approved project has no Accountable |
 
-Rules you'll see and how to clear them:
+A flow is not ready when it has no mappings, no connections, a `schedule` trigger without a cron, a `webhook` trigger without a trigger endpoint, or a webhook trigger endpoint without an idempotency key JSONPath. Each reason is listed next to the flow. The same flow check runs before every run, so a blocked flow cannot run.
 
-| `rule` | Fix |
-|---|---|
-| `project.systems.min2` | Add another active system. |
-| `system.base_url.recommended` | Fill in the system's *Base URL*. |
-| `system.auth_method.recommended` | Pick an *Auth method* for the system. |
-| `system.endpoints.min1` | Add at least one endpoint to the system. |
-| `connection.source_endpoint.active` | Either restore the source endpoint or repoint the connection. |
-| `connection.dest_endpoint.active` | Same for the destination endpoint. |
-| `mapping.unique_key.source_field.required` | Fill in *Source unique field* on the mapping, or switch strategy. |
-| `sor.entity.required` | Add an SoR entry for the entity. |
-| `flow.ready` | The reason text says which of {no mappings, no connections, schedule trigger needs trigger_cron, webhook trigger needs trigger_endpoint_id, webhook flow requires idempotency_key_jsonpath on its trigger endpoint} applies. |
-| `raci.project.accountable.required` | Assign Accountable to a person on the project work item (only checked when status = `approved`). |
-
-Project managers: a project is sign-off-ready when **errors = 0** and the per-flow readiness shows `ready` for every flow you intend to run. Warnings are advisory.
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 6. Flows — creating and configuring
 
-The **Flows** tab lists flows in the project. Each row shows `ID`, `Name`, `Trigger`, `Cron`, `Dir`, `Vol`, `Created`. Clicking a row opens the **FlowDetail** screen (§7).
+The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Created. **New flow** opens the create card:
 
-The "New flow" form fields:
+- **Name** (required);
+- Direction;
+- **Trigger** (required): `schedule`, `poll`, `webhook` or `on_demand`;
+- Cron (when schedule/poll): `@minutely`, `@hourly`, `@daily` or `*/N * * * *`;
+- Trigger endpoint (when webhook);
+- Operations (e.g. `upsert`), Expected volume / run, Notes.
 
-- *Name* (required)
-- *Direction* — `a_to_b` / `b_to_a` / `bidirectional`
-- *Trigger* — `schedule` / `webhook` / `poll` / `on_demand` (required)
-- *Cron (when schedule/poll)* — `@minutely` / `@hourly` / `@daily` / `*/N * * * *`
-- *Trigger endpoint (when webhook)* — FK dropdown of endpoints with mechanism `webhook`. Required for webhook flows.
-- *Operations* — CSV: `upsert` (default), `create`, `update`, `delete`, `read`. The engine doesn't enforce this; it's documentary.
-- *Expected volume / run* — for sizing
-- *Notes*
+A flow also needs its **mappings** and **connections** linked, in order. The UI cannot do that yet: use `POST /api/v1/flows/:id/mappings` and `POST /api/v1/flows/:id/connections` with a body like `{"id": 12, "ordinal": 1}` (try it from **API docs**). Until both are linked, Validate lists the flow as blocked.
 
-After creating the flow, you link mappings and connections. The flow's behaviour depends on those links:
+Click a flow's row to open it. The flow page shows its ID, name and trigger, an **Environment** select (DEV, TEST, STG, PROD), **Preflight** and **Run now** buttons, and **Recent runs**.
 
-- **Mappings**: each linked mapping is one extract-transform-load pipeline. Ordinal controls execution order.
-- **Connections**: each linked connection represents one network hop the flow uses. Connections show up in preflight reports.
+ACME Sync has three flows: FLOW-01 Nightly Customer sync (schedule, `@daily`), FLOW-02 Order webhook (webhook), and FLOW-03 Notify customers (on demand, aimed at the unreachable Notifier to show a failure).
 
-Linking is a sub-action: click into the flow → "Connections" / "Mappings" subsection → add. Or use the REST endpoints `POST /flows/:id/mappings` / `POST /flows/:id/connections`.
-
-ACME's flows:
-
-- `FLOW-01` *Nightly Customer sync* — `schedule @daily`, `a_to_b`, `upsert`, uses MAP-01 + CONN-01, FW-01 linked.
-- `FLOW-02` *Order webhook* — `webhook` (trigger endpoint `SYS-A.E2`), `b_to_a`, uses MAP-02 + CONN-02.
-- `FLOW-03` *Notify customers (intentionally failing)* — `on_demand`, `a_to_b`, uses MAP-03 + CONN-03 (broken).
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 7. Preflight on DEV
 
-Inside any flow detail screen, the top right has an environment selector (DEV / TEST / STG / PROD) and two buttons: `Preflight` and `Run now`.
+Preflight is a read-only check that the chosen environment can run the flow. On the flow page, choose **DEV** and press **Preflight**. A **Preflight** card shows a status (**ok**, **warning** or **failed**) and:
 
-`Preflight` runs `POST /flows/:id/preflight?env=DEV` and renders the report below the flow header:
+- the source and destination endpoint and whether each connector check passed (for REST, a `GET {base URL}/health` that gets any answer below 500);
+- per connection: direction, hosts and ports, linked firewall rules with their status, path intermediaries, the credential env var and whether it is **present** or **MISSING**, and the responsible people;
+- the warnings and errors.
 
-- A top-level pill: `ok` / `warning` / `failed`.
-- Source and Dest endpoint stable IDs, with the connector's name and the result of its `preflight()` call (for REST: `GET {baseUrl}/health`).
-- A per-connection breakdown:
-  - The connection's stable ID and direction
-  - Source host → dest host : ports
-  - All firewall rules joined to this connection (with their env-specific `status`)
-  - All path intermediaries on this connection (`via <component> <host>`)
-  - The credential's env var name and whether it's `present` or `MISSING` in `process.env`
-  - All people on this connection with their `responsibility/side` and notes
-- A flat list of `warnings` and `errors`.
+Errors (failed) include an unreachable endpoint, a missing credential variable for an endpoint, a webhook endpoint used as a target, and an archived flow or environment. Warnings include a firewall rule that is not verified, a connection credential that is not set, and a flow without an Accountable. Each press stores a preflight report you can list through `GET /api/v1/flows/:id/preflight-reports`.
 
-Reading a failed preflight:
+Preflight in PROD needs the global role admin or editor. Every run also starts with the same preflight, and a failed preflight fails the run.
 
-- `Source connector: rest FAIL` → the source `/health` didn't return 2xx. Check the system's base URL and that the system is reachable from inside the dev pod.
-- `credential: IMP_SYS_X_API_KEY — MISSING` → the env var isn't set. Add it to `.env` and `./dev.sh restart`.
-- `FW <FW-NN> — requested` (yellow) → the firewall ticket hasn't been verified. Doesn't block the run; surfaces as a warning.
-
-Preflight is read-only. Running it many times has no side effects beyond writing a `preflight_report` history row.
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 8. Run now (DEV)
 
-`Run now` calls `POST /flows/:id/run?env=DEV&inline=true`. The flow runs synchronously, and the resulting `flow_run` row is prepended to the **Recent runs** card on the same page.
+Choose the environment (start with **DEV**) and press **Run now**. The run is queued; the page shows "Queued job #n; waiting for the worker to pick it up…" and checks every 2 seconds, updating the notice and **Recent runs**, until the run finishes ("Run #r (job #n) finished: succeeded.") or 60 seconds pass. A run that takes longer keeps going; refresh later.
 
-Each run row carries:
+**Recent runs** shows Run, Status (succeeded, partial, failed, running, queued, cancelled), Trigger, Total, OK, Fail, Skip, Started and Finished.
 
-- `Run` — the flow_run id
-- `Status` — `succeeded` (green) / `partial` (yellow) / `failed` (red) / `running` / `queued`
-- `Trigger` — `schedule` / `webhook` / `manual` / `reprocess` / `dependency`
-- `Total / OK / Fail / Skip` — record counts
-- `Started`, `Finished` — datetimes in your local time
+- Records that already succeeded with the same idempotency key are skipped, so running a flow twice does not load them twice.
+- Records that fail go to [Dead-letter](#10-dead-letter); the run ends **partial** or **failed**.
+- A whole-run failure (for example a failed preflight) is retried by the worker up to `IMP_WORKER_MAX_ATTEMPTS` times.
 
-If you want to see the per-step breakdown (preflight, per-mapping extract-transform-load, reconcile), call `GET /flow-runs/:id` from the API — the UI doesn't currently render a step-level drill-down.
+Running in PROD needs the global role admin or editor. You need project editor rights to run at all.
 
-To trigger a flow without waiting for the worker (asynchronous): use the API with `?inline=false`, and watch the worker's job loop pick it up via `./dev.sh logs`.
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 9. Triggering flows
 
-Three ways:
+A flow runs when someone presses Run now, when the scheduler fires it, or when a signed webhook arrives. Dead-letter reprocessing also starts runs.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### 9.1 From the UI
 
-The "Run now" button on the flow detail screen, covered above.
+**Run now** on the flow page, as in [section 8](#8-run-now-dev). Any trigger type can be run this way, in any environment you may use.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### 9.2 From a scheduled cron
 
-For flows with `trigger_type='schedule'` or `'poll'` and a `trigger_cron` value, the worker's scheduler loop evaluates the cron every minute and enqueues to the DEV environment. Supported cron expressions:
+Flows with trigger `schedule` or `poll` and a cron are fired by the worker's scheduler, **in DEV only**. Supported cron values are `@minutely`, `@hourly`, `@daily` and `*/N * * * *`. A scheduled flow is not queued again while a run of it is still waiting or running. Scheduled runs appear in **Recent runs** with trigger `schedule`. See [engine.md](./engine.md#worker-loops) for the details.
 
-- `@minutely`
-- `@hourly`
-- `@daily`
-- `*/N * * * *` (any minute multiple of N)
-
-Anything more elaborate (day-of-week, hour ranges) is **not** supported in this scope — see [`engine.md`](./engine.md#worker-loops). The worker enqueues to DEV regardless of the project's environment count; this is a deliberate dev-loop choice.
-
-To verify a scheduled flow is firing, watch `./dev.sh logs` for `scheduler enqueued {"flowId":...}`.
+[↑ Back to TOC](#table-of-contents)
 
 ### 9.3 From an inbound webhook
 
-For flows with `trigger_type='webhook'`, the receiver is:
+A flow with trigger `webhook` runs when its trigger endpoint receives a signed request:
 
-```
-POST http://127.0.0.1:28601/webhooks/<projectId>/<endpointId>
-Headers:
-  content-type: application/json
-  x-imp-webhook-secret: <IMP_WEBHOOK_SHARED_SECRET>      # when env var is set
-  x-imp-environment: DEV | TEST | STG | PROD              # optional, default DEV
-Body: { ... arbitrary JSON ... }
+```text
+POST /api/v1/webhooks/<projectId>/<endpointId>
+x-imp-environment: DEV
+x-imp-signature: sha256=<hex HMAC-SHA256(secret, "DEV" + "." + raw body)>
 ```
 
-The receiver:
+- `<projectId>` and `<endpointId>` are the numeric `#id`s shown in the edit cards.
+- The secret is the value of the endpoint's webhook secret variable, or `IMP_WEBHOOK_SHARED_SECRET` when none is set.
+- `x-imp-environment` defaults to `DEV`.
+- The request is only queued: IMP answers `202` with `{"jobId": …, "queued": true}`, and the run follows shortly. A bad signature answers `401`; no secret configured answers `503`.
+- The endpoint's Idempotency key (JSONPath) picks the record key, so a re-delivered webhook does not load the record twice.
 
-1. Verifies the shared secret if `IMP_WEBHOOK_SHARED_SECRET` is set.
-2. Finds the endpoint by `(projectId, endpointId)`.
-3. Finds the flow whose `trigger_endpoint_id` is this endpoint.
-4. Resolves the environment from the `x-imp-environment` header (default DEV).
-5. Enqueues a job with `triggerSource='webhook'` and the body as `payload_json`.
-6. Runs the job inline (synchronous) so the response carries the result.
+To try FLOW-02 from inside the pod, sign and send a test order with Bun in the `imp-dev` container (replace the two IDs):
 
-The webhook connector extracts the source PK from the payload via the endpoint's `idempotency_key_jsonpath` (e.g. `$.id`). The readiness check refuses a webhook flow whose trigger endpoint has no `idempotency_key_jsonpath` set.
-
-A `curl` example using ACME's seeded SYS-A.E2:
-
-```sh
-curl -i -X POST "http://127.0.0.1:28601/webhooks/$PROJID/$EPID" \
-  -H "content-type: application/json" \
-  -H "x-imp-webhook-secret: $IMP_WEBHOOK_SHARED_SECRET" \
-  -H "x-imp-environment: DEV" \
-  -d '{"id":"o-9001","customerId":"c-1001","total":"42.50","currency":"usd","status":"paid"}'
+```bash
+./scripts/exec.sh bun -e '
+const env = "DEV";
+const body = JSON.stringify({ id: "ORD-1001", customerId: "C-1", total: "42.50", currency: "eur", status: "new" });
+const sig = new Bun.CryptoHasher("sha256", process.env.IMP_WEBHOOK_SHARED_SECRET).update(env + "." + body).digest("hex");
+const r = await fetch("http://127.0.0.1:28601/api/v1/webhooks/PROJECT_ID/ENDPOINT_ID", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-imp-environment": env, "x-imp-signature": "sha256=" + sig },
+  body,
+});
+console.log(r.status, await r.text());'
 ```
 
-You'll get back `{ "jobId": <n>, "runId": <n>, "ok": true }` and see a new run on the flow detail page.
+The run then shows up on the flow page with trigger `webhook`. More on webhook secrets in [operations.md](./operations.md#webhook-secrets).
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 10. Dead-letter
 
-The **Dead-letter** tab lists records that failed in the last (or any) run. Columns:
+The **Dead-letter** tab lists records that failed in a run and are still open: DL #, Flow, Source PK, Error, Retryable (yes/no), Attempts, Last reprocess run, When, Updated (the last three only when there is data).
 
-- `DL #` — dead_letter row id
-- `Flow` — the flow id
-- `Source PK` — the stable source primary key (often `id` from the source payload)
-- `Error` — what went wrong
-- `Retryable` — yellow pill `yes` for transient (network) errors, red pill `no` for permanent (malformed data) errors
-- `When` — when the failure was recorded
-- per-row `Reprocess` button (greyed out + `Done` if already reprocessed)
+- Source and transform errors are **not retryable**: fix the data or the mapping first. Load errors (for example the target answering with an error) are **retryable**.
+- If the same record fails again, the existing row's attempt count goes up; you do not get duplicates.
+- **Reprocess** on a row queues a run that replays the stored record with its original idempotency key. The notice says "Dead letter #id queued for reprocessing (job #n). It disappears from this list once the run succeeds." If the reprocess run fails, the row stays, with its attempts and last reprocess run updated.
+- **Reprocess all on this page** does the same for every retryable row on the page and skips the rest.
+- The button is disabled for rows that are not retryable. A row that is already queued answers "Already reprocessing or not retryable (409)"; without project editor rights you see "You need the project editor role to reprocess dead letters (403)." In PROD you also need the global role admin or editor.
 
-ACME's seeded FLOW-03 deliberately fails (target endpoint is unreachable). After running FLOW-03 once, the **Dead-letter** tab populates with `retryable=yes` rows.
+Only reprocessing closes a dead letter. A later normal run that loads the same record successfully does not remove its open dead letter; reprocess it (the record is then skipped as already done, and the row closes). When nothing is open the tab says "No open dead letters."
 
-Two ways to recover:
-
-- **Per-row Reprocess** — re-enqueues the record with `triggerSource='reprocess'`. The engine recomputes the idempotency key (same flow + source system + source PK + source version → same key), so if other records in the same payload already succeeded on a later mapping, they short-circuit on `record_sync_log`'s UNIQUE index. The original DL row is archived with `reprocessed_run_id` pointing at the new run.
-- **Reprocess all** — bulk-reprocesses every active row. Failures are summarised at the top.
-
-If the cause was a transient network failure, fix it (start the target service, restore the firewall rule), then **Reprocess**. If the cause was bad data, edit the source record upstream and either reprocess (which will re-extract on the next run) or just rerun the flow.
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 11. Audit
 
-The **Audit** tab shows every mutation that touched any entity in this project: who, what, when, before, after.
+The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `redact`, `run`, `reprocess`, `login` and `logout`. The before and after values are available through `GET /api/v1/projects/:projectId/audit`.
 
-Filter by entity type to narrow the feed. Clicking a row expands the before/after JSON diff. Each entry carries the actor's label (`admin@example.com`, `system:webhook`, `system:worker`), the action (`create` / `update` / `archive` / `restore` / `redact` / `run` / `reprocess` / `login` / `logout`), and the `request_id` so multiple writes from one API call group together.
-
-This is the source of truth for "who changed this thing". Compliance / governance use it; project managers can use it to reconstruct "who last edited this mapping".
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 12. Archiving and restoring entities
 
-Every entity supports the archive-only lifecycle:
+Nothing in IMP is deleted. **Archive** hides a row from active use; **Restore** brings it back. Uniqueness only counts active rows, so after archiving you can create a new row with the same name.
 
-- **Archive** sets `archived_at_UTC = UTC_TIMESTAMP(6)`. The row stops appearing in default lists, but stays in the DB. Any foreign-key references (RACI, audit, links) keep working.
-- **Restore** sets `archived_at_UTC = NULL`. The row reappears as active.
+- Lists hide archived rows by default; tick **Show archived** to see and restore them. (On Members it is **Show removed**.)
+- Archived projects and flows cannot be opened until restored.
+- Archiving something others depend on can block readiness: an archived endpoint under an active connection blocks the project, and an archived flow cannot run.
+- Project archive and restore are admin-only.
 
-Buttons live on each row in each tab. Use the `Show archived` toggle to see archived rows and the **Restore** button to bring them back. There's no `Delete` button anywhere; that's deliberate.
-
-A common pattern: archive `SYS-A`, create a new `SYS-A` with the same stable ID (the active-uniqueness index allows it), and now the new system carries the same identity while the old one's history is preserved.
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## 13. Project-manager checklist (sign-off)
 
-Before marking a project `approved` and handing it off to operate:
+Before you set the project to **Approved**:
 
-1. **Scoping fields filled** — Problem statement, Desired outcome, Scope, Out of scope all have content the team agrees on.
-2. **People declared** — every named role on the project plan has a `person` row, with at least an email. SMEs have non-empty *Notes* describing what they own.
-3. **Systems complete** — every system has a *Base URL* and an *Auth method* set (clears the `system.base_url.recommended` / `system.auth_method.recommended` warnings).
-4. **Endpoints declared** — every system has at least one endpoint. Webhook endpoints have `idempotency_key_jsonpath` set.
-5. **Connections declared** — every flow has a connection covering every hop on the wire.
-6. **Firewall rules tracked** — every connection that crosses a firewall has at least one `FW-NN` linked, status set per env.
-7. **Credentials declared** — every connection / endpoint that needs auth has a `credential_location` row pointing at the right env var name. Preflight in PROD shows `credential: ... — present`.
-8. **SoR entries** — every entity in any mapping has a single SoR entry with a chosen conflict policy.
-9. **Mappings complete** — every field rule is defined, required fields are marked, enum lookups are filled in for any translated field.
-10. **Flows linked** — every flow has at least one mapping and one connection, with the right ordinal.
-11. **Error-handling policy reviewed** — the per-project policy reflects the team's intent (retry strategy, dead-letter on/off, notification target).
-12. **RACI complete** — the project has an Accountable, and every critical flow has an Accountable.
-13. **Validate is `ready`** — `errors=0`. Warnings reviewed and consciously accepted.
-14. **Preflight passes in DEV** — every flow's preflight returns `ok` (or `warning` only). Run "Run now (DEV)" on each flow that has data and confirm a `succeeded` run.
-15. **Audit reviewed** — the recent audit trail matches the team's expectations (no unexpected changes).
-16. **Status → `approved`** — set the project's *Status*. The readiness check now additionally enforces an Accountable on the project work item.
+- [ ] Overview: problem, desired outcome, scope and out of scope are filled in.
+- [ ] Members: the right people are editors and viewers.
+- [ ] People: everyone involved is listed, with contact details.
+- [ ] Systems: at least two, each with Base URL and Auth method, and each with at least one endpoint.
+- [ ] Connections: one per network path, with both endpoints active.
+- [ ] SoR: every mapped entity has exactly one system of record.
+- [ ] Mappings: unique fields set; field rules added (API).
+- [ ] Credentials: every endpoint that needs a secret has an `IMP_SYS_*` env var name, and the value is set in `.env`.
+- [ ] Firewall: every rule linked to its connection and `verified`.
+- [ ] Requirements and business rules captured.
+- [ ] RACI: an Accountable on the project and on each flow (API).
+- [ ] Flows: mappings and connections linked (API); Validate shows **ready** for every flow.
+- [ ] Preflight on DEV is **ok** for every flow; a DEV run succeeds; Dead-letter is empty or explained.
+- [ ] Then edit the project on **Projects** and set Status to **Approved**.
 
-At this point the configuration is ready to be promoted to TEST / STG / PROD. Promotion is a matter of setting env overlays (base URLs, hosts, ports, credentials, firewall statuses) for the higher environments — the CONFIG layer doesn't change.
-
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## What's not in this guide
 
-- **Splitting api / worker / web into separate prod containers** — see [`operations.md`](./operations.md#production-split).
-- **Schema or connector changes** — see [`development.md`](./development.md).
-- **The on-disk schema** — see [`data-model.md`](./data-model.md).
-- **The flow lifecycle internals** — see [`engine.md`](./engine.md).
-- **Every API endpoint shape** — see [`api-reference.md`](./api-reference.md) and the live Swagger at `/docs`.
+These parts of IMP work through the API (see **API docs**, or [api-reference.md](./api-reference.md)) but have no screen in the web UI yet:
 
-[↑ Back to top](#table-of-contents)
+- field rules on mappings;
+- linking mappings and connections to flows, firewall rules to connections and flows, and path intermediaries to their targets;
+- RACI assignments;
+- project roles of people, and people per system and per connection;
+- per-environment overlays for endpoints and connections;
+- the webhook secret variable on an endpoint;
+- the error-handling policy (stored, but not used by the engine);
+- open questions, assumptions, risks and glossary terms;
+- PII redaction (see [operations.md](./operations.md#pii-redaction)).
+
+For running IMP in production, see [operations.md](./operations.md#production-split). For how the engine works inside, see [engine.md](./engine.md).
+
+[↑ Back to TOC](#table-of-contents)
 
 ## License
 
-This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
-Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+This documentation is part of IMP and is licensed under [CC BY-NC-SA 4.0](../LICENSE.md) (Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International). See [`LICENSE.md`](../LICENSE.md) for the full terms.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
+
+---
+
+© 2026 Jaco Steyn — Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)

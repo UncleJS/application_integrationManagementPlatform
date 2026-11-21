@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: CC-BY-NC-SA-4.0
+-- Copyright (C) 2026 Jaco Steyn
 -- IMP initial schema (MariaDB 11.x). Archive-only lifecycle; every UTC datetime
 -- column name ends in `_UTC`; uniqueness-among-active is enforced via STORED
 -- generated columns (MariaDB has no partial unique indexes).

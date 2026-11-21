@@ -1,7 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import React, { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api } from "../api.ts";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
+import { api, errorMessage } from "../api.ts";
+import { invalidateFkForPath } from "../fk.ts";
+import { usePagedList } from "../usePagedList.ts";
+import { Pager } from "../components/Pager.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm } from "../components/EntityForm.tsx";
 import type { EntityScreenSchema } from "../entitySchemas.ts";
@@ -10,37 +15,36 @@ import { rowToFormValues } from "../rowMap.ts";
 // Generic entity screen — list + create + edit + archive + restore + show-
 // archived toggle. Used for every project-scoped entity registered in
 // entitySchemas.ts. Per-entity DELETE buttons are intentionally absent: the
-// global standard is archive-only.
+// global standard is archive-only. The route element is keyed by schema.path
+// and the app shell keys by project, so state never leaks between screens.
 
 export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.Element {
   const { projectId } = useParams();
-  const [rows, setRows] = useState<any[] | null>(null);
+  const list = usePagedList<any>(projectId ? schema.listUrl(projectId) : null);
+  const { rows, err, setErr } = list;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
 
   const itemBase = (id: number) =>
     schema.itemUrl ? schema.itemUrl(projectId!, id) : `${schema.createUrl(projectId!)}/${id}`;
 
-  async function load() {
-    setErr(null);
-    try { setRows(await api.get<any[]>(schema.listUrl(projectId!))); }
-    catch (e) { setErr((e as Error).message); }
+  function afterMutate() {
+    if (projectId) invalidateFkForPath(schema.path, projectId);
+    list.reload();
   }
-  useEffect(() => { load(); setCreating(false); setEditing(null); }, [projectId, schema.path]);
 
   async function onArchive(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`${itemBase(id)}/archive`); await load(); }
-    catch (e) { setErr((e as Error).message); }
+    try { await api.post(`${itemBase(id)}/archive`); if (editing?.id === id) setEditing(null); afterMutate(); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
   async function onRestore(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`${itemBase(id)}/restore`); await load(); }
-    catch (e) { setErr((e as Error).message); }
+    try { await api.post(`${itemBase(id)}/restore`); afterMutate(); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
 
@@ -102,7 +106,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
               onSubmit={async (vals) => {
                 await api.post(schema.createUrl(projectId!), vals as any);
                 setCreating(false);
-                await load();
+                afterMutate();
               }}
             />
           </CardBody>
@@ -121,6 +125,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
           </CardHeader>
           <CardBody>
             <EntityForm
+              key={editing.id}
               fields={schema.fields}
               context={{ projectId, editingRow: editing }}
               initial={rowToFormValues(editing, schema.fields)}
@@ -128,20 +133,26 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
               onSubmit={async (vals) => {
                 await api.patch(itemBase(editing.id), vals as any);
                 setEditing(null);
-                await load();
+                afterMutate();
               }}
             />
           </CardBody>
         </Card>
       )}
 
-      <EntityTable
-        rows={visibleRows}
-        columns={[...schema.columns, actionColumn]}
-        onRow={(r) => { if (r.archived_at_UTC == null) { setEditing(r); setCreating(false); } }}
-        emptyText={showArchived ? "No rows." : "No active rows. Toggle 'Show archived' to see archived items."}
-        rowExtras={schema.rowExtras ? (r) => schema.rowExtras!(r, { projectId }) : undefined}
-      />
+      {rows == null && !err ? <Loading /> : (
+        <EntityTable
+          rows={visibleRows}
+          columns={[...schema.columns, actionColumn]}
+          onRow={(r) => { setEditing(r); setCreating(false); }}
+          canOpen={(r) => r.archived_at_UTC == null}
+          rowLabel={() => "Open to edit"}
+          emptyText={showArchived ? "No rows." : "No active rows. Toggle 'Show archived' to see archived items."}
+          rowExtras={schema.rowExtras ? (r) => schema.rowExtras!(r, { projectId }) : undefined}
+        />
+      )}
+      <Pager offset={list.offset} limit={list.limit} count={rows?.length ?? 0} loading={list.loading}
+        onChange={(o) => { setEditing(null); list.setOffset(o); }} />
     </div>
   );
 }

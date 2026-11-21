@@ -37,17 +37,17 @@ async function main(): Promise<void> {
   console.log(`[seed] created project #${projId} (${project.stable_id})`);
 
   // People
-  const people = [];
+  const people: { fullName: string; role: string; id: number }[] = [];
   for (const p of [
-    { fullName: "Ada Sponsor", role: "sponsor", email: "ada.sponsor@acme.test", org: "ACME", notes: "Funds the program; ultimate sign-off." },
-    { fullName: "Bob Lead",    role: "lead_engineer", email: "bob@acme.test", org: "ACME", notes: "End-to-end technical owner." },
+    { fullName: "Ada Sponsor", role: "sponsor", email: "ada.sponsor@acme.test", phone: "+27 21 555 0101", org: "ACME", notes: "Funds the program; ultimate sign-off." },
+    { fullName: "Bob Lead",    role: "lead_engineer", email: "bob@acme.test", phone: "+27 21 555 0102", org: "ACME", notes: "End-to-end technical owner." },
     { fullName: "Cara CRM SME", role: "system_sme",   email: "cara@acme.test", org: "ACME", notes: "Owns the CRM side." },
-    { fullName: "Dan Billing SME", role: "system_sme", email: "dan@acme.test", org: "ACME", notes: "Owns the Billing side." },
-    { fullName: "Eve Net Eng", role: "firewall_engineer", email: "eve@acme.test", org: "ACME", notes: "Approves FW changes." },
-    { fullName: "Frank Sec",   role: "security_approver", email: "frank@acme.test", org: "ACME", notes: "Security sign-off." },
+    { fullName: "Dan Billing SME", role: "system_sme", email: "dan@acme.test", phone: "+27 21 555 0104", org: "ACME", notes: "Owns the Billing side." },
+    { fullName: "Eve Net Eng", role: "firewall_engineer", email: "eve@acme.test", phone: "+27 21 555 0105", org: "ACME", notes: "Approves FW changes." },
+    { fullName: "Frank Sec",   role: "security_approver", email: "frank@acme.test", phone: "+27 21 555 0106", org: "ACME", notes: "Security sign-off." },
   ]) {
     const created = await c.post<Created>(`/api/v1/projects/${projId}/people`, {
-      fullName: p.fullName, email: p.email, org: p.org, notes: p.notes,
+      fullName: p.fullName, email: p.email, phone: p.phone, org: p.org, notes: p.notes,
     });
     people.push({ ...p, id: created.id as number });
   }
@@ -85,12 +85,17 @@ async function main(): Promise<void> {
   });
   console.log(`[seed] systems: ${sysCRM.stable_id} ${sysBILL.stable_id} ${sysNOTIFY.stable_id}`);
 
-  // Per-system people
-  for (const [systemId, pid, resp] of [
-    [sysCRM.id, people.find((p) => p.role === "system_sme" && p.fullName.includes("Cara"))!.id, "technical_sme"],
-    [sysBILL.id, people.find((p) => p.role === "system_sme" && p.fullName.includes("Dan"))!.id, "technical_sme"],
+  // Per-system people: a manager, an SME and a backup SME per system.
+  const person = (name: string) => people.find((p) => p.fullName.startsWith(name))!.id;
+  for (const [systemId, pid, resp, notes] of [
+    [sysCRM.id, person("Bob"), "manager", "Owns the CRM integration."],
+    [sysCRM.id, person("Cara"), "sme", "Per-system technical SME."],
+    [sysCRM.id, person("Dan"), "backup_sme", "Covers for Cara."],
+    [sysBILL.id, person("Bob"), "manager", "Owns the Billing integration."],
+    [sysBILL.id, person("Dan"), "sme", "Per-system technical SME."],
+    [sysBILL.id, person("Cara"), "backup_sme", "Covers for Dan."],
   ] as const) {
-    await c.post(`/api/v1/systems/${systemId}/people`, { personId: pid, responsibility: resp, notes: "Per-system technical SME." });
+    await c.post(`/api/v1/systems/${systemId}/people`, { personId: pid, responsibility: resp, notes });
   }
 
   // Endpoints

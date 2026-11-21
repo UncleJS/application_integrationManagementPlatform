@@ -49,6 +49,7 @@ RUN if [ -f bun.lock ]; then bun install --frozen-lockfile --no-progress; \
 COPY --chown=bun:bun tsconfig.json tsconfig.base.json ./
 COPY --chown=bun:bun scripts ./scripts
 COPY --chown=bun:bun tests ./tests
+COPY --chown=bun:bun docs ./docs
 COPY --chown=bun:bun src ./src
 
 CMD ["bash", "scripts/dev-entrypoint.sh"]

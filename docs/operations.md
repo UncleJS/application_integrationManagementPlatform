@@ -16,6 +16,7 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
+- [First start and sample data](#first-start-and-sample-data)
 - [Lifecycle scripts reference](#lifecycle-scripts-reference)
   - [install.sh](#installsh)
   - [build.sh](#buildsh)
@@ -70,6 +71,31 @@ The host needs:
 - `git` and a POSIX shell
 
 No Node, no Bun, no Python, no extra runtimes on the host. Everything in IMP lives inside its containers, and everything Podman creates stays in rootless user storage under `$HOME`.
+
+[↑ Back to TOC](#table-of-contents)
+
+## First start and sample data
+
+The short path from a fresh checkout to a running IMP with sample data, on a host that meets the [prerequisites](#prerequisites). Each script is described in [Lifecycle scripts reference](#lifecycle-scripts-reference).
+
+1. Copy `.env.example` to `.env` in the repo and set at least `IMP_BOOTSTRAP_ADMIN_EMAIL` and `IMP_BOOTSTRAP_ADMIN_PASSWORD`. The `IMP_SYS_*` and `IMP_WEBHOOK_SHARED_SECRET` values in the example match the bundled stub systems.
+2. Install and start:
+
+   ```bash
+   ./scripts/install.sh
+   ./scripts/start.sh
+   ```
+
+   `start.sh` prints the URLs. By default the web UI is at `http://localhost:28600` and the API (with its interactive docs at `/docs`) at `http://localhost:28601`. On first start the container runs the database migrations and creates the admin user from the two `.env` values.
+3. Optionally load the sample project:
+
+   ```bash
+   ./scripts/seed.sh
+   ```
+
+   This creates a project named `ACME Sync <number>` with six people, three systems (ACME CRM, ACME Billing, ACME Notifier), their endpoints, three connections, credential locations, one firewall rule, two SoR entries, three mappings with field rules, three flows, and RACI assignments. The CRM and Billing systems point at the stub services that run in the pod. The [user guide](./user-guide.md) uses this project as its running example.
+
+To follow the logs while you work, use `./scripts/logs.sh`. To restart after changing `.env`, use `./scripts/restart.sh`.
 
 [↑ Back to TOC](#table-of-contents)
 

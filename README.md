@@ -136,11 +136,13 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 
 ### From the UI
 
-1. Sign in.
+1. Sign in. You land on **Home**, a full-width dashboard: up to 10 recent projects and a getting-started checklist, side by side on wide screens. The app name in the header always links back to Home. The header also has **API docs** and **Documents**, which opens the [user guide](docs/user-guide.md) inside the app at `/documents/user-guide` (its table of contents works; links to other repo files open on GitHub).
 2. **New project** → enter a name (needs global admin or editor). Four environments (DEV/TEST/STG/PROD), a default error-handling policy and a stable ID `PROJ-NN` are created, and you become a project editor.
-3. Project tabs: **Overview, Systems** (with nested Endpoints), **Mappings, Flows, Connections, Firewall, Credentials, SoR, Path, People, Functional reqs, Non-functional, Business rules, Validate, Dead-letter, Audit, Members**.
+3. Project tabs, in the order you fill them in: **Overview, Systems** (with nested Endpoints and people), **Connections, SoR, Mappings, Credentials, Firewall, Path, Functional reqs, Non-functional, Business rules, Flows, Validate, Dead-letter, Members, People, Map, Audit** (18 tabs).
+   - **Systems** — each system row has **Manage people**: link project people as Manager, SME or Backup SME (any number of each), with their contact number shown.
    - Data tabs use a generic table with inline create/edit forms, 100 rows per page and a "Show archived" checkbox.
    - **Validate** — readiness check across every required field and reference.
+   - **Map** — a relationship map of every active record in the project, drawn as a diagram grouped into People, Systems & endpoints (with SoR entries), Connections, Infrastructure (credentials, firewall rules, path intermediaries), Mappings and Flows. Checkboxes (with **Select all** / **Deselect all**) hide or show groups, and the shapes legend sits above the map. Clicking a record highlights it and the records directly linked to it, and the highlight stays while you scroll the map (hovering previews it). Ctrl+click (⌘+click) opens that record itself: its edit panel in its tab, an endpoint in its system's **Manage endpoints** window, or a flow's own page. Requirements and business rules, which have no links, are listed under the map.
    - **Flows** — open a flow to **Preflight** or **Run now** in the selected environment. Preflight returns hosts, ports, firewall rules, path intermediaries, credential presence and the responsible people. Run now queues a job and polls for the result.
    - **Dead-letter** — open failed records with per-row **Reprocess** and **Reprocess all on this page**.
    - **Audit** — every write in this project, logged atomically with the mutation.
@@ -152,7 +154,7 @@ See the [user guide](docs/user-guide.md) for a walkthrough.
 
 ### From the API
 
-OpenAPI spec at `/openapi.json` (non-production). Login via `POST /api/v1/auth/login` (sets the `imp_session` cookie); all other endpoints except `/health` and the inbound webhook expect the cookie. Unsafe methods from a browser must come from an origin listed in `IMP_CORS_ORIGINS`. Lists are paged with `limit` / `offset` (default 100, max 1000). See the [API reference](docs/api-reference.md).
+OpenAPI spec at `/openapi.json` (non-production). Login via `POST /api/v1/auth/login` (sets the `imp_session` cookie); all other endpoints except `/health` and the inbound webhook expect the cookie. Unsafe methods from a browser must come from an origin listed in `IMP_CORS_ORIGINS`. Lists are paged with `limit` / `offset` (default 100, max 1000). `GET /api/v1/projects/:projectId/relationship-map` returns the project's relationship map as `{nodes, edges}` (any project member; non-members get 404). See the [API reference](docs/api-reference.md).
 
 [↑ Back to TOC](#table-of-contents)
 

@@ -9,6 +9,8 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: Number(process.env.IMP_WEB_PORT ?? 28600),
+    // Root is src/web; allow `?raw` imports from the repo (docs/user-guide.md).
+    fs: { allow: [path.resolve(__dirname, "../..")] },
     proxy: {
       // Trailing slash is important — bare "/api" would also match "/api.ts"
       // (the bundled module) and hand it off to the API server.

@@ -14,6 +14,11 @@ export type SystemHosting = (typeof SYSTEM_HOSTING)[number];
 export const SYSTEM_AUTH_METHOD = ["api_key", "oauth2", "basic", "mtls", "saml", "token", "none"] as const;
 export type SystemAuthMethod = (typeof SYSTEM_AUTH_METHOD)[number];
 
+// Role of a person on a system (system_person.responsibility). A system can
+// have any number of each.
+export const SYSTEM_PERSON_ROLE = ["manager", "sme", "backup_sme"] as const;
+export type SystemPersonRole = (typeof SYSTEM_PERSON_ROLE)[number];
+
 export const ENDPOINT_MECHANISM = ["rest", "soap", "graphql", "webhook", "file_sftp", "message_queue", "db"] as const;
 export type EndpointMechanism = (typeof ENDPOINT_MECHANISM)[number];
 

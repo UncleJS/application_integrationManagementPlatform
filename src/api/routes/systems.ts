@@ -10,7 +10,7 @@ import { assertParentWritable, assertProjectWritable, assertSameProject } from "
 import { authPlugin, authorizeRow, requireProjectRead, requireProjectWrite } from "../auth.ts";
 import { loadRow, patchSchema, pickCols, setArchived, updateRow } from "../crud.ts";
 import { literalUnion, numericParams, paginationQuery, parsePagination, pageClause, projectIdParams } from "../pagination.ts";
-import { SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD } from "../../shared/enums.ts";
+import { SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD, SYSTEM_PERSON_ROLE } from "../../shared/enums.ts";
 
 const systemBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -31,9 +31,16 @@ type SystemBody = Static<typeof systemBody>;
 
 const systemPersonBody = t.Object({
   personId: t.Integer({ minimum: 1 }),
-  responsibility: t.String({ minLength: 1, maxLength: 64 }),
+  responsibility: literalUnion(SYSTEM_PERSON_ROLE),
   notes: t.Optional(t.String()),
 });
+
+const systemPersonPatch = t.Object({
+  responsibility: t.Optional(literalUnion(SYSTEM_PERSON_ROLE)),
+  notes: t.Optional(t.Union([t.String(), t.Null()])),
+});
+
+const SYSTEM_PERSON_SCOPE = "system_id IN (SELECT id FROM `system` WHERE project_id = ?)";
 
 const SYSTEM_COLS: Record<string, string> = {
   name: "name", role: "role", vendor: "vendor", product: "product", version: "version",
@@ -42,6 +49,20 @@ const SYSTEM_COLS: Record<string, string> = {
 };
 
 const systemIdParams = numericParams("systemId");
+const systemPersonParams = numericParams("systemId", "linkId");
+
+// Resolve a system_person link for a write: the caller must be able to write
+// the link's project, and the link must belong to the system in the URL.
+async function authorizeSystemPerson(actor: Parameters<typeof authorizeRow>[0], systemId: number, linkId: number): Promise<number> {
+  const projectId = await authorizeRow(actor, "system_person", linkId, "write");
+  const [rows] = await rawPool.query<RowDataPacket[]>(
+    "SELECT system_id FROM system_person WHERE id = ?", [linkId],
+  );
+  if (!rows[0] || Number(rows[0].system_id) !== systemId) {
+    throw new NotFoundError(`system_person #${linkId} not found on system #${systemId}`);
+  }
+  return projectId;
+}
 
 export const systemRoutes = new Elysia({ name: "systems" })
   .use(authPlugin())
@@ -101,8 +122,8 @@ export const systemRoutes = new Elysia({ name: "systems" })
   .get("/systems/:systemId/people", async ({ params, query, actor }) => {
     await authorizeRow(actor, "system", params.systemId, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT sp.*, p.full_name, p.email FROM system_person sp JOIN person p ON p.id = sp.person_id
-        WHERE sp.system_id = ? ORDER BY sp.created_at_UTC DESC, sp.id DESC${pageClause(parsePagination(query))}`,
+      `SELECT sp.*, p.full_name, p.email, p.phone FROM system_person sp JOIN person p ON p.id = sp.person_id
+        WHERE sp.system_id = ? AND sp.archived_at_UTC IS NULL ORDER BY sp.created_at_UTC DESC, sp.id DESC${pageClause(parsePagination(query))}`,
       [params.systemId],
     );
     return rows;
@@ -124,4 +145,21 @@ export const systemRoutes = new Elysia({ name: "systems" })
         return (await loadRow(conn, "system_person", res.insertId)) as RowDataPacket;
       },
     });
-  }, { params: systemIdParams, body: systemPersonBody, detail: { tags: ["systems"], summary: "Attach a person to a system with a responsibility" } });
+  }, { params: systemIdParams, body: systemPersonBody, detail: { tags: ["systems"], summary: "Attach a person to a system with a role (manager, sme, backup_sme)" } })
+  .patch("/systems/:systemId/people/:linkId", async ({ params, body, actor, requestId }) => {
+    const projectId = await authorizeSystemPerson(actor, params.systemId, params.linkId);
+    const set = pickCols(body as Record<string, unknown>, { responsibility: "responsibility", notes: "notes" });
+    if (set.responsibility === null) delete set.responsibility;
+    return updateRow({
+      actor, requestId, table: "system_person", entityType: "system_person", id: params.linkId, projectId, set,
+      scopeSql: SYSTEM_PERSON_SCOPE,
+      beforeWrite: async (conn) => { await assertParentWritable(conn, "system", params.systemId); },
+    });
+  }, { params: systemPersonParams, body: systemPersonPatch, detail: { tags: ["systems"], summary: "Change a person's role on a system" } })
+  .post("/systems/:systemId/people/:linkId/archive", async ({ params, actor, requestId }) => {
+    const projectId = await authorizeSystemPerson(actor, params.systemId, params.linkId);
+    return setArchived({
+      actor, requestId, table: "system_person", entityType: "system_person", id: params.linkId, projectId,
+      archive: true, scopeSql: SYSTEM_PERSON_SCOPE,
+    });
+  }, { params: systemPersonParams, detail: { tags: ["systems"], summary: "Remove (archive) a person from a system" } });

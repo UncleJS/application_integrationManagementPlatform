@@ -14,7 +14,8 @@ coverage
 bun.lockb
 .vite
 src/web/dist
-docs
+docs/*
+!docs/user-guide.md
 quadlet
 README.md
 LICENSE.md

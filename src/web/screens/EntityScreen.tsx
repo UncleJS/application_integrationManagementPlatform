@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
-import React, { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
-import { api, errorMessage } from "../api.ts";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
+import { api, errorMessage, withPage } from "../api.ts";
 import { invalidateFkForPath } from "../fk.ts";
 import { usePagedList } from "../usePagedList.ts";
 import { Pager } from "../components/Pager.tsx";
@@ -13,7 +13,8 @@ import type { EntityScreenSchema } from "../entitySchemas.ts";
 import { rowToFormValues } from "../rowMap.ts";
 
 // Generic entity screen — list + create + edit + archive + restore + show-
-// archived toggle. Used for every project-scoped entity registered in
+// archived toggle. `?open=<id>` (used by the Map tab) opens that record's
+// editor; the parameter is removed once handled so Close doesn't reopen it. Used for every project-scoped entity registered in
 // entitySchemas.ts. Per-entity DELETE buttons are intentionally absent: the
 // global standard is archive-only. The route element is keyed by schema.path
 // and the app shell keys by project, so state never leaks between screens.
@@ -26,6 +27,44 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
   const [editing, setEditing] = useState<any | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
+  const [params, setParams] = useSearchParams();
+  const openId = Number(params.get("open")) || null;
+  const editRef = useRef<HTMLDivElement | null>(null);
+  const scrollToEdit = useRef(false);
+
+  // Deep link: open the record named by ?open=<id>. It may be on a later page,
+  // so fall back to one fetch of the whole list (API max) before giving up.
+  useEffect(() => {
+    if (!openId || !projectId || rows == null) return;
+    let cancelled = false;
+    (async () => {
+      let row = rows.find((r) => Number(r.id) === openId);
+      if (!row) {
+        try {
+          const all = await api.get<any[]>(withPage(schema.listUrl(projectId), 1000, 0));
+          row = all.find((r) => Number(r.id) === openId);
+        } catch (e) { if (!cancelled) setErr(errorMessage(e)); }
+      }
+      if (cancelled) return;
+      if (row && row.archived_at_UTC == null) {
+        scrollToEdit.current = true;
+        setEditing(row); setCreating(false);
+      } else if (row) {
+        setErr(`Record #${openId} is archived. Tick "Show archived" to see it.`);
+      } else {
+        setErr(`Record #${openId} not found in this project.`);
+      }
+      setParams((p) => { const n = new URLSearchParams(p); n.delete("open"); return n; }, { replace: true });
+    })();
+    return () => { cancelled = true; };
+  }, [openId, projectId, rows, schema, setErr, setParams]);
+
+  useEffect(() => {
+    if (editing && scrollToEdit.current) {
+      scrollToEdit.current = false;
+      editRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [editing]);
 
   const itemBase = (id: number) =>
     schema.itemUrl ? schema.itemUrl(projectId!, id) : `${schema.createUrl(projectId!)}/${id}`;
@@ -114,6 +153,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
       )}
 
       {editing && (
+        <div ref={editRef}>
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
@@ -138,6 +178,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
             />
           </CardBody>
         </Card>
+        </div>
       )}
 
       {rows == null && !err ? <Loading /> : (

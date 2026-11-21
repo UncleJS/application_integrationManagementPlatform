@@ -9,13 +9,14 @@
 [![MariaDB](https://img.shields.io/badge/MariaDB-12.3_LTS-003545?logo=mariadb&logoColor=white)](https://mariadb.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-This guide walks a project manager or integration lead through the IMP web UI, from signing in to signing off a project, using the sample **ACME Sync** project as the running example. It describes what the UI does today. Some parts of the model (RACI, field rules, flow links, overlays) can only be edited through the API for now; each section says so where it matters, and [What's not in this guide](#whats-not-in-this-guide) lists them in one place.
+This guide walks a project manager or integration lead through the IMP web UI, from signing in to signing off a project, using the sample **ACME Sync** project as the running example. It describes what the UI does today. Some parts of the model (RACI, field rules, firewall and path links, overlays) can only be edited through the API for now; each section says so where it matters, and [What's not in this guide](#whats-not-in-this-guide) lists them in one place.
 
-For the model behind the screens, read [concepts.md](./concepts.md) first.
+For the model behind the screens, read [concepts.md](./concepts.md) first. To install and start IMP and load the sample project, see [operations.md → First start and sample data](./operations.md#first-start-and-sample-data).
+
+Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH:mm:ss` (for example `2026-11-21 14:05:09`). The database stores UTC.
 
 ## Table of Contents
 
-- [0. Before you start](#0-before-you-start)
 - [1. Sign in, Home and the project list](#1-sign-in-home-and-the-project-list)
 - [2. Creating a new project](#2-creating-a-new-project)
 - [3. Tour of the project shell](#3-tour-of-the-project-shell)
@@ -33,46 +34,22 @@ For the model behind the screens, read [concepts.md](./concepts.md) first.
   - [4.11 RACI assignments](#411-raci-assignments)
   - [4.12 Members](#412-members)
 - [5. Validate — the readiness check](#5-validate--the-readiness-check)
-- [6. Flows — creating and configuring](#6-flows--creating-and-configuring)
-- [7. Preflight on DEV](#7-preflight-on-dev)
-- [8. Run now (DEV)](#8-run-now-dev)
-- [9. Triggering flows](#9-triggering-flows)
-  - [9.1 From the UI](#91-from-the-ui)
-  - [9.2 From a scheduled cron](#92-from-a-scheduled-cron)
-  - [9.3 From an inbound webhook](#93-from-an-inbound-webhook)
-- [10. Dead-letter](#10-dead-letter)
-- [11. Audit](#11-audit)
-- [12. Archiving and restoring entities](#12-archiving-and-restoring-entities)
-- [13. Project-manager checklist (sign-off)](#13-project-manager-checklist-sign-off)
+- [6. Map — the relationship map](#6-map--the-relationship-map)
+  - [6.1 What the map shows](#61-what-the-map-shows)
+  - [6.2 Using the map](#62-using-the-map)
+- [7. Flows — creating and configuring](#7-flows--creating-and-configuring)
+- [8. Preflight on DEV](#8-preflight-on-dev)
+- [9. Run now (DEV)](#9-run-now-dev)
+- [10. Triggering flows](#10-triggering-flows)
+  - [10.1 From the UI](#101-from-the-ui)
+  - [10.2 From a scheduled cron](#102-from-a-scheduled-cron)
+  - [10.3 From an inbound webhook](#103-from-an-inbound-webhook)
+- [11. Dead-letter](#11-dead-letter)
+- [12. Audit](#12-audit)
+- [13. Archiving and restoring entities](#13-archiving-and-restoring-entities)
+- [14. Project-manager checklist (sign-off)](#14-project-manager-checklist-sign-off)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
-
-## 0. Before you start
-
-You need a running IMP. The setup is covered in [operations.md](./operations.md#lifecycle-scripts-reference); in short, on a host with rootless Podman and a systemd user session:
-
-1. Copy `.env.example` to `.env` in the repo and set at least `IMP_BOOTSTRAP_ADMIN_EMAIL` and `IMP_BOOTSTRAP_ADMIN_PASSWORD`. The `IMP_SYS_*` and `IMP_WEBHOOK_SHARED_SECRET` values in the example match the bundled stub systems.
-2. Install and start:
-
-   ```bash
-   ./scripts/install.sh
-   ./scripts/start.sh
-   ```
-
-   `start.sh` prints the URLs. By default the web UI is at `http://localhost:28600` and the API (with its interactive docs at `/docs`) at `http://localhost:28601`. On first start the container runs the database migrations and creates the admin user from the two `.env` values.
-3. Optionally load the sample project:
-
-   ```bash
-   ./scripts/seed.sh
-   ```
-
-   This creates a project named `ACME Sync <number>` with six people, three systems (ACME CRM, ACME Billing, ACME Notifier), their endpoints, three connections, credential locations, one firewall rule, two SoR entries, three mappings with field rules, three flows, and RACI assignments. The CRM and Billing systems point at the stub services that run in the pod.
-
-To follow the logs while you work, use `./scripts/logs.sh`. To restart after changing `.env`, use `./scripts/restart.sh`.
-
-Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH:mm:ss` (for example `2026-11-21 14:05:09`). The database stores UTC.
-
-[↑ Back to TOC](#table-of-contents)
 
 ## 1. Sign in, Home and the project list
 
@@ -83,12 +60,13 @@ The header, on every page, shows:
 - **IMP — Integration Management Platform** (links to Home);
 - your email and your global role (`admin`, `editor` or `viewer`);
 - **API docs**, which opens the interactive API reference;
+- **Documents**, which opens this user guide inside the app (at `/documents/user-guide`). The table-of-contents links jump to each section, and links to other files in the repository open on GitHub;
 - the theme toggle (dark by default; the button shows **Light** or **Dark** for the theme it switches to, and your choice is remembered in this browser);
 - **Logout**.
 
 If the UI cannot reach the API you see "Could not reach the IMP API: …" with a **Retry** button.
 
-**Home** is a dashboard with three cards. **Welcome** briefly explains what IMP is for. **Recent projects** shows your five most recently updated active projects (ID, name, status and last-updated time, in your local time); click one to open it. **Getting started** lists the practical fill-in order described in [section 4](#4-filling-in-the-model-tab-by-tab). When you have a project, each step links to that tab in your most recent project. The **All projects** button opens the project list, and **API docs** opens the API reference.
+**Home** is a full-width dashboard with three cards. **Welcome** briefly explains what IMP is for. On a wide screen, **Recent projects** and **Getting started** sit side by side below it; on a narrow screen they stack. **Recent projects** shows your 10 most recently updated active projects (ID, name, status and last-updated time, in your local time); click one to open it. **Getting started** lists the practical fill-in order described in [section 4](#4-filling-in-the-model-tab-by-tab). When you have a project, each step links to that tab in your most recent project. The **All projects** button opens the project list, and **API docs** opens the API reference.
 
 The **Projects** page lists the projects you can see: all projects for an admin, otherwise only the projects you are a member of. Columns are ID, Name, Status and Created. Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
 
@@ -113,7 +91,7 @@ You need the global role `admin` or `editor`.
 
 Inside a project the top bar shows **← Projects**, the project's stable ID, its name, and an **archived** tag if it is archived. If you open a project you are not a member of (or one that does not exist), you see "Project not found, or you are not a member of it."
 
-The project has 17 tabs:
+The project has 18 tabs:
 
 | Tab | What it holds |
 |---|---|
@@ -133,6 +111,7 @@ The project has 17 tabs:
 | Dead-letter | Failed records and reprocessing |
 | Members | Who can see and change the project |
 | People | People involved in the project |
+| Map | A relationship map of every active record in the project |
 | Audit | Every write to the project |
 
 **Overview** shows the project name, ID and status, a **Description** card (problem, desired outcome, scope, out of scope, created, updated) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
@@ -152,7 +131,7 @@ Fields marked `*` are required. Viewers can open every tab, but saving answers w
 
 ## 4. Filling in the model, tab by tab
 
-A practical order is: Systems and their Endpoints, Connections, SoR, Mappings, then Credentials, Firewall, Path, and the requirements tabs. Flows come last (section 6). The project tabs follow this order. The Validate tab tells you what is still missing at any point.
+A practical order is: Systems and their Endpoints, Connections, SoR, Mappings, then Credentials, Firewall, Path, and the requirements tabs. Flows come last (section 7). The project tabs follow this order. The Validate tab tells you what is still missing at any point.
 
 Add people on the **People** tab whenever you know them (it sits near the end of the tab bar). You need them before you can link them to a system in [4.2 Systems](#42-systems).
 
@@ -328,7 +307,81 @@ A flow is not ready when it has no mappings, no connections, a `schedule` trigge
 
 [↑ Back to TOC](#table-of-contents)
 
-## 6. Flows — creating and configuring
+## 6. Map — the relationship map
+
+The **Map** tab (between **People** and **Audit**) draws one diagram of the whole project: every active record and how it links to the others. It is read straight from the database each time you open the tab, so it always shows the current state. Archived records are left out. Any project member, viewer or editor, can open it.
+
+Use it to check the model at a glance before you sign off: a system with no endpoint, a connection nobody is responsible for, or a mapping that no flow uses stands out quickly.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 6.1 What the map shows
+
+Records are drawn in six groups:
+
+| Group | Records |
+|---|---|
+| People | People in the project |
+| Systems & endpoints | Systems, their endpoints, and SoR entries |
+| Connections | Connections between endpoints |
+| Infrastructure | Credential locations, firewall rules and path intermediaries |
+| Mappings | Mappings |
+| Flows | Flows |
+
+The lines between records are labelled:
+
+| From | To | Label |
+|---|---|---|
+| System | Endpoint | exposes |
+| Source endpoint | Connection | source |
+| Connection | Destination endpoint | destination |
+| Source endpoint | Mapping | source |
+| Mapping | Target endpoint | target |
+| Flow | Mapping | step N (the mapping's run order) |
+| Flow | Connection | uses |
+| Flow | Flow | depends on |
+| Trigger endpoint | Flow | triggers |
+| SoR entry | System | owned by |
+| Credential location | Connection or endpoint | secret for |
+| Firewall rule | Connection or flow | allows |
+| Path intermediary | Connection, endpoint or flow | on path |
+| Person | System | Manager, SME or Backup SME |
+| Person | Connection | their responsibility on that connection |
+
+A small part of the ACME Sync map looks like this (simplified):
+
+```mermaid
+flowchart LR
+  P[Cara CRM SME] -- SME --> S[ACME CRM]
+  S -- exposes --> E1[List customers]
+  E1 -- source --> M[MAP-01 Customer]
+  M -- target --> E2[Upsert customer]
+  F[FLOW-01 Nightly Customer sync] -- step 1 --> M
+```
+
+Requirements (functional and non-functional) and business rules have no links to other records, so they are not drawn on the map. They are listed as chips in a card under the map instead; clicking a chip opens that requirement or rule in its tab, with its edit panel already open.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 6.2 Using the map
+
+- Each record shows its stable ID (where it has one) and its name. Each record type has its own shape; the legend above the map, under the group checkboxes, names each shape.
+- The checkboxes above the map hide or show a group. Hiding a group also hides its lines. **Select all** and **Deselect all**, next to the checkboxes, show or hide every group at once. With all groups hidden, the map shows a hint instead of a diagram.
+- **Click** a record (or move to it with **Tab** and press **Enter**) to highlight it, its direct links and the records directly linked to it (one hop). Everything else fades. The highlight stays while you scroll, so you can follow the lines across the map. Click the same record again, click an empty part of the map, or press **Esc** to clear it. Clicking another record moves the highlight there.
+- While nothing is highlighted, hovering over a record (or moving to it with **Tab**) previews its highlight.
+- The map scrolls inside its own box: use the mouse wheel, **Shift** + wheel to scroll sideways, or the scroll bars.
+- **Ctrl+click** a record (**⌘+click** on a Mac, or **Ctrl+Enter** from the keyboard) to open that record itself, not just its list:
+  - systems, connections, mappings, people, SoR entries, credentials, firewall rules, path intermediaries, requirements and business rules open in their tab with the record's edit panel already open;
+  - an endpoint opens its system's **Manage endpoints** window with that endpoint open for editing;
+  - a flow opens the flow's own page.
+- These links can be shared, so you can send someone a link to one record. They look like `/projects/<id>/connections?open=<connectionId>` or, for an endpoint, `/projects/<id>/systems?system=<systemId>&endpoint=<endpointId>`.
+- The map follows the dark or light theme you picked in the header.
+
+The same data is available from the API: `GET /api/v1/projects/:projectId/relationship-map` returns `{ nodes: [{ key, type, id, stableId, label, tab }], edges: [{ from, to, label }] }`. Each node's `tab` is the path of that record under `/projects/:projectId/`, for example `connections?open=12`, `systems?system=3&endpoint=7` or `flows/4`. Non-members get `404`. See [api-reference.md](./api-reference.md).
+
+[↑ Back to TOC](#table-of-contents)
+
+## 7. Flows — creating and configuring
 
 The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Created. **New flow** opens the create card:
 
@@ -347,7 +400,7 @@ ACME Sync has three flows: FLOW-01 Nightly Customer sync (schedule, `@daily`), F
 
 [↑ Back to TOC](#table-of-contents)
 
-## 7. Preflight on DEV
+## 8. Preflight on DEV
 
 Preflight is a read-only check that the chosen environment can run the flow. On the flow page, choose **DEV** and press **Preflight**. A **Preflight** card shows a status (**ok**, **warning** or **failed**) and:
 
@@ -361,39 +414,39 @@ Preflight in PROD needs the global role admin or editor. Every run also starts w
 
 [↑ Back to TOC](#table-of-contents)
 
-## 8. Run now (DEV)
+## 9. Run now (DEV)
 
 Choose the environment (start with **DEV**) and press **Run now**. The run is queued; the page shows "Queued job #n; waiting for the worker to pick it up…" and checks every 2 seconds, updating the notice and **Recent runs**, until the run finishes ("Run #r (job #n) finished: succeeded.") or 60 seconds pass. A run that takes longer keeps going; refresh later.
 
 **Recent runs** shows Run, Status (succeeded, partial, failed, running, queued, cancelled), Trigger, Total, OK, Fail, Skip, Started and Finished.
 
 - Records that already succeeded with the same idempotency key are skipped, so running a flow twice does not load them twice.
-- Records that fail go to [Dead-letter](#10-dead-letter); the run ends **partial** or **failed**.
+- Records that fail go to [Dead-letter](#11-dead-letter); the run ends **partial** or **failed**.
 - A whole-run failure (for example a failed preflight) is retried by the worker up to `IMP_WORKER_MAX_ATTEMPTS` times.
 
 Running in PROD needs the global role admin or editor. You need project editor rights to run at all.
 
 [↑ Back to TOC](#table-of-contents)
 
-## 9. Triggering flows
+## 10. Triggering flows
 
 A flow runs when someone presses Run now, when the scheduler fires it, or when a signed webhook arrives. Dead-letter reprocessing also starts runs.
 
 [↑ Back to TOC](#table-of-contents)
 
-### 9.1 From the UI
+### 10.1 From the UI
 
-**Run now** on the flow page, as in [section 8](#8-run-now-dev). Any trigger type can be run this way, in any environment you may use.
+**Run now** on the flow page, as in [section 9](#9-run-now-dev). Any trigger type can be run this way, in any environment you may use.
 
 [↑ Back to TOC](#table-of-contents)
 
-### 9.2 From a scheduled cron
+### 10.2 From a scheduled cron
 
 Flows with trigger `schedule` or `poll` and a cron are fired by the worker's scheduler, **in DEV only**. Supported cron values are `@minutely`, `@hourly`, `@daily` and `*/N * * * *`. A scheduled flow is not queued again while a run of it is still waiting or running. Scheduled runs appear in **Recent runs** with trigger `schedule`. See [engine.md](./engine.md#worker-loops) for the details.
 
 [↑ Back to TOC](#table-of-contents)
 
-### 9.3 From an inbound webhook
+### 10.3 From an inbound webhook
 
 A flow with trigger `webhook` runs when its trigger endpoint receives a signed request:
 
@@ -428,7 +481,7 @@ The run then shows up on the flow page with trigger `webhook`. More on webhook s
 
 [↑ Back to TOC](#table-of-contents)
 
-## 10. Dead-letter
+## 11. Dead-letter
 
 The **Dead-letter** tab lists records that failed in a run and are still open: DL #, Flow, Source PK, Error, Retryable (yes/no), Attempts, Last reprocess run, When, Updated (the last three only when there is data).
 
@@ -442,13 +495,13 @@ Only reprocessing closes a dead letter. A later normal run that loads the same r
 
 [↑ Back to TOC](#table-of-contents)
 
-## 11. Audit
+## 12. Audit
 
 The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `redact`, `run`, `reprocess`, `login` and `logout`. The before and after values are available through `GET /api/v1/projects/:projectId/audit`.
 
 [↑ Back to TOC](#table-of-contents)
 
-## 12. Archiving and restoring entities
+## 13. Archiving and restoring entities
 
 Nothing in IMP is deleted. **Archive** hides a row from active use; **Restore** brings it back. Uniqueness only counts active rows, so after archiving you can create a new row with the same name.
 
@@ -459,13 +512,13 @@ Nothing in IMP is deleted. **Archive** hides a row from active use; **Restore** 
 
 [↑ Back to TOC](#table-of-contents)
 
-## 13. Project-manager checklist (sign-off)
+## 14. Project-manager checklist (sign-off)
 
 Before you set the project to **Approved**:
 
 - [ ] Overview: problem, desired outcome, scope and out of scope are filled in.
 - [ ] Members: the right people are editors and viewers.
-- [ ] People: everyone involved is listed, with contact details.
+- [ ] People: everyone involved is listed, with contact details, and linked to their systems (Systems tab, **Manage people**).
 - [ ] Systems: at least two, each with Base URL and Auth method, and each with at least one endpoint.
 - [ ] Connections: one per network path, with both endpoints active.
 - [ ] SoR: every mapped entity has exactly one system of record.
@@ -474,7 +527,7 @@ Before you set the project to **Approved**:
 - [ ] Firewall: every rule linked to its connection and `verified`.
 - [ ] Requirements and business rules captured.
 - [ ] RACI: an Accountable on the project and on each flow (API).
-- [ ] Flows: mappings and connections linked (API); Validate shows **ready** for every flow.
+- [ ] Flows: mappings and connections linked on each flow's page; Validate shows **ready** for every flow.
 - [ ] Preflight on DEV is **ok** for every flow; a DEV run succeeds; Dead-letter is empty or explained.
 - [ ] Then edit the project on **Projects** and set Status to **Approved**.
 
@@ -485,9 +538,9 @@ Before you set the project to **Approved**:
 These parts of IMP work through the API (see **API docs**, or [api-reference.md](./api-reference.md)) but have no screen in the web UI yet:
 
 - field rules on mappings;
-- linking mappings and connections to flows, firewall rules to connections and flows, and path intermediaries to their targets;
+- linking firewall rules to connections and flows, and path intermediaries to their targets;
 - RACI assignments;
-- project roles of people, and people per system and per connection;
+- project roles of people, and people per connection;
 - per-environment overlays for endpoints and connections;
 - the webhook secret variable on an endpoint;
 - the error-handling policy (stored, but not used by the engine);

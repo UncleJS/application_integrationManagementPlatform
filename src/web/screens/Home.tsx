@@ -9,7 +9,7 @@ import { MeContext } from "../App.tsx";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 
-const RECENT = 5;
+const RECENT = 10;
 
 interface ProjectRow {
   id: number;
@@ -58,7 +58,7 @@ export function Home(): JSX.Element {
   const first = projects?.[0];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="w-full space-y-4">
       <ScreenHeader
         title="Home"
         subtitle={me ? `Signed in as ${me.email} (${me.role})` : undefined}
@@ -81,7 +81,7 @@ export function Home(): JSX.Element {
         </CardBody>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>Recent projects</CardHeader>
           <CardBody>

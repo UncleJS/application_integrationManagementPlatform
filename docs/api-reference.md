@@ -270,7 +270,23 @@ The tables below write that as "generic CRUD".
 | `PATCH` | `/projects/:projectId` | Editor | Update. Moving to `approved` requires an Accountable in RACI (`422`). A new project can't be created as `approved` |
 | `POST` | `/projects/:projectId/archive`, `/restore` | Global `admin` | Archive or restore |
 | `GET` | `/projects/:projectId/environments` | Read | Environments in `ordinal` order |
+| `GET` | `/projects/:projectId/relationship-map` | Read | Every active (non-archived) record in the project as nodes, and the links between them as edges. Used by the **Map** tab |
 | — | `/projects/:projectId/environments-crud` | Generic CRUD | Add, rename or archive environments |
+
+The relationship map is read-only and open to any project member (viewer or editor); non-members get `404`. Its shape:
+
+```json
+{
+  "nodes": [
+    { "key": "system:12", "type": "system", "id": 12, "stableId": "SYS-A", "label": "ACME CRM", "tab": "systems?open=12" }
+  ],
+  "edges": [
+    { "from": "system:12", "to": "endpoint:30", "label": "exposes" }
+  ]
+}
+```
+
+`key` is unique within the response and is what `from` and `to` refer to. `tab` is the path under `/projects/:projectId/` that opens that specific record: its tab with the record's edit panel open (for example `connections?open=12`), an endpoint inside its system's **Manage endpoints** window (`systems?system=3&endpoint=7`), or a flow's detail page (`flows/4`). Edge labels are `exposes`, `source`, `destination`, `target`, `step N`, `uses`, `depends on`, `triggers`, `owned by`, `secret for`, `allows`, `on path`, a person's system role (Manager, SME, Backup SME) or their connection responsibility. Requirements and business rules appear as nodes without edges.
 
 [↑ Back to TOC](#table-of-contents)
 

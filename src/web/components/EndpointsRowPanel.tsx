@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, errorMessage, isAbortError } from "../api.ts";
 import { invalidateFk } from "../fk.ts";
 import { endpointFields } from "../endpointFields.ts";
@@ -42,6 +43,19 @@ export function EndpointsRowPanel({
   const [rows, setRows] = useState<EndpointRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [params, setParams] = useSearchParams();
+
+  // Deep link from the Map tab: ?system=<id>&endpoint=<id> opens this system's
+  // endpoints window with that endpoint in the editor.
+  const wantSystem = Number(params.get("system"));
+  const wantEndpoint = Number(params.get("endpoint"));
+  useEffect(() => {
+    if (wantSystem !== system.id || !wantEndpoint) return;
+    setEditId(wantEndpoint);
+    setOpen(true);
+    setParams((p) => { const n = new URLSearchParams(p); n.delete("system"); n.delete("endpoint"); return n; }, { replace: true });
+  }, [wantSystem, wantEndpoint, system.id, setParams]);
 
   // Endpoints per system are a short list; fetch up to the API max.
   const listUrl = `/api/v1/systems/${system.id}/endpoints?limit=1000`;
@@ -93,7 +107,7 @@ export function EndpointsRowPanel({
       <Modal
         open={open}
         label={`Endpoints for ${system.name ?? system.stable_id ?? "system"}`}
-        onClose={() => setOpen(false)}
+        onClose={() => { setOpen(false); setEditId(null); }}
         title={
           <div className="flex items-center gap-2">
             <span className="font-semibold">Endpoints —</span>
@@ -106,6 +120,7 @@ export function EndpointsRowPanel({
           systemId={system.id}
           rows={rows}
           onReload={afterMutate}
+          initialEditId={editId}
         />
       </Modal>
     </div>
@@ -113,16 +128,26 @@ export function EndpointsRowPanel({
 }
 
 function EndpointsManageBody({
-  systemId, rows, onReload,
+  systemId, rows, onReload, initialEditId,
 }: {
   systemId: number;
   rows: EndpointRow[] | null;
   onReload: () => Promise<void>;
+  initialEditId?: number | null;   // open this endpoint's editor once rows load
 }) {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<EndpointRow | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const handledEditId = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!initialEditId || rows == null || handledEditId.current === initialEditId) return;
+    handledEditId.current = initialEditId;
+    const row = rows.find((r) => r.id === initialEditId);
+    if (row && row.archived_at_UTC == null) { setEditing(row); setCreating(false); }
+    else setErr(row ? `Endpoint #${initialEditId} is archived.` : `Endpoint #${initialEditId} not found on this system.`);
+  }, [initialEditId, rows]);
   const [busy, setBusy] = useState<number | null>(null);
 
   async function onArchive(id: number) {

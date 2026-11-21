@@ -18,6 +18,8 @@
     "@elysiajs/cors": "^1.1.1",
     "@elysiajs/swagger": "^1.1.6",
     "elysia": "^1.1.26",
+    "marked": "^15.0.4",
+    "mermaid": "^11.4.1",
     "mysql2": "^3.11.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

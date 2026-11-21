@@ -25,6 +25,7 @@ import { preflightRoutes } from "./routes/preflight.ts";
 import { deadLetterRoutes } from "./routes/dead-letter.ts";
 import { reconcileRoutes } from "./routes/reconcile.ts";
 import { auditRoutes } from "./routes/audit.ts";
+import { relationshipMapRoutes } from "./routes/relationship-map.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 
 const PORT = Number(process.env.IMP_API_PORT ?? 28601);
@@ -159,7 +160,8 @@ export const app = baseApp
       .use(preflightRoutes)
       .use(deadLetterRoutes)
       .use(reconcileRoutes)
-      .use(auditRoutes),
+      .use(auditRoutes)
+      .use(relationshipMapRoutes),
   )
   .listen({ port: PORT, hostname: "0.0.0.0" });
 

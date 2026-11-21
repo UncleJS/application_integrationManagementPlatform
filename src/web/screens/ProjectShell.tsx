@@ -7,7 +7,7 @@ import { ErrorBox } from "../components/ui.tsx";
 
 // Order follows the user guide's practical fill-in order (docs/user-guide.md
 // section 4): Overview, then Systems → Connections → SoR → Mappings → infra →
-// requirements → Flows, then the operational tabs, with People and Audit last.
+// requirements → Flows, then the operational tabs, with People, Map and Audit last.
 // Endpoints stays nested in the Systems row panel and is not a top-level tab.
 const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "", label: "Overview", end: true },
@@ -26,6 +26,7 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "dead-letter", label: "Dead-letter" },
   { to: "members", label: "Members" },
   { to: "people", label: "People" },
+  { to: "map", label: "Map" },
   { to: "audit", label: "Audit" },
 ];
 

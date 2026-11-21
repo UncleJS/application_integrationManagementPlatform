@@ -68,6 +68,7 @@ export function App(): JSX.Element {
             <Link to="/" className="text-base font-semibold text-foreground">IMP — Integration Management Platform</Link>
             <div className="flex items-center gap-2 text-sm text-foreground">
               <span>{me.email} <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-xs text-foreground">{me.role}</span></span>
+              <Link className="text-foreground underline" to="/documents/user-guide">Documents</Link>
               <a className="text-foreground underline" href="/docs" target="_blank" rel="noreferrer">API docs</a>
               <ThemeToggle />
               <Button variant="ghost" onClick={logout}>Logout</Button>

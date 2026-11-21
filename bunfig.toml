@@ -1,6 +1,8 @@
 [install]
 exact = false
-auto = "auto"
+# Never auto-install packages at runtime; dependencies come from the image build
+# (bun install against package.json + bun.lock).
+auto = "disable"
 
 [test]
 preload = ["./tests/setup.ts"]

@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import type { RowDataPacket } from "mysql2";
 import { rawPool } from "../db/client.ts";
-import { resolveCredentialForConnection, resolveEndpointForEnv } from "./resolve.ts";
+import {
+  CredentialResolutionError, resolveCredential, resolveCredentialForFlowEndpoint, resolveEndpointForEnv,
+} from "./resolve.ts";
 import { connectorFor } from "./connectors/registry.ts";
 
 // Read-only walk: Flow → flow_connection → Connection → (source endpoint, dest
@@ -8,6 +12,12 @@ import { connectorFor } from "./connectors/registry.ts";
 // path intermediaries → credential locations (assert env var NAMES are set,
 // never read values for output) → RACI for flow + each connection + each
 // system. Returns a structured report.
+//
+// Every active mapping of the flow is checked (not only the first). The
+// credential checked for each mapping endpoint is the SAME one a run uses
+// (resolveCredentialForFlowEndpoint); per-connection credentialPresence uses
+// resolveCredential({connectionId}). Only ^IMP_SYS_* env var names are read.
+// Archived flows/mappings/endpoints/systems are rejected or skipped.
 
 export interface PreflightConnectionReport {
   connectionStableId: string;
@@ -34,51 +44,110 @@ export interface PreflightReport {
   destConnectorCheck: { mechanism: string; ok: boolean; detail?: string };
   connections: PreflightConnectionReport[];
   flowPeople: Array<{ role: "R" | "A" | "C" | "I"; fullName: string }>;
+  // One entry per active mapping (additive; the source/dest fields above
+  // describe the first mapping for backward compatibility).
+  mappingChecks: PreflightMappingReport[];
   warnings: string[];
   errors: string[];
 }
+
+export interface PreflightMappingReport {
+  mappingStableId: string;
+  sourceEndpointStableId: string;
+  destEndpointStableId: string;
+  sourceConnectorCheck: { mechanism: string; ok: boolean; detail?: string };
+  destConnectorCheck: { mechanism: string; ok: boolean; detail?: string };
+  sourceCredential: { envVarName: string | null; present: boolean };
+  destCredential: { envVarName: string | null; present: boolean };
+}
+
+type Check = { mechanism: string; ok: boolean; detail?: string };
 
 export async function runPreflight(projectId: number, flowId: number, environmentId: number): Promise<PreflightReport> {
   const errors: string[] = [];
   const warnings: string[] = [];
 
   const [flowRows] = await rawPool.query<RowDataPacket[]>(
-    "SELECT id, stable_id FROM flow WHERE id = ?", [flowId],
+    "SELECT id, stable_id, archived_at_UTC FROM flow WHERE id = ?", [flowId],
   );
   if (!flowRows[0]) throw new Error(`flow #${flowId}`);
   const flowStableId = String(flowRows[0].stable_id);
+  if (flowRows[0].archived_at_UTC != null) errors.push(`flow ${flowStableId} is archived`);
 
   const [envRows] = await rawPool.query<RowDataPacket[]>(
-    "SELECT code FROM environment WHERE id = ?", [environmentId],
+    "SELECT code, archived_at_UTC FROM environment WHERE id = ?", [environmentId],
   );
   const envCode = String(envRows[0]?.code ?? "?");
+  if (!envRows[0]) errors.push(`environment #${environmentId} does not exist`);
+  else if (envRows[0].archived_at_UTC != null) errors.push(`environment ${envCode} is archived`);
 
-  // Source/target endpoints come from the flow's first mapping.
+  // All active mappings (flow link and mapping both unarchived).
   const [mapRows] = await rawPool.query<RowDataPacket[]>(
-    `SELECT m.source_endpoint_id, m.target_endpoint_id
+    `SELECT m.id, m.stable_id, m.source_endpoint_id, m.target_endpoint_id
        FROM flow_mapping fm JOIN data_mapping m ON m.id = fm.mapping_id
-      WHERE fm.flow_id = ? AND fm.archived_at_UTC IS NULL ORDER BY fm.ordinal, fm.id LIMIT 1`,
+      WHERE fm.flow_id = ? AND fm.archived_at_UTC IS NULL AND m.archived_at_UTC IS NULL
+      ORDER BY fm.ordinal, fm.id`,
     [flowId],
   );
-  let sourceEndpointStableId = "?";
-  let destEndpointStableId = "?";
-  let sourceConnectorCheck: { mechanism: string; ok: boolean; detail?: string } = { mechanism: "?", ok: false, detail: "no mapping bound to flow" };
-  let destConnectorCheck: { mechanism: string; ok: boolean; detail?: string } = { mechanism: "?", ok: false, detail: "no mapping bound to flow" };
+  const mappingChecks: PreflightMappingReport[] = [];
+  const probed = new Map<string, Check>();
+  const probe = async (cfg: Parameters<ReturnType<typeof connectorFor>["preflight"]>[0], key: string): Promise<Check> => {
+    const hit = probed.get(key);
+    if (hit) return hit;
+    let r: Check;
+    try {
+      r = { mechanism: cfg.mechanism, ...(await connectorFor(cfg.mechanism).preflight(cfg)) };
+    } catch {
+      r = { mechanism: cfg.mechanism, ok: false, detail: "connector preflight error" };
+    }
+    probed.set(key, r);
+    return r;
+  };
 
-  if (mapRows[0]) {
-    const src = await resolveEndpointForEnv(mapRows[0].source_endpoint_id as number, environmentId);
-    const dst = await resolveEndpointForEnv(mapRows[0].target_endpoint_id as number, environmentId);
-    sourceEndpointStableId = `${src.systemStableId}.E${src.endpoint.local_seq}`;
-    destEndpointStableId = `${dst.systemStableId}.E${dst.endpoint.local_seq}`;
-    const srcConnector = connectorFor(src.config.mechanism);
-    const dstConnector = connectorFor(dst.config.mechanism);
-    sourceConnectorCheck = { mechanism: src.config.mechanism, ...(await srcConnector.preflight(src.config)) };
-    destConnectorCheck = { mechanism: dst.config.mechanism, ...(await dstConnector.preflight(dst.config)) };
-    if (!sourceConnectorCheck.ok) errors.push(`source endpoint ${sourceEndpointStableId} preflight: ${sourceConnectorCheck.detail}`);
-    if (!destConnectorCheck.ok) errors.push(`dest endpoint ${destEndpointStableId} preflight: ${destConnectorCheck.detail}`);
-  } else {
-    errors.push("flow has no mappings; cannot determine endpoints");
+  for (const m of mapRows) {
+    const label = String(m.stable_id ?? `#${m.id}`);
+    try {
+      const src = await resolveEndpointForEnv(m.source_endpoint_id as number, environmentId);
+      const dst = await resolveEndpointForEnv(m.target_endpoint_id as number, environmentId);
+      const srcId = src.endpoint.id as number;
+      const dstId = dst.endpoint.id as number;
+      const srcLabel = `${src.systemStableId}.E${src.endpoint.local_seq}`;
+      const dstLabel = `${dst.systemStableId}.E${dst.endpoint.local_seq}`;
+      const srcCred = src.config.mechanism === "webhook"
+        ? { envVarName: null, secretValue: null }
+        : await resolveCredentialForFlowEndpoint(flowId, srcId, dstId, environmentId);
+      const dstCred = await resolveCredentialForFlowEndpoint(flowId, dstId, srcId, environmentId);
+      const srcCheck = await probe({ ...src.config, envVarName: srcCred.envVarName }, `e${srcId}`);
+      const dstCheck = await probe({ ...dst.config, envVarName: dstCred.envVarName }, `e${dstId}`);
+      if (!srcCheck.ok) errors.push(`mapping ${label}: source endpoint ${srcLabel} preflight: ${srcCheck.detail}`);
+      if (!dstCheck.ok) errors.push(`mapping ${label}: dest endpoint ${dstLabel} preflight: ${dstCheck.detail}`);
+      if (dst.config.mechanism === "webhook") errors.push(`mapping ${label}: a webhook endpoint cannot be a target`);
+      if (srcCred.envVarName && srcCred.secretValue == null) {
+        errors.push(`mapping ${label}: env var '${srcCred.envVarName}' for source ${srcLabel} is not set`);
+      }
+      if (dstCred.envVarName && dstCred.secretValue == null) {
+        errors.push(`mapping ${label}: env var '${dstCred.envVarName}' for dest ${dstLabel} is not set`);
+      }
+      mappingChecks.push({
+        mappingStableId: label, sourceEndpointStableId: srcLabel, destEndpointStableId: dstLabel,
+        sourceConnectorCheck: srcCheck, destConnectorCheck: dstCheck,
+        sourceCredential: { envVarName: srcCred.envVarName, present: srcCred.secretValue != null },
+        destCredential: { envVarName: dstCred.envVarName, present: dstCred.secretValue != null },
+      });
+    } catch (e) {
+      // ArchivedConfigError / CredentialResolutionError / missing rows: these
+      // messages are produced by our own code (no raw network errors).
+      errors.push(`mapping ${label}: ${(e as Error).message}`);
+    }
   }
+  if (mapRows.length === 0) errors.push("flow has no active mappings; cannot determine endpoints");
+
+  const first = mappingChecks[0];
+  const none: Check = { mechanism: "?", ok: false, detail: "no active mapping bound to flow" };
+  const sourceEndpointStableId = first?.sourceEndpointStableId ?? "?";
+  const destEndpointStableId = first?.destEndpointStableId ?? "?";
+  const sourceConnectorCheck: Check = first?.sourceConnectorCheck ?? none;
+  const destConnectorCheck: Check = first?.destConnectorCheck ?? none;
 
   // Connections + their FW rules + path intermediaries + credentials + people
   const [connRows] = await rawPool.query<RowDataPacket[]>(
@@ -91,7 +160,7 @@ export async function runPreflight(projectId: number, flowId: number, environmen
   const connections: PreflightConnectionReport[] = [];
   for (const c of connRows) {
     const [overlayRows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT source_host, dest_host, ports FROM connection_env_overlay WHERE connection_id = ? AND environment_id = ? AND archived_at_UTC IS NULL",
+      "SELECT source_host, dest_host, ports FROM connection_env_overlay WHERE connection_id = ? AND environment_id = ? AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1",
       [c.id, environmentId],
     );
     const sourceHost = (overlayRows[0]?.source_host as string | undefined) ?? (c.source_host as string | null);
@@ -127,9 +196,15 @@ export async function runPreflight(projectId: number, flowId: number, environmen
       [c.id],
     );
 
-    const cred = await resolveCredentialForConnection(c.id as number, null, environmentId);
+    let cred: { envVarName: string | null; secretValue: string | null } = { envVarName: null, secretValue: null };
+    try {
+      cred = await resolveCredential({ connectionId: c.id as number, endpointId: null, environmentId });
+    } catch (e) {
+      if (!(e instanceof CredentialResolutionError)) throw e;
+      errors.push(`connection ${c.stable_id}: ${e.message}`);
+    }
     if (cred.envVarName && cred.secretValue == null) {
-      errors.push(`connection ${c.stable_id}: env var '${cred.envVarName}' is not set in process.env`);
+      warnings.push(`connection ${c.stable_id}: env var '${cred.envVarName}' is not set`);
     }
     const [peopleRows] = await rawPool.query<RowDataPacket[]>(
       `SELECT p.full_name, cp.responsibility, cp.side, cp.notes
@@ -170,6 +245,7 @@ export async function runPreflight(projectId: number, flowId: number, environmen
     checkedAt: new Date().toISOString(),
     sourceEndpointStableId, destEndpointStableId,
     sourceConnectorCheck, destConnectorCheck,
+    mappingChecks,
     connections, flowPeople, warnings, errors,
   };
 }

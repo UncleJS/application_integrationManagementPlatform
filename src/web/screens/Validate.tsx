@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import React, { useState } from "react";
 import { useParams } from "react-router-dom";
-import { api } from "../api.ts";
+import { api, errorMessage } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
 import type { ReadinessReport, Finding } from "../../validate/readiness.ts";
 
@@ -15,7 +17,7 @@ export function Validate(): JSX.Element {
   async function run() {
     setBusy(true); setErr(null);
     try { setReport(await api.post<ReadinessReport>(`/api/v1/projects/${projectId}/validate`)); }
-    catch (e) { setErr((e as Error).message); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(false); }
   }
 

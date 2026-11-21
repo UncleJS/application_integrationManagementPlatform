@@ -1,24 +1,49 @@
+/* SPDX-License-Identifier: CC-BY-NC-SA-4.0
+ * Copyright (C) 2026 Jaco Steyn */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* High-contrast dark theme tokens. Use only `text-foreground` for text — never
-   muted/zinc/gray/slate per the global standard. Semantic tokens (success,
-   warning, danger, archived) come pre-baked here so screens don't reach for
-   muted colors. */
+/* Theme tokens. Dark is the default (`:root` and [data-theme="dark"]); the
+   light palette lives on [data-theme="light"]. Use only `text-foreground` for
+   text — never muted/zinc/gray/slate per the global standard. Semantic tokens
+   (success, warning, danger, archived) are defined per theme so screens don't
+   reach for muted colors. */
 :root,
-html.dark {
+[data-theme="dark"] {
+  color-scheme: dark;
   --bg:       9 11 16;          /* #090b10 */
   --surface:  16 19 27;         /* #10131b */
   --elevated: 24 28 38;         /* #181c26 */
   --border:   60 68 86;         /* #3c4456 */
   --fg:       242 244 248;      /* #f2f4f8 — near white, 13:1+ on bg */
   --accent:   84 165 255;       /* #54a5ff */
+  --accent-hover: 128 188 255;  /* lighter on hover; accent-fg stays readable */
   --accent-fg: 5 8 14;
   --success:  90 220 160;
   --warning:  255 205 96;
   --danger:   255 110 110;
+  --danger-hover: 255 145 145;
   --archived: 200 200 220;      /* used WITH italic + opacity in components */
+  --backdrop: 0 0 0;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg:       244 246 250;      /* #f4f6fa */
+  --surface:  255 255 255;      /* #ffffff */
+  --elevated: 232 236 243;      /* #e8ecf3 */
+  --border:   150 160 178;      /* #96a0b2 */
+  --fg:       14 17 24;         /* #0e1118 — near black, 15:1+ on bg */
+  --accent:   0 86 196;         /* #0056c4 */
+  --accent-hover: 0 66 156;     /* darker on hover; white text stays readable */
+  --accent-fg: 255 255 255;
+  --success:  0 118 66;
+  --warning:  146 88 0;
+  --danger:   184 28 28;
+  --danger-hover: 150 20 20;
+  --archived: 70 72 96;
+  --backdrop: 10 12 20;
 }
 
 html, body, #root { height: 100%; }
@@ -28,14 +53,28 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
 .tabnum { font-variant-numeric: tabular-nums; }
 
 /* `text-secondary` is the one approved way to render slightly-less-prominent
-   text on this dark theme. Use it instead of `text-foreground/70` so the
+   text in either theme. Use it instead of `text-foreground/70` so the
    opacity ramp lives in one place. Still high-contrast — derived from --fg. */
 .text-secondary { color: rgb(var(--fg) / 0.7); }
 
 /* Keyboard-only focus ring; high contrast against background. */
 *:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
 
-/* Subtle scrollbar tuned for dark theme. */
+/* Subtle scrollbar, themed via tokens. */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: rgb(var(--border)); border-radius: 8px; }
 ::-webkit-scrollbar-thumb:hover { background: rgb(var(--accent)); }
+
+/* Primary / danger button hover. Specific selectors so no generic hover
+   utility can override the text colour: the text keeps --accent-fg on a
+   slightly shifted background in both themes. */
+button.btn.btn-primary:hover:not(:disabled),
+button.btn.btn-primary:focus-visible {
+  background-color: rgb(var(--accent-hover));
+  color: rgb(var(--accent-fg));
+}
+button.btn.btn-danger:hover:not(:disabled),
+button.btn.btn-danger:focus-visible {
+  background-color: rgb(var(--danger-hover));
+  color: rgb(var(--accent-fg));
+}

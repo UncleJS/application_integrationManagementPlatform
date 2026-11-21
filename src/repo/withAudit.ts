@@ -1,12 +1,15 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import type { Connection, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { rawPool } from "../db/client.ts";
-import { ConflictError } from "../shared/errors.ts";
+import { ConflictError, ValidationError } from "../shared/errors.ts";
 import { log } from "../shared/log.ts";
 import { type Actor, actorLabel } from "./context.ts";
 
 // Single chokepoint for mutations. Every write goes through here. The pattern:
 // 1. open a transaction
-// 2. SELECT the row "before" (if entityId is known)
+// 2. SELECT ... FOR UPDATE the row "before" (if entityId is known), so the
+//    snapshot can't drift from what the mutation actually changed
 // 3. run the caller-supplied mutation
 // 4. SELECT the row "after"
 // 5. INSERT into audit_entry (before/after JSON, actor, action)
@@ -23,6 +26,9 @@ export interface AuditedWrite<T> {
   entityId?: number | null;     // known up-front for update/archive/restore; null for create
   action: Action;
   table?: string;               // physical table name; if set, before/after are auto-loaded
+  // Owning project (audit_entry.project_id). When omitted it is derived from
+  // the before/after row's project_id column (or the id itself for projects).
+  projectId?: number | null;
   requestId?: string | null;
   outbox?: { topic: string; payload: Record<string, unknown> };
   run: (conn: PoolConnection) => Promise<T>;
@@ -30,11 +36,51 @@ export interface AuditedWrite<T> {
 
 const QUOTABLE_IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-async function loadRow(conn: Connection, table: string, id: number | null | undefined): Promise<Record<string, unknown> | null> {
+async function loadRow(
+  conn: Connection,
+  table: string,
+  id: number | null | undefined,
+  forUpdate = false,
+): Promise<Record<string, unknown> | null> {
   if (id == null) return null;
   if (!QUOTABLE_IDENT.test(table)) throw new Error(`unsafe table identifier: ${table}`);
-  const [rows] = await conn.query<RowDataPacket[]>(`SELECT * FROM \`${table}\` WHERE id = ?`, [id]);
+  const [rows] = await conn.query<RowDataPacket[]>(
+    `SELECT * FROM \`${table}\` WHERE id = ?${forUpdate ? " FOR UPDATE" : ""}`,
+    [id],
+  );
   return (rows[0] as Record<string, unknown>) ?? null;
+}
+
+// Driver errors that mean "the input was not acceptable" → 422 with a generic
+// code (the raw sqlMessage is logged, never returned).
+const DATA_ERRORS: Record<string, string> = {
+  ER_NO_REFERENCED_ROW: "invalid_reference",
+  ER_NO_REFERENCED_ROW_2: "invalid_reference",
+  ER_BAD_NULL_ERROR: "required_field_null",
+  ER_DATA_TOO_LONG: "value_too_long",
+  ER_TRUNCATED_WRONG_VALUE: "invalid_value",
+  ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: "invalid_value",
+  WARN_DATA_TRUNCATED: "invalid_value",
+  ER_WARN_DATA_OUT_OF_RANGE: "value_out_of_range",
+  ER_INVALID_JSON_TEXT: "invalid_json",
+};
+
+function truncRequestId(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const s = String(v).slice(0, 36);
+  return /^[A-Za-z0-9._:-]+$/.test(s) ? s : null;
+}
+
+function deriveProjectId(
+  w: { projectId?: number | null; entityType: string },
+  entityId: number | null,
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+): number | null {
+  if (w.projectId != null) return w.projectId;
+  if (w.entityType === "project") return entityId;
+  const v = after?.project_id ?? before?.project_id;
+  return v == null ? null : Number(v);
 }
 
 function jsonOrNull(v: unknown): string | null {
@@ -50,15 +96,20 @@ export async function withAudit<T>(w: AuditedWrite<T>): Promise<T> {
   const conn = await rawPool.getConnection();
   try {
     await conn.beginTransaction();
-    const before = w.table ? await loadRow(conn, w.table, w.entityId ?? null) : null;
+    const before = w.table ? await loadRow(conn, w.table, w.entityId ?? null, true) : null;
     let result: T;
     try {
       result = await w.run(conn);
     } catch (err) {
       const e = err as { code?: string; sqlMessage?: string };
       if (e?.code === "ER_DUP_ENTRY") {
-        await conn.rollback();
-        throw new ConflictError(`uniqueness violation: ${e.sqlMessage ?? "duplicate"}`);
+        // Never echo sqlMessage (leaks index names and values); log it instead.
+        log.warn("uniqueness violation", { entity: w.entityType, sqlMessage: e.sqlMessage });
+        throw new ConflictError("uniqueness_violation", { entityType: w.entityType });
+      }
+      if (e?.code && DATA_ERRORS[e.code]) {
+        log.warn("rejected write", { entity: w.entityType, code: e.code, sqlMessage: e.sqlMessage });
+        throw new ValidationError(DATA_ERRORS[e.code]!, { entityType: w.entityType });
       }
       throw err;
     }
@@ -71,23 +122,24 @@ export async function withAudit<T>(w: AuditedWrite<T>): Promise<T> {
     const after = w.table ? await loadRow(conn, w.table, entityId) : null;
 
     await conn.query(
-      `INSERT INTO audit_entry (actor_user_id, actor_label, entity_type, entity_id, action, before_json, after_json, request_id, occurred_at_UTC)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))`,
+      `INSERT INTO audit_entry (actor_user_id, actor_label, project_id, entity_type, entity_id, action, before_json, after_json, request_id, occurred_at_UTC)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))`,
       [
         w.actor.kind === "user" ? w.actor.userId : null,
-        actorLabel(w.actor),
+        actorLabel(w.actor).slice(0, 255),
+        deriveProjectId(w, entityId, before, after),
         w.entityType,
         entityId,
         w.action,
         jsonOrNull(before),
         jsonOrNull(after),
-        w.requestId ?? null,
+        truncRequestId(w.requestId),
       ],
     );
 
     if (w.outbox) {
       await conn.query(
-        `INSERT INTO outbox_event (topic, payload_json) VALUES (?, ?)`,
+        `INSERT INTO outbox_event (topic, payload_json, created_at_UTC) VALUES (?, ?, UTC_TIMESTAMP(6))`,
         [w.outbox.topic, jsonOrNull(w.outbox.payload)],
       );
     }

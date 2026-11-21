@@ -1,5 +1,6 @@
 .git
 .gitignore
+.claude
 planning
 node_modules
 dist
@@ -7,9 +8,14 @@ build
 coverage
 *.log
 .env
+.env.*
+!.env.example
 .bun
 bun.lockb
 .vite
 src/web/dist
-docs/openapi.generated.json
+docs
+quadlet
 README.md
+LICENSE.md
+dev.sh

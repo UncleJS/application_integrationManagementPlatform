@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { password as bunPassword } from "bun";
 
 // Bun ships a built-in argon2id-capable password helper.

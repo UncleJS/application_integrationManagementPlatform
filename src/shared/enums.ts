@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 // Single source of truth for the small enums that appear in BOTH the backend
 // validation schemas (Elysia t.Union(t.Literal(...))) AND the frontend form
 // option lists. Anything added here must be reflected by adding rows to the

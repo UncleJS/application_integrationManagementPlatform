@@ -7,7 +7,8 @@ coverage
 *.log
 .DS_Store
 .bun
-bun.lockb
 .vite
 src/web/dist
 docs/openapi.generated.json
+# bun.lock is committed (reproducible installs); the legacy binary lockfile is not.
+bun.lockb

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import type { Connection, RowDataPacket } from "mysql2/promise";
 
 // Stable-ID issuer. Reads `id_sequence(project_id, entity_type, next_value)` with
@@ -57,15 +59,21 @@ export async function issueProjectScopedStableId(
 ): Promise<string> {
   const prefix = ENTITY_PREFIX[entityType] ?? entityType.toUpperCase();
   const v = await nextSeq(conn, projectId, entityType);
-  if (entityType === "system") {
-    // SYS-A, SYS-B, ... wrap to SYS-AA after 26.
-    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    if (v <= 26) return `${prefix}-${letters[v - 1]}`;
-    const first = letters[Math.floor((v - 1) / 26) - 1];
-    const second = letters[(v - 1) % 26];
-    return `${prefix}-${first}${second}`;
-  }
+  if (entityType === "system") return `${prefix}-${bijectiveBase26(v)}`;
   return `${prefix}-${pad2(v)}`;
+}
+
+// 1 -> A, 26 -> Z, 27 -> AA, 702 -> ZZ, 703 -> AAA, ... (no upper bound).
+export function bijectiveBase26(n: number): string {
+  if (!Number.isInteger(n) || n < 1) throw new Error(`invalid sequence value ${n}`);
+  let out = "";
+  let v = n;
+  while (v > 0) {
+    const r = (v - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    v = Math.floor((v - 1) / 26);
+  }
+  return out;
 }
 
 export async function issueEndpointLocalSeq(

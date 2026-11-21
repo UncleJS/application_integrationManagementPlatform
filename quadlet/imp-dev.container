@@ -7,8 +7,10 @@ Requires=imp-pod-pod.service imp-mariadb.service imp-stub-crm.service imp-stub-b
 Image=localhost/imp-dev:latest
 ContainerName=imp-dev
 Pod=imp-pod.pod
+Label=io.imp.project=imp
 Volume=imp-workspace.volume:/workspace-state:Z
 EnvironmentFile=@REPO_DIR@/.env
+StopTimeout=45
 
 [Service]
 Restart=on-failure

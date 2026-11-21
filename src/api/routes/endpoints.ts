@@ -1,12 +1,18 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { Elysia, type Static, t } from "elysia";
-import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueEndpointLocalSeq } from "../../repo/ids.ts";
-import { authPlugin, requireRole } from "../auth.ts";
-import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { assertParentWritable } from "../../repo/scope.ts";
+import { authPlugin, authorizeRow } from "../auth.ts";
+import { loadRow, patchSchema, pickCols, setArchived, updateRow, upsertOverlay } from "../crud.ts";
+import { idParams, literalUnion, numericParams, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
 import { ENDPOINT_MECHANISM, ENDPOINT_PAGINATION_MODEL } from "../../shared/enums.ts";
+
+export const WEBHOOK_SECRET_ENV_VAR_PATTERN = "^IMP_(SYS|WEBHOOK)_[A-Z0-9_]+$";
 
 const endpointBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -20,133 +26,109 @@ const endpointBody = t.Object({
   deltaSupported: t.Optional(t.Boolean()),
   deltaField: t.Optional(t.String({ maxLength: 128 })),
   idempotencyKeyJsonpath: t.Optional(t.String({ maxLength: 512 })),
+  // Webhook endpoints: JSONPath of the record version (a changed version is processed again).
+  versionJsonpath: t.Optional(t.String({ maxLength: 255 })),
+  // Name of the env var holding this webhook endpoint's HMAC secret (never the value).
+  webhookSecretEnvVar: t.Optional(t.String({ maxLength: 128, pattern: WEBHOOK_SECRET_ENV_VAR_PATTERN })),
   notes: t.Optional(t.String()),
 });
 type EndpointBody = Static<typeof endpointBody>;
 
 const overlayBody = t.Object({
-  environmentId: t.Number(),
+  environmentId: t.Integer({ minimum: 1 }),
   baseUrl: t.Optional(t.String({ maxLength: 512 })),
   notes: t.Optional(t.String()),
 });
 
+const ENDPOINT_COLS: Record<string, string> = {
+  name: "name", purpose: "purpose", mechanism: "mechanism", operation: "operation",
+  pathOrResource: "path_or_resource", authMethodOverride: "auth_method_override",
+  rateLimitNotes: "rate_limit_notes", paginationModel: "pagination_model",
+  deltaSupported: "delta_supported", deltaField: "delta_field",
+  idempotencyKeyJsonpath: "idempotency_key_jsonpath", versionJsonpath: "version_jsonpath", webhookSecretEnvVar: "webhook_secret_env_var", notes: "notes",
+};
+
+const systemIdParams = numericParams("systemId");
+
 export const endpointRoutes = new Elysia({ name: "endpoints" })
   .use(authPlugin())
-  .get("/systems/:systemId/endpoints", async ({ params, query }) => {
+  .get("/systems/:systemId/endpoints", async ({ params, query, actor }) => {
+    await authorizeRow(actor, "system", params.systemId, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM endpoint WHERE system_id = ? ORDER BY local_seq${pageClause(parsePagination(query))}`,
-      [Number(params.systemId)],
+      `SELECT * FROM endpoint WHERE system_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
+      [params.systemId],
     );
     return rows;
-  }, { query: paginationQuery, detail: { tags: ["endpoints"], summary: "List endpoints in a system" } })
-  .get("/endpoints/:id", async ({ params }) => {
-    const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM endpoint WHERE id = ?", [Number(params.id)]);
-    if (!rows[0]) throw new NotFoundError(`endpoint #${params.id}`);
-    return rows[0];
-  }, { detail: { tags: ["endpoints"], summary: "Get endpoint" } })
-  .post("/systems/:systemId/endpoints", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const systemId = Number(params.systemId);
+  }, { params: systemIdParams, query: paginationQuery, detail: { tags: ["endpoints"], summary: "List endpoints in a system" } })
+  .get("/endpoints/:id", async ({ params, actor }) => {
+    await authorizeRow(actor, "endpoint", params.id, "read");
+    const r = await loadRow(rawPool, "endpoint", params.id);
+    if (!r) throw new NotFoundError(`endpoint #${params.id} not found`);
+    return r;
+  }, { params: idParams, detail: { tags: ["endpoints"], summary: "Get endpoint" } })
+  .post("/systems/:systemId/endpoints", async ({ params, body, actor, requestId }) => {
+    const systemId = params.systemId;
+    const projectId = await authorizeRow(actor, "system", systemId, "write");
+    const b = body as EndpointBody;
     return withAudit({
-      actor, entityType: "endpoint", action: "create", table: "endpoint",
+      actor, entityType: "endpoint", action: "create", table: "endpoint", projectId, requestId,
       run: async (conn) => {
-        const [sysRows] = await conn.query<RowDataPacket[]>("SELECT project_id, stable_id FROM `system` WHERE id = ?", [systemId]);
-        if (!sysRows[0]) throw new NotFoundError(`system #${systemId}`);
-        const projectId = sysRows[0].project_id as number;
+        await assertParentWritable(conn, "system", systemId);
+        const [sysRows] = await conn.query<RowDataPacket[]>("SELECT stable_id FROM `system` WHERE id = ? AND project_id = ?", [systemId, projectId]);
+        if (!sysRows[0]) throw new NotFoundError(`system #${systemId} not found`);
         const sysStableId = String(sysRows[0].stable_id);
         const localSeq = await issueEndpointLocalSeq(conn, projectId, systemId);
-        const b = body as EndpointBody;
-        const [res] = await conn.query(
-          `INSERT INTO endpoint (system_id, project_id, local_seq, system_stable_id, name, purpose, mechanism, operation, path_or_resource, auth_method_override, rate_limit_notes, pagination_model, delta_supported, delta_field, idempotency_key_jsonpath, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+        const [res] = await conn.query<ResultSetHeader>(
+          `INSERT INTO endpoint (system_id, project_id, local_seq, system_stable_id, name, purpose, mechanism, operation, path_or_resource, auth_method_override, rate_limit_notes, pagination_model, delta_supported, delta_field, idempotency_key_jsonpath, version_jsonpath, webhook_secret_env_var, notes, created_at_UTC, updated_at_UTC)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [
             systemId, projectId, localSeq, sysStableId,
             b.name, b.purpose ?? null, b.mechanism, b.operation ?? null,
             b.pathOrResource ?? null, b.authMethodOverride ?? null, b.rateLimitNotes ?? null,
             b.paginationModel ?? null, !!b.deltaSupported, b.deltaField ?? null,
-            b.idempotencyKeyJsonpath ?? null, b.notes ?? null,
+            b.idempotencyKeyJsonpath ?? null, b.versionJsonpath ?? null, b.webhookSecretEnvVar ?? null, b.notes ?? null,
           ],
-        ) as any;
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM endpoint WHERE id = ?", [res.insertId]);
-        return out[0];
+        );
+        return (await loadRow(conn, "endpoint", res.insertId)) as RowDataPacket;
       },
     });
-  }, { body: endpointBody, detail: { tags: ["endpoints"], summary: "Create endpoint (auto-issues SYS-X.E1/E2/…)" } })
-  .patch("/endpoints/:id", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.id);
-    return withAudit({
-      actor, entityType: "endpoint", entityId: id, action: "update", table: "endpoint",
-      run: async (conn) => {
-        const map: Record<string, string> = {
-          name: "name", purpose: "purpose", mechanism: "mechanism", operation: "operation",
-          pathOrResource: "path_or_resource", authMethodOverride: "auth_method_override",
-          rateLimitNotes: "rate_limit_notes", paginationModel: "pagination_model",
-          deltaSupported: "delta_supported", deltaField: "delta_field",
-          idempotencyKeyJsonpath: "idempotency_key_jsonpath", notes: "notes",
-        };
-        const sets: string[] = []; const vals: unknown[] = [];
-        const b = body as Partial<EndpointBody>;
-        for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
-        }
-        if (sets.length) await conn.query(`UPDATE endpoint SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM endpoint WHERE id = ?", [id]);
-        if (!out[0]) throw new NotFoundError(`endpoint #${id}`);
-        return out[0];
-      },
+  }, { params: systemIdParams, body: endpointBody, detail: { tags: ["endpoints"], summary: "Create endpoint (auto-issues SYS-X.E1/E2/…)" } })
+  .patch("/endpoints/:id", async ({ params, body, actor, requestId }) => {
+    const id = params.id;
+    const projectId = await authorizeRow(actor, "endpoint", id, "write");
+    const set = pickCols(body as Record<string, unknown>, ENDPOINT_COLS);
+    if (set.delta_supported === null) set.delta_supported = false;
+    return updateRow({
+      actor, requestId, table: "endpoint", entityType: "endpoint", id, projectId, set,
+      beforeWrite: async (conn, cur) => { await assertParentWritable(conn, "system", Number(cur.system_id)); },
     });
-  }, { body: t.Partial(endpointBody), detail: { tags: ["endpoints"], summary: "Update endpoint" } })
-  .post("/endpoints/:id/archive", async ({ params, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.id);
-    return withAudit({
-      actor, entityType: "endpoint", entityId: id, action: "archive", table: "endpoint",
-      run: async (conn) => {
-        await conn.query("UPDATE endpoint SET archived_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM endpoint WHERE id = ?", [id]);
-        return out[0];
-      },
-    });
-  }, { detail: { tags: ["endpoints"], summary: "Archive endpoint" } })
-  .post("/endpoints/:id/restore", async ({ params, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.id);
-    return withAudit({
-      actor, entityType: "endpoint", entityId: id, action: "restore", table: "endpoint",
-      run: async (conn) => {
-        await conn.query("UPDATE endpoint SET archived_at_UTC = NULL WHERE id = ?", [id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM endpoint WHERE id = ?", [id]);
-        return out[0];
-      },
-    });
-  }, { detail: { tags: ["endpoints"], summary: "Restore endpoint" } })
-  .get("/endpoints/:id/overlays", async ({ params, query }) => {
+  }, { params: idParams, body: patchSchema(endpointBody), detail: { tags: ["endpoints"], summary: "Update endpoint" } })
+  .post("/endpoints/:id/archive", async ({ params, actor, requestId }) => {
+    const id = params.id;
+    const projectId = await authorizeRow(actor, "endpoint", id, "write");
+    return setArchived({ actor, requestId, table: "endpoint", entityType: "endpoint", id, projectId, archive: true });
+  }, { params: idParams, detail: { tags: ["endpoints"], summary: "Archive endpoint" } })
+  .post("/endpoints/:id/restore", async ({ params, actor, requestId }) => {
+    const id = params.id;
+    const projectId = await authorizeRow(actor, "endpoint", id, "write");
+    return setArchived({ actor, requestId, table: "endpoint", entityType: "endpoint", id, projectId, archive: false });
+  }, { params: idParams, detail: { tags: ["endpoints"], summary: "Restore endpoint" } })
+  .get("/endpoints/:id/overlays", async ({ params, query, actor }) => {
+    await authorizeRow(actor, "endpoint", params.id, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ?${pageClause(parsePagination(query))}`,
-      [Number(params.id)],
+      `SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
+      [params.id],
     );
     return rows;
-  }, { query: paginationQuery, detail: { tags: ["endpoints"], summary: "List environment overlays for an endpoint" } })
-  .post("/endpoints/:id/overlays", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const endpointId = Number(params.id);
-    return withAudit({
-      actor, entityType: "endpoint_env_overlay", action: "create", table: "endpoint_env_overlay",
-      run: async (conn) => {
-        const b = body as Static<typeof overlayBody>;
-        const [res] = await conn.query(
-          `INSERT INTO endpoint_env_overlay (endpoint_id, environment_id, base_url, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
-           ON DUPLICATE KEY UPDATE base_url = VALUES(base_url), notes = VALUES(notes), updated_at_UTC = UTC_TIMESTAMP(6)`,
-          [endpointId, b.environmentId, b.baseUrl ?? null, b.notes ?? null],
-        ) as any;
-        const id = res.insertId || 0;
-        const [out] = await conn.query<RowDataPacket[]>(
-          "SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ? AND environment_id = ?",
-          [endpointId, b.environmentId],
-        );
-        return out[0] ?? { id };
-      },
+  }, { params: idParams, query: paginationQuery, detail: { tags: ["endpoints"], summary: "List environment overlays for an endpoint" } })
+  .post("/endpoints/:id/overlays", async ({ params, body, actor, requestId }) => {
+    const endpointId = params.id;
+    const projectId = await authorizeRow(actor, "endpoint", endpointId, "write");
+    const b = body as Static<typeof overlayBody>;
+    return upsertOverlay({
+      actor, requestId, table: "endpoint_env_overlay", entityType: "endpoint_env_overlay",
+      parentCol: "endpoint_id", parentTable: "endpoint", parentId: endpointId, projectId,
+      environmentId: b.environmentId,
+      values: { base_url: b.baseUrl ?? null, notes: b.notes ?? null },
     });
-  }, { body: overlayBody, detail: { tags: ["endpoints"], summary: "Upsert an environment overlay for an endpoint" } });
+  }, { params: idParams, body: overlayBody, detail: { tags: ["endpoints"], summary: "Upsert an environment overlay for an endpoint" } });

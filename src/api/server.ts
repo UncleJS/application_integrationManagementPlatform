@@ -1,13 +1,16 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { Elysia } from "elysia";
 import { swagger } from "@elysiajs/swagger";
 import { cors } from "@elysiajs/cors";
-import { HttpError, UnauthorizedError } from "../shared/errors.ts";
+import { HttpError } from "../shared/errors.ts";
 import { log } from "../shared/log.ts";
 import { ping } from "../db/client.ts";
 import { authPlugin } from "./auth.ts";
-import { SESSION_COOKIE, loadActor } from "../auth/sessions.ts";
+import { deleteStaleSessions } from "../auth/sessions.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { projectRoutes } from "./routes/projects.ts";
+import { memberRoutes } from "./routes/members.ts";
 import { entityRoutes } from "./routes/entities.ts";
 import { systemRoutes } from "./routes/systems.ts";
 import { endpointRoutes } from "./routes/endpoints.ts";
@@ -29,29 +32,77 @@ const IS_PROD = process.env.IMP_NODE_ENV === "production";
 
 await ping();
 
-// In prod, /docs and /openapi.json require an admin session. The OpenAPI spec
-// leaks the full entity surface, so we gate it the same way we gate write
-// endpoints. README promises "auth-protected in prod" — this is the enforcement.
-async function requireAdminForDocs(request: Request): Promise<void> {
-  const cookieHeader = request.headers.get("cookie") ?? "";
-  const m = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
-  const sid = m ? decodeURIComponent(m[1]!) : undefined;
-  const actor = await loadActor(sid);
-  if (!actor || actor.kind !== "user" || actor.role !== "admin") {
-    throw new UnauthorizedError("admin session required for API docs in production");
-  }
+// ── CORS / Origin allow-list ──────────────────────────────────────────────
+// IMP_CORS_ORIGINS: comma-separated exact origins (scheme://host[:port]).
+const ALLOWED_ORIGINS = new Set(
+  (process.env.IMP_CORS_ORIGINS ?? "http://localhost:28600")
+    .split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean),
+);
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+// Server-to-server webhooks are authenticated by HMAC, not by Origin.
+const ORIGIN_EXEMPT_PREFIX = "/api/v1/webhooks/";
+
+function isDocsPath(p: string): boolean {
+  return p === "/docs" || p.startsWith("/docs/") || p === "/openapi.json";
 }
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+// Session housekeeping: drop long-expired / long-revoked sessions hourly.
+const sessionCleanup = setInterval(() => {
+  deleteStaleSessions().catch((e) => log.warn("session cleanup failed", { message: (e as Error).message }));
+}, 60 * 60 * 1000);
+sessionCleanup.unref?.();
 
 // Split before the /openapi.json handler so it can call baseApp.handle(...)
 // without forming a self-reference cycle in Elysia's chained type inference.
 // baseApp owns the swagger plugin, so /docs/json is reachable through it.
-const baseApp = new Elysia()
-  .use(cors({ origin: true, credentials: true }))
-  .onRequest(async ({ request }) => {
-    if (!IS_PROD) return;
-    const p = new URL(request.url).pathname;
-    if (p === "/docs" || p.startsWith("/docs/") || p === "/openapi.json") {
-      await requireAdminForDocs(request);
+const baseApp = new Elysia({ systemRouter: false }) // Bun-native route params are non-configurable; Elysia 1.4 schema defaults (t.Numeric params) then throw -> 500
+  .onError(({ error, code, set }) => {
+    if (error instanceof HttpError) {
+      set.status = error.status;
+      return error.details === undefined ? { error: error.message } : { error: error.message, details: error.details };
+    }
+    switch (code) {
+      case "VALIDATION": {
+        set.status = 422;
+        const all = (error as { all?: Array<{ path?: string; message?: string }> }).all ?? [];
+        return { error: "validation_failed", details: all.map((e) => ({ path: e.path, message: e.message })) };
+      }
+      case "PARSE":
+        set.status = 400;
+        return { error: "invalid_body" };
+      case "NOT_FOUND":
+        set.status = 404;
+        return { error: "not_found" };
+      default:
+        break;
+    }
+    const message = (error as Error)?.message ?? "";
+    if (/request body is too large|payload too large/i.test(message)) {
+      set.status = 413;
+      return { error: "payload_too_large" };
+    }
+    log.error("unhandled error", { code, message });
+    set.status = 500;
+    return { error: "internal_server_error" };
+  })
+  .use(cors({
+    origin: (request: Request) => {
+      const o = request.headers.get("origin");
+      return o != null && ALLOWED_ORIGINS.has(o);
+    },
+    credentials: true,
+  }))
+  .onRequest(({ request }) => {
+    const path = new URL(request.url).pathname;
+    // API docs are a development aid only.
+    if (IS_PROD && isDocsPath(path)) return json(404, { error: "not_found" });
+    if (UNSAFE_METHODS.has(request.method) && !path.startsWith(ORIGIN_EXEMPT_PREFIX)) {
+      const origin = request.headers.get("origin");
+      if (origin != null && !ALLOWED_ORIGINS.has(origin)) return json(403, { error: "origin_not_allowed" });
     }
   })
   .use(swagger({
@@ -63,7 +114,7 @@ const baseApp = new Elysia()
         description: "OpenAPI 3.x contract for the IMP. Source of truth for clients.",
       },
       tags: [
-        { name: "auth" }, { name: "projects" }, { name: "people" }, { name: "raci" },
+        { name: "auth" }, { name: "projects" }, { name: "members" }, { name: "people" }, { name: "raci" },
         { name: "systems" }, { name: "endpoints" }, { name: "connections" }, { name: "mappings" },
         { name: "field-rules" }, { name: "flows" }, { name: "firewall" }, { name: "sor" },
         { name: "credentials" }, { name: "path" }, { name: "requirements" }, { name: "environments" },
@@ -72,15 +123,6 @@ const baseApp = new Elysia()
       ],
     },
   }))
-  .onError(({ error, code, set }) => {
-    if (error instanceof HttpError) {
-      set.status = error.status;
-      return { error: error.message, details: error.details ?? null };
-    }
-    log.error("unhandled error", { code, message: (error as Error)?.message });
-    set.status = 500;
-    return { error: "internal_server_error" };
-  })
   .get("/health", () => ({ ok: true }));
 
 export const app = baseApp
@@ -103,6 +145,7 @@ export const app = baseApp
       .use(webhookRoutes)
       .use(authPlugin())
       .use(projectRoutes)
+      .use(memberRoutes)
       .use(entityRoutes)
       .use(systemRoutes)
       .use(endpointRoutes)

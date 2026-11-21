@@ -1,2 +1,3 @@
 [Volume]
 VolumeName=imp-mariadb-data
+Label=io.imp.project=imp

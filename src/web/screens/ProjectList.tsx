@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api.ts";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
+import { api, errorMessage } from "../api.ts";
+import { usePagedList } from "../usePagedList.ts";
+import { Pager } from "../components/Pager.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
 import { rowToFormValues } from "../rowMap.ts";
@@ -19,19 +23,13 @@ const fields: FieldDef[] = [
 
 export function ProjectList(): JSX.Element {
   const nav = useNavigate();
-  const [rows, setRows] = useState<any[] | null>(null);
+  const list = usePagedList<any>("/api/v1/projects");
+  const { rows, err, setErr } = list;
+  const load = list.reload;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-
-  async function load() {
-    setErr(null);
-    try { setRows(await api.get<any[]>("/api/v1/projects")); }
-    catch (e) { setErr((e as Error).message); }
-  }
-  useEffect(() => { load(); }, []);
 
   const visibleRows = useMemo(() => {
     if (!rows) return [];
@@ -40,14 +38,14 @@ export function ProjectList(): JSX.Element {
 
   async function onArchive(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`/api/v1/projects/${id}/archive`); await load(); }
-    catch (e) { setErr((e as Error).message); }
+    try { await api.post(`/api/v1/projects/${id}/archive`); if (editing?.id === id) setEditing(null); load(); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
   async function onRestore(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`/api/v1/projects/${id}/restore`); await load(); }
-    catch (e) { setErr((e as Error).message); }
+    try { await api.post(`/api/v1/projects/${id}/restore`); load(); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
 
@@ -95,7 +93,7 @@ export function ProjectList(): JSX.Element {
           </div>
         }
       />
-      {err && <ErrorBox>{err}</ErrorBox>}
+      {err && <div className="mb-3"><ErrorBox>{err}</ErrorBox></div>}
 
       {creating && (
         <Card className="mb-4">
@@ -126,22 +124,26 @@ export function ProjectList(): JSX.Element {
           </CardHeader>
           <CardBody>
             <EntityForm
+              key={editing.id}
               fields={fields}
               initial={rowToFormValues(editing, fields)}
               submitLabel="Save changes"
               onSubmit={async (vals) => {
                 await api.patch(`/api/v1/projects/${editing.id}`, vals as any);
                 setEditing(null);
-                await load();
+                load();
               }}
             />
           </CardBody>
         </Card>
       )}
 
+      {rows == null && !err ? <Loading /> : (
       <EntityTable
         rows={visibleRows}
         onRow={(r) => nav(`/projects/${r.id}`)}
+        canOpen={(r) => r.archived_at_UTC == null}
+        rowLabel={() => "Open project"}
         columns={[
           { key: "stable_id", label: "ID", className: "tabnum" },
           { key: "name", label: "Name" },
@@ -151,6 +153,11 @@ export function ProjectList(): JSX.Element {
         ]}
         emptyText={showArchived ? "No projects." : "No active projects. Click ‘New project’."}
       />
+      )}
+      <div className="mt-3">
+        <Pager offset={list.offset} limit={list.limit} count={rows?.length ?? 0} loading={list.loading}
+          onChange={(o) => { setEditing(null); list.setOffset(o); }} />
+      </div>
     </div>
   );
 }

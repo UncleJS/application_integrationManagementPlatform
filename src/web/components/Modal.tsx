@@ -1,8 +1,13 @@
-import React, { useEffect, useId, useRef } from "react";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import React, { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
-// Accessible modal: role=dialog + aria-modal, focus trap on Tab, ESC + click-
-// outside close, focus restoration to the previously-active element. The
-// background gets `inert` so screen readers and keyboard nav can't reach it.
+// Accessible modal rendered in a portal on document.body: role=dialog +
+// aria-modal, focus trap on Tab, ESC + click-outside close, and focus is
+// restored to the element that opened it. Every other child of <body> gets
+// `inert` + aria-hidden while the dialog is open, so screen readers and
+// keyboard navigation can't reach the page underneath.
 
 const FOCUSABLE_SEL =
   'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -13,24 +18,33 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
 }
 
 export function Modal({
-  open, onClose, title, children, widthClass = "max-w-5xl",
+  open, onClose, title, label, children, widthClass = "max-w-5xl",
 }: {
   open: boolean;
   onClose: () => void;
   title?: React.ReactNode;
+  label?: string;            // accessible name when there is no visible title
   children: React.ReactNode;
   widthClass?: string;
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const previouslyFocused = useRef<HTMLElement | null>(null);
+  const portalRef = useRef<HTMLDivElement | null>(null);
+  const [mounted, setMounted] = useState(0);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
-    previouslyFocused.current = document.activeElement as HTMLElement | null;
+    const opener = document.activeElement as HTMLElement | null;
+
+    const host = document.createElement("div");
+    host.setAttribute("data-modal-root", "");
+    document.body.appendChild(host);
+    portalRef.current = host;
 
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") { e.stopPropagation(); onClose(); return; }
+      if (e.key === "Escape") { e.stopPropagation(); onCloseRef.current(); return; }
       if (e.key !== "Tab") return;
       const root = dialogRef.current;
       if (!root) return;
@@ -42,33 +56,26 @@ export function Modal({
       if (e.shiftKey) {
         if (active === first || !root.contains(active)) { e.preventDefault(); last.focus(); }
       } else {
-        if (active === last) { e.preventDefault(); first.focus(); }
+        if (active === last || !root.contains(active)) { e.preventDefault(); first.focus(); }
       }
     }
     document.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    // Mark the rest of the document as inert so screen readers + Tab cannot
-    // reach the underlying page while the dialog is open.
+    // Mark every sibling of the portal host inert (skip ones that already
+    // are, e.g. under another open modal, so we don't un-inert them later).
     const siblings: HTMLElement[] = [];
     for (const c of Array.from(document.body.children)) {
-      if (!(c instanceof HTMLElement)) continue;
-      if (dialogRef.current && c.contains(dialogRef.current)) continue;
+      if (!(c instanceof HTMLElement) || c === host) continue;
       if (!c.hasAttribute("inert")) {
         siblings.push(c);
         c.setAttribute("inert", "");
         c.setAttribute("aria-hidden", "true");
       }
     }
-
-    // Push initial focus into the dialog.
-    queueMicrotask(() => {
-      const root = dialogRef.current;
-      if (!root) return;
-      const items = focusableWithin(root);
-      (items[0] ?? root).focus();
-    });
+    // Force a render now that the host exists.
+    setMounted((n) => n + 1);
 
     return () => {
       document.removeEventListener("keydown", onKey);
@@ -77,21 +84,34 @@ export function Modal({
         c.removeAttribute("inert");
         c.removeAttribute("aria-hidden");
       }
-      previouslyFocused.current?.focus?.();
+      host.remove();
+      portalRef.current = null;
+      if (opener && document.contains(opener)) opener.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
-  if (!open) return null;
-  return (
+  // Push initial focus into the dialog once it is in the DOM.
+  useEffect(() => {
+    if (!open || !mounted) return;
+    const root = dialogRef.current;
+    if (!root) return;
+    if (root.contains(document.activeElement)) return;
+    const items = focusableWithin(root);
+    (items[0] ?? root).focus();
+  }, [open, mounted]);
+
+  if (!open || !portalRef.current) return null;
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-6"
-      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-backdrop/70 p-6"
+      onClick={() => onCloseRef.current()}
     >
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title != null ? titleId : undefined}
+        aria-label={title == null ? (label ?? "Dialog") : undefined}
         tabIndex={-1}
         className={`mt-12 w-full ${widthClass} rounded-lg border border-border bg-surface text-foreground shadow-xl outline-none`}
         onClick={(e) => e.stopPropagation()}
@@ -100,14 +120,16 @@ export function Modal({
           <div className="flex items-center justify-between border-b border-border p-3 text-foreground">
             <div id={titleId} className="text-foreground">{title}</div>
             <button
-              onClick={onClose}
+              type="button"
+              onClick={() => onCloseRef.current()}
               aria-label="Close"
               className="rounded-md px-2 py-0.5 text-foreground hover:bg-elevated"
-            >×</button>
+            ><span aria-hidden="true">×</span></button>
           </div>
         )}
         <div className="p-3 text-foreground">{children}</div>
       </div>
-    </div>
+    </div>,
+    portalRef.current,
   );
 }

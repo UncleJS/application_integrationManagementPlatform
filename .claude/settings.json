@@ -2,8 +2,47 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
-      "Bash(podman:*)",
-      "Bash(podman exec imp-dev:*)"
+      "Bash(podman ps:*)",
+      "Bash(podman logs:*)",
+      "Bash(podman images:*)",
+      "Bash(podman image ls:*)",
+      "Bash(podman image exists:*)",
+      "Bash(podman volume ls:*)",
+      "Bash(podman pod ls:*)",
+      "Bash(podman pod ps:*)",
+      "Bash(podman inspect:*)",
+      "Bash(podman container inspect:*)",
+      "Bash(podman image inspect:*)",
+      "Bash(podman healthcheck run imp-:*)",
+      "Bash(podman build:*)",
+      "Bash(podman exec imp-dev:*)",
+      "Bash(podman exec -w /workspace imp-dev:*)",
+      "Bash(systemctl --user status imp-:*)",
+      "Bash(journalctl --user -u imp-:*)",
+      "Bash(./scripts/build.sh:*)",
+      "Bash(./scripts/start.sh:*)",
+      "Bash(./scripts/stop.sh:*)",
+      "Bash(./scripts/restart.sh:*)",
+      "Bash(./scripts/install.sh:*)",
+      "Bash(./scripts/logs.sh:*)",
+      "Bash(./scripts/exec.sh:*)",
+      "Bash(./scripts/migrate.sh:*)",
+      "Bash(./scripts/seed.sh:*)",
+      "Bash(./scripts/test.sh:*)",
+      "Bash(./scripts/lock.sh:*)",
+      "Bash(./dev.sh:*)"
+    ],
+    "deny": [
+      "Bash(sudo:*)",
+      "Bash(sudo podman:*)",
+      "Bash(docker:*)",
+      "Bash(podman system reset:*)",
+      "Bash(podman system prune:*)",
+      "Bash(podman volume rm:*)",
+      "Bash(podman volume prune:*)",
+      "Bash(podman run --privileged:*)",
+      "Bash(podman run * --privileged:*)",
+      "Bash(./scripts/uninstall.sh --purge:*)"
     ]
   }
 }

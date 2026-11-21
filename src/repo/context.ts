@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 // The Actor type identifies who is performing a write. Every mutation through
 // withAudit() must pass one — there is no anonymous-write path.
 

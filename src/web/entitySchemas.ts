@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import React from "react";
 import type { ColumnDef } from "./components/EntityTable.tsx";
 import type { FieldDef } from "./components/EntityForm.tsx";
@@ -37,6 +39,14 @@ const projScopedItem = (path: string) =>
 
 const idCol = { key: "stable_id", label: "ID", className: "tabnum" };
 const createdCol = { key: "created_at_UTC", label: "Created" };
+
+// Stable IDs (FR-01, NFR-01, BR-01, …) are issued by the server on create and
+// cannot be changed: display-only on edit, absent on create.
+const stableIdField = (example: string): FieldDef => ({
+  key: "_stableId", label: "Stable ID", kind: "custom", editOnly: true,
+  help: `Issued by the server (e.g. ${example}); not editable.`,
+  render: (ctx) => React.createElement("span", { className: "text-sm text-foreground tabnum" }, ctx.editingRow?.stable_id ?? "—"),
+});
 
 function FkCell({ kind, id }: { kind: FkKind; id: number | null | undefined }) {
   const { projectId } = useParams();
@@ -264,7 +274,7 @@ export const entityScreens: EntityScreenSchema[] = [
       createdCol,
     ],
     fields: [
-      { key: "stableId", label: "Stable ID (e.g. FR-01)", kind: "text" },
+      stableIdField("FR-01"),
       { key: "statement", label: "Statement", kind: "textarea", required: true },
       { key: "priority", label: "Priority", kind: "select", options: opts(FUNCTIONAL_REQ_PRIORITY) },
       { key: "acceptance", label: "Acceptance criteria", kind: "textarea" },
@@ -276,7 +286,7 @@ export const entityScreens: EntityScreenSchema[] = [
     createUrl: (p) => `/api/v1/projects/${p}/non-functional-reqs`,
     columns: [idCol, { key: "category", label: "Category" }, { key: "target", label: "Target" }, createdCol],
     fields: [
-      { key: "stableId", label: "Stable ID (e.g. NFR-01)", kind: "text" },
+      stableIdField("NFR-01"),
       { key: "category", label: "Category", kind: "text", required: true },
       { key: "target", label: "Target", kind: "textarea", required: true },
     ],
@@ -287,7 +297,7 @@ export const entityScreens: EntityScreenSchema[] = [
     createUrl: (p) => `/api/v1/projects/${p}/business-rules`,
     columns: [idCol, { key: "rule", label: "Rule" }, { key: "applies_to", label: "Applies to" }, { key: "conflict_policy", label: "Conflict policy" }, createdCol],
     fields: [
-      { key: "stableId", label: "Stable ID (e.g. BR-01)", kind: "text" },
+      stableIdField("BR-01"),
       { key: "rule", label: "Rule", kind: "textarea", required: true },
       { key: "appliesTo", label: "Applies to entity", kind: "text" },
       { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: opts(CONFLICT_POLICY) },

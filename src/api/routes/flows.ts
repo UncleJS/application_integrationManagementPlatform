@@ -1,11 +1,15 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import { Elysia, type Static, t } from "elysia";
-import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
-import { authPlugin, requireRole } from "../auth.ts";
-import { literalUnion, paginationQuery, parsePagination, pageClause } from "../pagination.ts";
+import { assertProjectWritable, assertSameProject } from "../../repo/scope.ts";
+import { authPlugin, authorizeRow, requireProjectRead, requireProjectWrite } from "../auth.ts";
+import { linkRow, loadRow, patchSchema, pickCols, setArchived, unlinkRow, updateRow } from "../crud.ts";
+import { idParams, literalUnion, numericParams, paginationQuery, parsePagination, pageClause, projectIdParams } from "../pagination.ts";
 import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
 
 const flowBody = t.Object({
@@ -13,146 +17,139 @@ const flowBody = t.Object({
   direction: t.Optional(literalUnion(FLOW_DIRECTION)),
   triggerType: literalUnion(FLOW_TRIGGER_TYPE),
   triggerCron: t.Optional(t.String({ maxLength: 64 })),
-  triggerEndpointId: t.Optional(t.Number()),
+  triggerEndpointId: t.Optional(t.Integer({ minimum: 1 })),
   operationTypes: t.Optional(t.String({ maxLength: 64 })),
   deletePropagation: t.Optional(t.Union([t.Literal("none"), t.Literal("soft"), t.Literal("hard")])),
-  expectedVolume: t.Optional(t.Number()),
+  expectedVolume: t.Optional(t.Integer({ minimum: 0 })),
   orderingNotes: t.Optional(t.String()),
   notes: t.Optional(t.String()),
 });
 type FlowBody = Static<typeof flowBody>;
 
-const linkBody = t.Object({ id: t.Number(), ordinal: t.Optional(t.Number()) });
+const linkBody = t.Object({ id: t.Integer({ minimum: 1 }), ordinal: t.Optional(t.Integer({ minimum: 0 })) });
+
+const FLOW_COLS: Record<string, string> = {
+  name: "name", direction: "direction", triggerType: "trigger_type",
+  triggerCron: "trigger_cron", triggerEndpointId: "trigger_endpoint_id",
+  operationTypes: "operation_types", deletePropagation: "delete_propagation",
+  expectedVolume: "expected_volume", orderingNotes: "ordering_notes", notes: "notes",
+};
+
+const connLinkParams = numericParams("id", "connectionId");
+const mapLinkParams = numericParams("id", "mappingId");
 
 export const flowRoutes = new Elysia({ name: "flows" })
   .use(authPlugin())
-  .get("/projects/:projectId/flows", async ({ params, query }) => {
+  .get("/projects/:projectId/flows", async ({ params, query, actor }) => {
+    await requireProjectRead(actor, params.projectId);
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM flow WHERE project_id = ? ORDER BY id${pageClause(parsePagination(query))}`,
-      [Number(params.projectId)],
+      `SELECT * FROM flow WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
+      [params.projectId],
     );
     return rows;
-  }, { query: paginationQuery, detail: { tags: ["flows"], summary: "List flows" } })
-  .get("/flows/:id", async ({ params }) => {
-    const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM flow WHERE id = ?", [Number(params.id)]);
-    if (!rows[0]) throw new NotFoundError(`flow #${params.id}`);
-    return rows[0];
-  }, { detail: { tags: ["flows"], summary: "Get flow" } })
-  .post("/projects/:projectId/flows", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const projectId = Number(params.projectId);
+  }, { params: projectIdParams, query: paginationQuery, detail: { tags: ["flows"], summary: "List flows" } })
+  .get("/flows/:id", async ({ params, actor }) => {
+    await authorizeRow(actor, "flow", params.id, "read");
+    const r = await loadRow(rawPool, "flow", params.id);
+    if (!r) throw new NotFoundError(`flow #${params.id} not found`);
+    return r;
+  }, { params: idParams, detail: { tags: ["flows"], summary: "Get flow" } })
+  .post("/projects/:projectId/flows", async ({ params, body, actor, requestId }) => {
+    const projectId = params.projectId;
+    await requireProjectWrite(actor, projectId);
+    const b = body as FlowBody;
     return withAudit({
-      actor, entityType: "flow", action: "create", table: "flow",
+      actor, entityType: "flow", action: "create", table: "flow", projectId, requestId,
       run: async (conn) => {
+        await assertProjectWritable(conn, projectId);
+        await assertSameProject(conn, "endpoint", b.triggerEndpointId, projectId, { field: "triggerEndpointId" });
         const stableId = await issueProjectScopedStableId(conn, projectId, "flow");
-        const b = body as FlowBody;
-        const [res] = await conn.query(
+        const [res] = await conn.query<ResultSetHeader>(
           `INSERT INTO flow (project_id, stable_id, name, direction, trigger_type, trigger_cron, trigger_endpoint_id, operation_types, delete_propagation, expected_volume, ordering_notes, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [projectId, stableId, b.name, b.direction ?? "a_to_b", b.triggerType,
             b.triggerCron ?? null, b.triggerEndpointId ?? null,
             b.operationTypes ?? "upsert", b.deletePropagation ?? "none",
             b.expectedVolume ?? null, b.orderingNotes ?? null, b.notes ?? null],
-        ) as any;
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM flow WHERE id = ?", [res.insertId]);
-        return out[0];
+        );
+        return (await loadRow(conn, "flow", res.insertId)) as RowDataPacket;
       },
     });
-  }, { body: flowBody, detail: { tags: ["flows"], summary: "Create flow (auto-issues FLOW-NN)" } })
-  .patch("/flows/:id", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.id);
-    return withAudit({
-      actor, entityType: "flow", entityId: id, action: "update", table: "flow",
-      run: async (conn) => {
-        const map: Record<string, string> = {
-          name: "name", direction: "direction", triggerType: "trigger_type",
-          triggerCron: "trigger_cron", triggerEndpointId: "trigger_endpoint_id",
-          operationTypes: "operation_types", deletePropagation: "delete_propagation",
-          expectedVolume: "expected_volume", orderingNotes: "ordering_notes", notes: "notes",
-        };
-        const sets: string[] = []; const vals: unknown[] = [];
-        const b = body as Partial<FlowBody>;
-        for (const [k, col] of Object.entries(map)) {
-          if (Object.prototype.hasOwnProperty.call(b, k)) { sets.push(`\`${col}\` = ?`); vals.push((b as Record<string, unknown>)[k]); }
-        }
-        if (sets.length) await conn.query(`UPDATE flow SET ${sets.join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...vals, id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM flow WHERE id = ?", [id]);
-        if (!out[0]) throw new NotFoundError(`flow #${id}`);
-        return out[0];
+  }, { params: projectIdParams, body: flowBody, detail: { tags: ["flows"], summary: "Create flow (auto-issues FLOW-NN)" } })
+  .patch("/flows/:id", async ({ params, body, actor, requestId }) => {
+    const id = params.id;
+    const projectId = await authorizeRow(actor, "flow", id, "write");
+    const b = body as Partial<FlowBody>;
+    const set = pickCols(b as Record<string, unknown>, FLOW_COLS);
+    // NOT NULL columns with defaults: null resets to the default.
+    if (set.direction === null) set.direction = "a_to_b";
+    if (set.operation_types === null) set.operation_types = "upsert";
+    if (set.delete_propagation === null) set.delete_propagation = "none";
+    return updateRow({
+      actor, requestId, table: "flow", entityType: "flow", id, projectId, set,
+      beforeWrite: async (conn) => {
+        await assertSameProject(conn, "endpoint", b.triggerEndpointId, projectId, { field: "triggerEndpointId" });
       },
     });
-  }, { body: t.Partial(flowBody), detail: { tags: ["flows"], summary: "Update flow" } })
-  .post("/flows/:id/archive", async ({ params, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.id);
-    return withAudit({
-      actor, entityType: "flow", entityId: id, action: "archive", table: "flow",
-      run: async (conn) => {
-        await conn.query("UPDATE flow SET archived_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM flow WHERE id = ?", [id]);
-        return out[0];
-      },
-    });
-  }, { detail: { tags: ["flows"], summary: "Archive flow" } })
-  .post("/flows/:id/restore", async ({ params, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const id = Number(params.id);
-    return withAudit({
-      actor, entityType: "flow", entityId: id, action: "restore", table: "flow",
-      run: async (conn) => {
-        await conn.query("UPDATE flow SET archived_at_UTC = NULL WHERE id = ?", [id]);
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM flow WHERE id = ?", [id]);
-        return out[0];
-      },
-    });
-  }, { detail: { tags: ["flows"], summary: "Restore flow" } })
+  }, { params: idParams, body: patchSchema(flowBody), detail: { tags: ["flows"], summary: "Update flow" } })
+  .post("/flows/:id/archive", async ({ params, actor, requestId }) => {
+    const id = params.id;
+    const projectId = await authorizeRow(actor, "flow", id, "write");
+    return setArchived({ actor, requestId, table: "flow", entityType: "flow", id, projectId, archive: true });
+  }, { params: idParams, detail: { tags: ["flows"], summary: "Archive flow" } })
+  .post("/flows/:id/restore", async ({ params, actor, requestId }) => {
+    const id = params.id;
+    const projectId = await authorizeRow(actor, "flow", id, "write");
+    return setArchived({ actor, requestId, table: "flow", entityType: "flow", id, projectId, archive: false });
+  }, { params: idParams, detail: { tags: ["flows"], summary: "Restore flow" } })
   // ── link tables ─────────────────────────────────────────────────────────
-  .get("/flows/:id/connections", async ({ params, query }) => {
+  .get("/flows/:id/connections", async ({ params, query, actor }) => {
+    await authorizeRow(actor, "flow", params.id, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT fc.*, c.stable_id, c.name FROM flow_connection fc JOIN connection c ON c.id = fc.connection_id WHERE fc.flow_id = ? AND fc.archived_at_UTC IS NULL ORDER BY fc.ordinal${pageClause(parsePagination(query))}`,
-      [Number(params.id)],
+      `SELECT fc.*, c.stable_id, c.name FROM flow_connection fc JOIN connection c ON c.id = fc.connection_id
+        WHERE fc.flow_id = ? AND fc.archived_at_UTC IS NULL ORDER BY fc.ordinal ASC, fc.id ASC${pageClause(parsePagination(query))}`,
+      [params.id],
     );
     return rows;
-  }, { query: paginationQuery, detail: { tags: ["flows"], summary: "List connections used by flow" } })
-  .post("/flows/:id/connections", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const flowId = Number(params.id);
-    return withAudit({
-      actor, entityType: "flow_connection", action: "create", table: "flow_connection",
-      run: async (conn) => {
-        const b = body as Static<typeof linkBody>;
-        await conn.query(
-          `INSERT INTO flow_connection (flow_id, connection_id, ordinal, created_at_UTC) VALUES (?, ?, ?, UTC_TIMESTAMP(6))
-           ON DUPLICATE KEY UPDATE ordinal = VALUES(ordinal), archived_at_UTC = NULL`,
-          [flowId, b.id, b.ordinal ?? 0],
-        );
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM flow_connection WHERE flow_id = ? AND connection_id = ?", [flowId, b.id]);
-        return out[0];
-      },
+  }, { params: idParams, query: paginationQuery, detail: { tags: ["flows"], summary: "List connections used by flow" } })
+  .post("/flows/:id/connections", async ({ params, body, actor, requestId }) => {
+    const flowId = params.id;
+    const projectId = await authorizeRow(actor, "flow", flowId, "write");
+    return linkRow({
+      actor, requestId, table: "flow_connection", parentCol: "flow_id", parentTable: "flow", parentId: flowId,
+      childCol: "connection_id", childTable: "connection", childId: body.id, ordinal: body.ordinal, projectId,
     });
-  }, { body: linkBody, detail: { tags: ["flows"], summary: "Link a connection to a flow" } })
-  .get("/flows/:id/mappings", async ({ params, query }) => {
+  }, { params: idParams, body: linkBody, detail: { tags: ["flows"], summary: "Link a connection to a flow" } })
+  .post("/flows/:id/connections/:connectionId/archive", async ({ params, actor, requestId }) => {
+    const flowId = params.id;
+    const projectId = await authorizeRow(actor, "flow", flowId, "write");
+    return unlinkRow({
+      actor, requestId, table: "flow_connection", parentCol: "flow_id", parentTable: "flow", parentId: flowId,
+      childCol: "connection_id", childTable: "connection", childId: params.connectionId, projectId,
+    });
+  }, { params: connLinkParams, detail: { tags: ["flows"], summary: "Unlink (archive) a connection from a flow" } })
+  .get("/flows/:id/mappings", async ({ params, query, actor }) => {
+    await authorizeRow(actor, "flow", params.id, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT fm.*, m.stable_id, m.entity FROM flow_mapping fm JOIN data_mapping m ON m.id = fm.mapping_id WHERE fm.flow_id = ? AND fm.archived_at_UTC IS NULL ORDER BY fm.ordinal${pageClause(parsePagination(query))}`,
-      [Number(params.id)],
+      `SELECT fm.*, m.stable_id, m.entity FROM flow_mapping fm JOIN data_mapping m ON m.id = fm.mapping_id
+        WHERE fm.flow_id = ? AND fm.archived_at_UTC IS NULL ORDER BY fm.ordinal ASC, fm.id ASC${pageClause(parsePagination(query))}`,
+      [params.id],
     );
     return rows;
-  }, { query: paginationQuery, detail: { tags: ["flows"], summary: "List mappings used by flow" } })
-  .post("/flows/:id/mappings", async ({ params, body, actor }) => {
-    requireRole(actor, "admin", "editor");
-    const flowId = Number(params.id);
-    return withAudit({
-      actor, entityType: "flow_mapping", action: "create", table: "flow_mapping",
-      run: async (conn) => {
-        const b = body as Static<typeof linkBody>;
-        await conn.query(
-          `INSERT INTO flow_mapping (flow_id, mapping_id, ordinal, created_at_UTC) VALUES (?, ?, ?, UTC_TIMESTAMP(6))
-           ON DUPLICATE KEY UPDATE ordinal = VALUES(ordinal), archived_at_UTC = NULL`,
-          [flowId, b.id, b.ordinal ?? 0],
-        );
-        const [out] = await conn.query<RowDataPacket[]>("SELECT * FROM flow_mapping WHERE flow_id = ? AND mapping_id = ?", [flowId, b.id]);
-        return out[0];
-      },
+  }, { params: idParams, query: paginationQuery, detail: { tags: ["flows"], summary: "List mappings used by flow" } })
+  .post("/flows/:id/mappings", async ({ params, body, actor, requestId }) => {
+    const flowId = params.id;
+    const projectId = await authorizeRow(actor, "flow", flowId, "write");
+    return linkRow({
+      actor, requestId, table: "flow_mapping", parentCol: "flow_id", parentTable: "flow", parentId: flowId,
+      childCol: "mapping_id", childTable: "data_mapping", childId: body.id, ordinal: body.ordinal, projectId,
     });
-  }, { body: linkBody, detail: { tags: ["flows"], summary: "Link a mapping to a flow" } });
+  }, { params: idParams, body: linkBody, detail: { tags: ["flows"], summary: "Link a mapping to a flow" } })
+  .post("/flows/:id/mappings/:mappingId/archive", async ({ params, actor, requestId }) => {
+    const flowId = params.id;
+    const projectId = await authorizeRow(actor, "flow", flowId, "write");
+    return unlinkRow({
+      actor, requestId, table: "flow_mapping", parentCol: "flow_id", parentTable: "flow", parentId: flowId,
+      childCol: "mapping_id", childTable: "data_mapping", childId: params.mappingId, projectId,
+    });
+  }, { params: mapLinkParams, detail: { tags: ["flows"], summary: "Unlink (archive) a mapping from a flow" } });

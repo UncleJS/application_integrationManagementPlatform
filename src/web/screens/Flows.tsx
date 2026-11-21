@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
+import React, { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { api } from "../api.ts";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Pill, ScreenHeader } from "../components/ui.tsx";
+import { api, errorMessage } from "../api.ts";
+import { usePagedList } from "../usePagedList.ts";
+import { Pager } from "../components/Pager.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
 import { rowToFormValues } from "../rowMap.ts";
@@ -23,30 +27,24 @@ const fields: FieldDef[] = [
 export function Flows(): JSX.Element {
   const { projectId } = useParams();
   const nav = useNavigate();
-  const [rows, setRows] = useState<any[] | null>(null);
+  const list = usePagedList<any>(projectId ? `/api/v1/projects/${projectId}/flows` : null);
+  const { rows, err, setErr } = list;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-
-  async function load() {
-    setErr(null);
-    try { setRows(await api.get<any[]>(`/api/v1/projects/${projectId}/flows`)); }
-    catch (e) { setErr((e as Error).message); }
-  }
-  useEffect(() => { load(); setCreating(false); setEditing(null); }, [projectId]);
+  const load = list.reload;
 
   async function onArchive(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`/api/v1/flows/${id}/archive`); await load(); }
-    catch (e) { setErr((e as Error).message); }
+    try { await api.post(`/api/v1/flows/${id}/archive`); if (editing?.id === id) setEditing(null); load(); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
   async function onRestore(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`/api/v1/flows/${id}/restore`); await load(); }
-    catch (e) { setErr((e as Error).message); }
+    try { await api.post(`/api/v1/flows/${id}/restore`); load(); }
+    catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
 
@@ -108,7 +106,7 @@ export function Flows(): JSX.Element {
               submitLabel="Create"
               onSubmit={async (vals) => {
                 await api.post(`/api/v1/projects/${projectId}/flows`, vals as any);
-                setCreating(false); await load();
+                setCreating(false); load();
               }}
             />
           </CardBody>
@@ -127,22 +125,26 @@ export function Flows(): JSX.Element {
           </CardHeader>
           <CardBody>
             <EntityForm
+              key={editing.id}
               fields={fields}
               context={{ projectId }}
               initial={rowToFormValues(editing, fields)}
               submitLabel="Save changes"
               onSubmit={async (vals) => {
                 await api.patch(`/api/v1/flows/${editing.id}`, vals as any);
-                setEditing(null); await load();
+                setEditing(null); load();
               }}
             />
           </CardBody>
         </Card>
       )}
 
+      {rows == null && !err ? <Loading /> : (
       <EntityTable
         rows={visibleRows}
-        onRow={(r) => { if (r.archived_at_UTC == null) nav(`${r.id}`); }}
+        onRow={(r) => nav(`${r.id}`)}
+        canOpen={(r) => r.archived_at_UTC == null}
+        rowLabel={() => "Open flow"}
         columns={[
           { key: "stable_id", label: "ID", className: "tabnum" },
           { key: "name", label: "Name" },
@@ -155,6 +157,9 @@ export function Flows(): JSX.Element {
         ]}
         emptyText={showArchived ? "No flows." : "No active flows. Click ‘New flow’."}
       />
+      )}
+      <Pager offset={list.offset} limit={list.limit} count={rows?.length ?? 0} loading={list.loading}
+        onChange={(o) => { setEditing(null); list.setOffset(o); }} />
     </div>
   );
 }

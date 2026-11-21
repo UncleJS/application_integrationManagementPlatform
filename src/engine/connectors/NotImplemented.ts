@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: CC-BY-NC-SA-4.0
+// Copyright (C) 2026 Jaco Steyn
 import type { Connector } from "../types.ts";
 
 // Placeholder connectors for the mechanisms the v1 build does not yet ship.

@@ -1,274 +1,410 @@
 # API Reference
 
-![License](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)
-![Runtime](https://img.shields.io/badge/runtime-Bun-black)
-![DB](https://img.shields.io/badge/db-MariaDB%2011.x-003545)
-![API](https://img.shields.io/badge/api-Elysia-7c3aed)
-![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-61dafb)
-![Containers](https://img.shields.io/badge/containers-Podman%20rootless-892ca0)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC_BY--NC--SA_4.0-lightgrey.svg)](../LICENSE.md)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](../package.json)
+[![Bun](https://img.shields.io/badge/Bun-1.4.4-000000?logo=bun&logoColor=white)](https://bun.sh)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Elysia](https://img.shields.io/badge/Elysia-1.1-8B5CF6)](https://elysiajs.com)
+[![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![MariaDB](https://img.shields.io/badge/MariaDB-12.3_LTS-003545?logo=mariadb&logoColor=white)](https://mariadb.org)
+[![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-The IMP API is an OpenAPI 3.x contract served by Elysia. The live spec is always authoritative:
+The IMP API is an OpenAPI 3.x contract served by Elysia (`src/api/server.ts`). Outside production, the live spec is the most precise reference:
 
-- **Swagger UI**: `http://localhost:28601/docs` (admin session required in production)
-- **Spec JSON**: `http://localhost:28601/openapi.json`
+- **Swagger UI**: `http://127.0.0.1:28601/docs`
+- **Spec JSON**: `http://127.0.0.1:28601/openapi.json`
 
-This document is a structured tour of the API — conventions, the auth flow, and the endpoints grouped by OpenAPI tag. For any payload-level question, the Swagger UI is the source of truth.
+Both return `404` when `IMP_NODE_ENV=production`. This document covers the conventions, the security model, and the endpoints grouped by OpenAPI tag. For exact payload fields, use the Swagger UI.
 
 ## Table of Contents
 
 - [Conventions](#conventions)
+  - [Base path](#base-path)
+  - [Authentication](#authentication)
+  - [Roles and project membership](#roles-and-project-membership)
+  - [Request ID](#request-id)
+  - [Error model](#error-model)
+  - [Pagination](#pagination)
+  - [Create, update, and clearing fields](#create-update-and-clearing-fields)
+  - [Archive vs delete](#archive-vs-delete)
+  - [Stable IDs](#stable-ids)
+  - [CORS and Origin checks](#cors-and-origin-checks)
+  - [Timestamps](#timestamps)
 - [The auth flow in three calls](#the-auth-flow-in-three-calls)
 - [Endpoints by OpenAPI tag](#endpoints-by-openapi-tag)
+  - [`auth`](#auth)
+  - [`projects` and `environments`](#projects-and-environments)
+  - [`members`](#members)
+  - [`people` and `raci`](#people-and-raci)
+  - [`systems`](#systems)
+  - [`endpoints`](#endpoints)
+  - [`connections`](#connections)
+  - [`mappings` and `field-rules`](#mappings-and-field-rules)
+  - [`sor`, `credentials`, `path`](#sor-credentials-path)
+  - [`firewall`](#firewall)
+  - [`requirements`](#requirements)
+  - [`flows`](#flows)
+  - [`validate`](#validate)
+  - [`preflight`](#preflight)
+  - [`run`](#run)
+  - [`dead-letter`](#dead-letter)
+  - [`reconcile`](#reconcile)
+  - [`audit`](#audit)
+  - [`webhooks`](#webhooks)
 - [API examples with `curl`](#api-examples-with-curl)
+  - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
+  - [List projects](#list-projects)
+  - [Create a system in an existing project](#create-a-system-in-an-existing-project)
+  - [Queue a run, then read it](#queue-a-run-then-read-it)
+  - [Send a signed inbound webhook](#send-a-signed-inbound-webhook)
+  - [Reprocess a dead-letter row](#reprocess-a-dead-letter-row)
 - [License](#license)
 
 ## Conventions
 
 ### Base path
 
-All routes (except `/health`, `/docs`, `/openapi.json`) sit under `/api/v1`. A future v2 would mount a parallel `/api/v2` rather than mutating v1.
+All routes sit under `/api/v1`, except `/health` (returns `{"ok":true}`), `/docs` and `/openapi.json`. A future v2 would be mounted next to it as `/api/v2`; v1 would not change.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Authentication
 
-Sessions are cookie-based. After `POST /api/v1/auth/login`, the server sets an HttpOnly cookie:
+Sessions are cookie based. A successful `POST /api/v1/auth/login` sets:
 
 ```
-Set-Cookie: imp_session=<64-hex>; Path=/; HttpOnly; SameSite=Lax[; Secure]
+Set-Cookie: imp_session=<random token>; Path=/; HttpOnly; SameSite=Lax[; Secure]; Expires=<now + 12 h>
 ```
 
-The `Secure` flag is added in production (`IMP_NODE_ENV=production`). The session row in `app_session` carries `expires_at_UTC` (12 hours from creation) and a nullable `revoked_at_UTC`. A request that omits the cookie, sends an unknown cookie, or sends a revoked/expired session gets `401 Unauthorized`.
+- `Secure` is set when `IMP_NODE_ENV=production` or the request arrived over HTTPS (directly or via `X-Forwarded-Proto: https`).
+- The database never stores the token. `app_session.id` holds `sha256(token)`, along with `expires_at_UTC` (12 hours after login) and a nullable `revoked_at_UTC`.
+- Login revokes any session cookie the client presented, so a planted session ID can't be reused (session-fixation protection).
+- Logout sets `revoked_at_UTC`. Once an hour the API deletes sessions that expired or were revoked more than 7 days earlier.
+- A missing, unknown, expired or revoked cookie gets `401 {"error":"unauthorized"}`.
 
-Every protected route runs through `authPlugin()` in `src/api/auth.ts`, which loads the actor and attaches it to the request context. Routes that mutate write actions then call `requireRole(actor, "admin", "editor")` (or similar) to gate by role.
+**Login rate limit.** Failed logins are counted per client IP + email. After `IMP_LOGIN_MAX_ATTEMPTS` failures (default 10) within 15 minutes, further attempts get `429` until the window passes. A successful login clears the counter. Unknown emails are still checked against a dummy argon2 hash, so the response time doesn't reveal which accounts exist. Body limits: `email` at most 255 characters (email format), `password` 1–256 characters.
 
-### Roles
+Every route after login goes through `authPlugin()` (`src/api/auth.ts`). It loads the actor from the cookie and attaches it to the request. Only the login/logout/me routes and the webhook receiver are mounted before it.
 
-| Role | Read | Create / Update / Link | Archive / Restore project, redact, modify users |
-|---|---|---|---|
-| `viewer` | yes | no | no |
-| `editor` | yes | yes | no |
-| `admin` | yes | yes | yes |
+[↑ Back to TOC](#table-of-contents)
 
-The bootstrap admin user is created by `scripts/bootstrap-admin.ts` from `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD` on first start.
+### Roles and project membership
+
+There are two layers of authorization.
+
+**Global role** (`app_user.role`):
+
+| Global role | Effect |
+|---|---|
+| `admin` | Sees and edits every project without a membership (treated as project editor). Only admins can archive or restore a project. |
+| `editor` | Can create projects. The creator automatically becomes a project `editor` member. |
+| `viewer` | Can't create projects. Access depends entirely on project membership. |
+
+**Project membership** (`project_member.role`, `editor` or `viewer`) decides what a non-admin can do inside a project:
+
+| Action | Requirement |
+|---|---|
+| Read anything in a project, including `POST /projects/:projectId/validate` | Active membership (`viewer` or `editor`) |
+| Create, update, link, unlink, archive or restore a project's entities; manage members | Project `editor` |
+| Preflight, run, or reprocess a dead letter | Project `editor` |
+| Preflight, run, or reprocess against the `PROD` environment | Project `editor` **and** global `admin` or `editor` |
+| Archive or restore the project itself | Global `admin` |
+
+What a caller sees when access is denied:
+
+- **No membership** (or no such project/row) → `404`. A non-member can't tell a project exists.
+- **A member whose role isn't enough** → `403`.
+- `GET /projects` returns only the projects the caller can see (admins see all).
+
+The bootstrap admin is created on first start by `scripts/bootstrap-admin.ts` from `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD` in `.env`. The API has no user-management routes; users other than the bootstrap admin have to be created in the database.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Request ID
 
-Pass an `X-Request-Id` header to tie multiple writes in one request together in the audit log. If absent, audit entries still get an internal request id but you won't be able to correlate them externally.
+Send an `X-Request-Id` header (1–36 characters from `A–Z a–z 0–9 . _ : -`) to group the audit entries one request writes. Values outside that character set are dropped.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Error model
 
-Errors are JSON objects with a stable shape:
+Every error is JSON with this shape:
 
 ```json
-{ "error": "human-readable message", "details": null | <object> }
+{ "error": "message or code", "details": "optional; omitted when not needed" }
 ```
 
-Status codes used:
+| Status | When | Typical `error` |
+|---|---|---|
+| `400` | Body isn't parseable; bad webhook header or JSON | `invalid_body`, `bad_request`, specific message |
+| `401` | No valid session; wrong credentials; bad webhook signature | `unauthorized`, `invalid credentials`, `invalid webhook signature` |
+| `403` | Role not enough; unsafe method with a foreign `Origin`; webhook into PROD signed with the shared fallback secret | `forbidden`, `project role 'viewer' is not permitted here`, `origin_not_allowed`, `webhook_prod_requires_endpoint_secret` |
+| `404` | Missing row, unknown route, or a project the caller isn't a member of | `not_found`, `<table> #<id> not found` |
+| `409` | Unique-key clash among active rows (e.g. a second Accountable); already archived or not archived; writing into an archived project or parent; run conflicts | `uniqueness_violation`, `project is archived`, specific message |
+| `413` | Request body over the limit | `payload_too_large` |
+| `422` | Schema validation failed (wrong type, missing field, non-numeric path id), or a business rule rejected the value | `validation_failed` (with `details: [{path, message}]`), specific message |
+| `429` | Too many failed logins | `too many login attempts; try again later` |
+| `500` | Unhandled error. Only logged on the server; no internals are returned | `internal_server_error` |
+| `503` | Webhook has no secret configured | `webhook_not_configured` |
 
-| Status | When |
-|---|---|
-| `400` | Validation error (Elysia / Zod schema rejected the body) |
-| `401` | Missing or invalid session cookie |
-| `403` | Authenticated but role insufficient |
-| `404` | Entity not found (or accessible only via a different project scope) |
-| `409` | DB duplicate key — typically "exactly-one Accountable" or active-stable-ID collision |
-| `422` | Domain validation rejection (e.g. webhook payload missing the idempotency key) |
-| `500` | Unhandled error (logged with no detail returned) |
+Errors are thrown as `HttpError` subclasses from `src/shared/errors.ts`. Raw SQL or driver messages are never sent to the client.
 
-A `HttpError` subclass in `src/shared/errors.ts` controls status + message; anything else is caught by Elysia's `onError` and returned as a 500.
+[↑ Back to TOC](#table-of-contents)
 
 ### Pagination
 
-List endpoints that can grow unbounded accept `?limit=<n>&offset=<n>`. Defaults vary per endpoint (see each section). Maxima are enforced server-side:
+Every list endpoint accepts `?limit=<n>&offset=<n>`.
 
-- Most lists: default 1000, max 5000.
-- `GET /flows/:id/runs`: default 50, max 500.
-- `GET /flow-runs/:id/records`: default 1000, max 10000.
+- `limit` defaults to **100** and is clamped to **1–1000**; `offset` defaults to 0.
+- The response is a plain JSON array. There is no envelope and no total count. To get the next page, request `offset + limit`; a page shorter than `limit` is the last one.
+- Ordering is always stable. Most lists use `ORDER BY <timestamp> DESC, id DESC` (for example `created_at_UTC`, `started_at_UTC`, `occurred_at_UTC`). Ordered children use `ordinal ASC, id ASC`: environments, field rules, and flow connections/mappings.
 
-Pagination is via `parsePagination` + `pageClause` in `src/api/pagination.ts`. The shape is intentionally minimal; ordering is fixed per endpoint (typically `ORDER BY id DESC` or by a timestamp).
+[↑ Back to TOC](#table-of-contents)
+
+### Create, update, and clearing fields
+
+- Bodies use camelCase (`baseUrl`); responses are the raw rows in snake_case (`base_url`).
+- `PATCH` bodies are partial:
+  - an **omitted** field stays unchanged;
+  - **`null`** clears a nullable field;
+  - a field that's required on create (a `NOT NULL` column) only accepts a value.
+- On a flow, `null` for `direction`, `operationTypes` or `deletePropagation` resets the column to its default.
+- Foreign keys in a body (for example `systemId`, `personId`, `triggerEndpointId`) must point at an **active row in the same project**; otherwise you get `422`.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Archive vs delete
 
-There is no `DELETE` verb in this API. Every "remove" is `POST /<entity>/:id/archive`; every "undelete" is `POST /<entity>/:id/restore`. The lists you read normally return both active and archived rows so the UI can toggle visibility; clients filter on `archived_at_UTC`.
+The API has no `DELETE` verb.
 
-[↑ Back to top](#table-of-contents)
+- Remove a row with `POST …/:id/archive` and bring it back with `POST …/:id/restore`. Archiving an already-archived row, or restoring an active one, returns `409`.
+- Writes into an archived project or under an archived parent return `409`.
+- Lists return active and archived rows together, and clients filter on `archived_at_UTC`. The exceptions are `members` and `dead-letter`, which hide archived rows unless you pass `?archived=true`.
+- Link rows (flow↔connection, flow↔mapping, firewall rule↔connection/flow) are unlinked through `…/archive` routes. Archived links stay as history; linking the same pair again creates a new link row.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Stable IDs
+
+The server issues every stable ID inside the create transaction (`src/repo/ids.ts`, which locks a counter row in `id_sequence`). Clients never send them.
+
+| Entity | Format | Scope |
+|---|---|---|
+| Project | `PROJ-01`, `PROJ-02`, … | Global |
+| System | `SYS-A` … `SYS-Z`, `SYS-AA`, … | Per project |
+| Connection / mapping / flow / firewall rule | `CONN-01`, `MAP-01`, `FLOW-01`, `FW-01` | Per project |
+| Functional req / non-functional req / business rule | `FR-01`, `NFR-01`, `BR-01` | Per project |
+| Endpoint | per-system `local_seq`, displayed as `SYS-A.E1` | Per system |
+
+Numbers are zero-padded to at least two digits and grow past 99 (`FR-100`).
+
+[↑ Back to TOC](#table-of-contents)
+
+### CORS and Origin checks
+
+- CORS is an allow-list. Only the exact origins in `IMP_CORS_ORIGINS` (comma-separated, default `http://localhost:28600`) get CORS headers, and credentials are allowed for them.
+- `POST`, `PUT`, `PATCH` and `DELETE` requests that carry an `Origin` header not on that list are refused with `403 {"error":"origin_not_allowed"}` before the route runs. Requests without an `Origin` header, such as `curl` or server-to-server calls, aren't affected.
+- `/api/v1/webhooks/…` is exempt from the Origin check, because webhooks are authenticated by HMAC instead.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Timestamps
+
+Every `*_UTC` column is stored in UTC; the database session runs with `time_zone = '+00:00'`. The API returns timestamps as ISO 8601 UTC strings (for example `2026-11-21T14:05:09.000Z`) and expects UTC on input. The web UI converts them to the viewer's local time and shows them as `yyyy-MM-dd HH:mm:ss`.
+
+[↑ Back to TOC](#table-of-contents)
 
 ## The auth flow in three calls
 
 ```sh
-# 1. Log in
-curl -i -X POST http://localhost:28601/api/v1/auth/login \
+# 1. Log in (password = IMP_BOOTSTRAP_ADMIN_PASSWORD from .env)
+curl -i -c cookies.txt -X POST http://127.0.0.1:28601/api/v1/auth/login \
   -H "content-type: application/json" \
-  -d '{"email":"admin@example.com","password":"admin"}'
-# response: 200 + Set-Cookie: imp_session=...
+  -d '{"email":"admin@example.com","password":"<your bootstrap password>"}'
+# 200 {"id":1,"email":"admin@example.com","displayName":"…","role":"admin"} + Set-Cookie: imp_session=…
 
 # 2. Use the cookie
-curl http://localhost:28601/api/v1/auth/me \
-  --cookie "imp_session=<value-from-set-cookie>"
-# response: { "kind":"user", "userId":1, "email":"admin@example.com", "role":"admin" }
+curl -b cookies.txt http://127.0.0.1:28601/api/v1/auth/me
+# 200 {"kind":"user","userId":1,"email":"admin@example.com","role":"admin"}
 
 # 3. Log out
-curl -i -X POST http://localhost:28601/api/v1/auth/logout \
-  --cookie "imp_session=<value-from-set-cookie>"
-# response: 204; the session row's revoked_at_UTC is set
+curl -i -b cookies.txt -X POST http://127.0.0.1:28601/api/v1/auth/logout
+# 204; the session row's revoked_at_UTC is set and the cookie is cleared
 ```
 
-`src/seed/client.ts` shows the same flow in TypeScript via the `ImpClient` class used by `scripts/seed-acme.ts`.
+`src/seed/client.ts` does the same flow in TypeScript (the `ImpClient` class that `./scripts/seed.sh` uses).
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## Endpoints by OpenAPI tag
 
-The list below mirrors the tags declared in `src/api/server.ts`. Method + path + brief intent; for request/response shapes see the Swagger UI.
+Paths are relative to `/api/v1`. "Read" means any active project member; "editor" means project editor (global admins always qualify). Several tags use the shared generic CRUD in `src/api/crud.ts`. For a resource `<res>` it provides:
+
+| Method | Path | Access |
+|---|---|---|
+| `GET` | `/projects/:projectId/<res>` | Read |
+| `POST` | `/projects/:projectId/<res>` | Editor |
+| `GET` | `/projects/:projectId/<res>/:id` | Read |
+| `PATCH` | `/projects/:projectId/<res>/:id` | Editor |
+| `POST` | `/projects/:projectId/<res>/:id/archive`, `…/restore` | Editor |
+
+The tables below write that as "generic CRUD".
 
 ### `auth`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `POST` | `/auth/login` | (public) | Verify password, issue session, set `imp_session` cookie |
-| `POST` | `/auth/logout` | any | Revoke the current session |
-| `GET` | `/auth/me` | any | Return the current actor |
+| `POST` | `/auth/login` | Public (rate-limited) | Verify the password, issue a session, set the `imp_session` cookie |
+| `POST` | `/auth/logout` | Any cookie | Revoke the current session; `204` |
+| `GET` | `/auth/me` | Session | Return the current actor |
 
-### `projects`
+[↑ Back to TOC](#table-of-contents)
 
-| Method | Path | Role | Purpose |
+### `projects` and `environments`
+
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects` | any | List projects (including archived; UI filters) |
-| `GET` | `/projects/:projectId` | any | Get one project |
-| `POST` | `/projects` | editor+ | Create project; auto-issues `PROJ-NN`, seeds 4 environments + default `error_handling_policy` |
-| `PATCH` | `/projects/:projectId` | editor+ | Update project metadata |
-| `POST` | `/projects/:projectId/archive` | admin | Archive |
-| `POST` | `/projects/:projectId/restore` | admin | Restore |
+| `GET` | `/projects` | Session | Projects visible to the caller, archived ones included |
+| `GET` | `/projects/:projectId` | Read | One project |
+| `POST` | `/projects` | Global `admin`/`editor` | Create the project. Issues `PROJ-NN`, seeds DEV/TEST/STG/PROD plus a default `error_handling_policy`, and makes the creator a project editor |
+| `PATCH` | `/projects/:projectId` | Editor | Update. Moving to `approved` requires an Accountable in RACI (`422`). A new project can't be created as `approved` |
+| `POST` | `/projects/:projectId/archive`, `/restore` | Global `admin` | Archive or restore |
+| `GET` | `/projects/:projectId/environments` | Read | Environments in `ordinal` order |
+| — | `/projects/:projectId/environments-crud` | Generic CRUD | Add, rename or archive environments |
 
-### `environments`
+[↑ Back to TOC](#table-of-contents)
 
-| Method | Path | Role | Purpose |
+### `members`
+
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/environments` | any | List environments (DEV/TEST/STG/PROD) |
-| `POST/PATCH/...` | `/projects/:projectId/environments-crud` | editor+ | Generic CRUD for editing the env list (rename, add a new env code, archive) |
+| `GET` | `/projects/:projectId/members[?archived=true]` | Read | Members with `email` and `display_name`; archived ones only with `archived=true` |
+| `POST` | `/projects/:projectId/members` | Editor | Body `{ "email": "…", "role": "editor" \| "viewer" }`. Returns `404` if no active user has that email and `409` if they're already a member |
+| `PATCH` | `/projects/:projectId/members/:id` | Editor | Body `{ "role": … }` |
+| `POST` | `/projects/:projectId/members/:id/archive`, `/restore` | Editor | Remove or restore the membership. Restoring a user who already has an active membership returns `409` |
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `people` and `raci`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET/POST` | `/projects/:projectId/people` | viewer / editor+ | Manage people in the project |
-| `PATCH/archive/restore` | `/people/:id` | editor+ | Update / lifecycle |
-| `GET/POST` | `/projects/:projectId/project-people` | viewer / editor+ | Per-project role labels (sponsor, BA, ...) |
-| `GET/POST` | `/projects/:projectId/raci` | viewer / editor+ | RACI assignments (R/A/C/I per work item) |
-| `PATCH/archive/restore` | `/raci/:id` | editor+ | Update / lifecycle |
+| — | `/projects/:projectId/people` | Generic CRUD | People (contacts) in the project. These aren't login users |
+| — | `/projects/:projectId/project-people` | Generic CRUD | Project-level role labels (sponsor, BA, …) |
+| `GET` | `/projects/:projectId/raci[?workItemType&workItemId]` | Read | RACI assignments |
+| `POST` | `/projects/:projectId/raci` | Editor | `{workItemType, workItemId, role: R\|A\|C\|I, personId}`. An unknown `workItemType` returns `422` |
+| `POST` | `/raci/:id/archive`, `/raci/:id/restore` | Editor | Lifecycle |
 
-A duplicate Accountable on the same work item triggers `409 Conflict`.
+A second active Accountable on the same work item returns `409`.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `systems`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/systems` | any | List systems |
-| `GET` | `/systems/:systemId` | any | Get system |
-| `POST` | `/projects/:projectId/systems` | editor+ | Create; issues `SYS-A`, `SYS-B`, ... |
-| `PATCH` | `/systems/:systemId` | editor+ | Update |
-| `POST` | `/systems/:systemId/archive`, `/restore` | editor+ | Lifecycle |
-| `GET/POST` | `/systems/:systemId/people` | viewer / editor+ | Per-system role bindings (business owner, SME, ...) |
+| `GET` / `POST` | `/projects/:projectId/systems` | Read / Editor | List or create a system. Create issues `SYS-A`, `SYS-B`, … |
+| `GET` / `PATCH` | `/systems/:systemId` | Read / Editor | Get or update |
+| `POST` | `/systems/:systemId/archive`, `/restore` | Editor | Lifecycle |
+| `GET` / `POST` | `/systems/:systemId/people` | Read / Editor | Per-system responsibilities (business owner, SME, …) |
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `endpoints`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/systems/:systemId/endpoints` | any | List endpoints (ordered by `local_seq`) |
-| `GET` | `/endpoints/:id` | any | Get endpoint |
-| `POST` | `/systems/:systemId/endpoints` | editor+ | Create; auto-issues local seq → `SYS-X.E<n>` |
-| `PATCH` | `/endpoints/:id` | editor+ | Update |
-| `POST` | `/endpoints/:id/archive`, `/restore` | editor+ | Lifecycle |
-| `GET/POST` | `/endpoints/:id/overlays` | viewer / editor+ | Per-env `base_url` overrides |
+| `GET` / `POST` | `/systems/:systemId/endpoints` | Read / Editor | List or create an endpoint. Create issues the system-local sequence (`SYS-A.E1`) |
+| `GET` / `PATCH` | `/endpoints/:id` | Read / Editor | Get or update |
+| `POST` | `/endpoints/:id/archive`, `/restore` | Editor | Lifecycle |
+| `GET` / `POST` | `/endpoints/:id/overlays` | Read / Editor | Per-environment `baseUrl` override. `POST` upserts the active overlay for `environmentId` |
+
+On a webhook endpoint, `webhookSecretEnvVar` holds the **name** of the env var with that endpoint's HMAC secret. The name must match `^IMP_(SYS|WEBHOOK)_[A-Z0-9_]+$`, or the request fails with `422`.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `connections`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/connections` | any | List |
-| `GET` | `/connections/:id` | any | Get |
-| `POST` | `/projects/:projectId/connections` | editor+ | Create; issues `CONN-NN` |
-| `PATCH/archive/restore` | `/connections/:id` | editor+ | Update / lifecycle |
-| `GET/POST` | `/connections/:id/overlays` | viewer / editor+ | Per-env overrides (`source_host`, `dest_host`, `ports`) |
-| `GET/POST` | `/connections/:id/people` | viewer / editor+ | Attach people (firewall_engineer, security_approver, ...) |
+| `GET` / `POST` | `/projects/:projectId/connections` | Read / Editor | List or create a connection. Create issues `CONN-NN` |
+| `GET` / `PATCH` | `/connections/:id` | Read / Editor | Get or update |
+| `POST` | `/connections/:id/archive`, `/restore` | Editor | Lifecycle |
+| `GET` / `POST` | `/connections/:id/overlays` | Read / Editor | Per-environment host, CIDR and port overrides. `POST` upserts |
+| `GET` / `POST` | `/connections/:id/people` | Read / Editor | Attach people with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`) |
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `mappings` and `field-rules`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/mappings` | any | List |
-| `GET` | `/mappings/:id` | any | Get |
-| `POST` | `/projects/:projectId/mappings` | editor+ | Create; issues `MAP-NN` |
-| `PATCH/archive/restore` | `/mappings/:id` | editor+ | Update / lifecycle |
-| `GET/POST` | `/mappings/:id/field-rules` | viewer / editor+ | List / add field rules |
-| `PATCH/archive/restore` | `/field-rules/:id` | editor+ | Update / lifecycle |
+| `GET` / `POST` | `/projects/:projectId/mappings` | Read / Editor | List or create a mapping. Create issues `MAP-NN` |
+| `GET` / `PATCH` | `/mappings/:id` | Read / Editor | Get or update |
+| `POST` | `/mappings/:id/archive`, `/restore` | Editor | Lifecycle |
+| `GET` / `POST` | `/mappings/:id/field-rules` | Read / Editor | List field rules (in `ordinal` order) or add one |
+| `PATCH` | `/field-rules/:id` | Editor | Update |
+| `POST` | `/field-rules/:id/archive`, `/restore` | Editor | Lifecycle |
 
-See [`engine.md`](./engine.md#the-transform-dsl) for the operator reference for a field rule's `transform` + `transform_args`.
+For the field-rule `transform` / `transform_args` operators, see [`engine.md`](./engine.md#the-transform-dsl).
 
-### `sor`
+[↑ Back to TOC](#table-of-contents)
 
-| Method | Path | Role | Purpose |
-|---|---|---|---|
-| `GET/POST` | `/projects/:projectId/sor-entries` | viewer / editor+ | List / create SoR entries; one active per entity |
+### `sor`, `credentials`, `path`
 
-A second active SoR row for the same `(project, entity)` triggers `409`.
+| Path | Access | Purpose |
+|---|---|---|
+| `/projects/:projectId/sor-entries` | Generic CRUD | System of record per entity. A second active SoR for the same entity returns `409` |
+| `/projects/:projectId/credential-locations` | Generic CRUD | Where a secret lives (store, env var name, rotation cadence) |
+| `/projects/:projectId/path-intermediaries` | Generic CRUD | Proxies, gateways, bastions on the network path |
+
+**Credential env var names.** `envVarName` must match `^IMP_SYS_[A-Z0-9_]+$`; anything else returns `422`. The engine enforces the same pattern again at run time, so a credential row can't make an outbound request read `IMP_DB_PASSWORD` or any other platform secret. No endpoint ever returns a secret value: the database stores only the variable's name, and the engine reads `process.env` while a run is executing.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `firewall`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET/POST` | `/projects/:projectId/firewall-rules` | viewer / editor+ | List / create rules; issues `FW-NN` |
-| `PATCH/archive/restore` | `/firewall-rules/:id` | editor+ | Update / lifecycle |
-| `POST` | `/firewall-rules/:id/connections` | editor+ | Link a rule to a connection |
-| `POST` | `/firewall-rules/:id/flows` | editor+ | Link a rule to a flow |
-| `GET/POST` | `/firewall-rules/:id/overlays` | viewer / editor+ | Per-env `status` / `change_ref` / `notes` |
+| `GET` / `POST` | `/projects/:projectId/firewall-rules` | Read / Editor | List or create a rule. Create issues `FW-NN` |
+| `GET` / `PATCH` | `/firewall-rules/:id` | Read / Editor | Get or update |
+| `POST` | `/firewall-rules/:id/archive`, `/restore` | Editor | Lifecycle |
+| `GET` / `POST` | `/firewall-rules/:id/connections` | Read / Editor | List linked connections, or link one with `{ "connectionId": n }` |
+| `POST` | `/firewall-rules/:id/connections/:connectionId/archive` | Editor | Unlink a connection |
+| `GET` / `POST` | `/firewall-rules/:id/flows` | Read / Editor | List linked flows, or link one with `{ "flowId": n }` |
+| `POST` | `/firewall-rules/:id/flows/:flowId/archive` | Editor | Unlink a flow |
 
-### `credentials`
+Unlinking a pair that has no active link returns `404`.
 
-| Method | Path | Role | Purpose |
-|---|---|---|---|
-| `GET/POST` | `/projects/:projectId/credential-locations` | viewer / editor+ | Manage credential pointers (env var names, vault paths) |
-| `PATCH/archive/restore` | `/credential-locations/:id` | editor+ | Update / lifecycle |
-| `GET/POST` | `/credential-locations/:id/overlays` | viewer / editor+ | Per-env override |
-
-No endpoint ever returns a secret value. The DB only stores `env:VAR_NAME` (or another store address); the engine reads `process.env` at run time.
-
-### `path`
-
-| Method | Path | Role | Purpose |
-|---|---|---|---|
-| `GET/POST` | `/projects/:projectId/path-intermediaries` | viewer / editor+ | Egress proxies, gateways, bastions, etc. |
-| `PATCH/archive/restore` | `/path-intermediaries/:id` | editor+ | Update / lifecycle |
-| `POST` | `/path-intermediaries/:id/targets` | editor+ | Attach to connection / endpoint / flow |
+[↑ Back to TOC](#table-of-contents)
 
 ### `requirements`
 
-Free-text scoping artefacts (FR-NN / NFR-NN / BR-NN) and the per-project `error_handling_policy`. Same CRUD shape as the other entity tabs:
+These are all generic CRUD under `/projects/:projectId/…`:
 
-| Method | Path | Role | Purpose |
-|---|---|---|---|
-| `GET/POST/PATCH/...` | `/projects/:projectId/functional-reqs` | viewer / editor+ | FR-NN |
-| `GET/POST/PATCH/...` | `/projects/:projectId/non-functional-reqs` | viewer / editor+ | NFR-NN |
-| `GET/POST/PATCH/...` | `/projects/:projectId/business-rules` | viewer / editor+ | BR-NN |
-| `GET/POST/PATCH/...` | `/projects/:projectId/error-handling` | viewer / editor+ | The single per-project policy row |
-| `GET/POST/PATCH/...` | `/projects/:projectId/open-questions` | viewer / editor+ | Open questions log |
-| `GET/POST/PATCH/...` | `/projects/:projectId/assumptions` | viewer / editor+ | Assumptions log |
-| `GET/POST/PATCH/...` | `/projects/:projectId/risks` | viewer / editor+ | Risks register |
-| `GET/POST/PATCH/...` | `/projects/:projectId/glossary` | viewer / editor+ | Project glossary |
+| Resource | Notes |
+|---|---|
+| `functional-reqs` | Server-issued `FR-NN` |
+| `non-functional-reqs` | Server-issued `NFR-NN` |
+| `business-rules` | Server-issued `BR-NN` |
+| `error-handling` | The project's error-handling policy row (seeded when the project is created) |
+| `open-questions`, `assumptions`, `risks`, `glossary` | Scoping logs |
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `flows`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/flows` | any | List |
-| `GET` | `/flows/:id` | any | Get |
-| `POST` | `/projects/:projectId/flows` | editor+ | Create; issues `FLOW-NN` |
-| `PATCH/archive/restore` | `/flows/:id` | editor+ | Update / lifecycle |
-| `GET` | `/flows/:id/connections` | any | List connections used (with stable_id + name) |
-| `POST` | `/flows/:id/connections` | editor+ | Link a connection with optional `ordinal` |
-| `GET` | `/flows/:id/mappings` | any | List mappings used (with stable_id + entity) |
-| `POST` | `/flows/:id/mappings` | editor+ | Link a mapping with optional `ordinal` |
+| `GET` / `POST` | `/projects/:projectId/flows` | Read / Editor | List or create a flow. Create issues `FLOW-NN` |
+| `GET` / `PATCH` | `/flows/:id` | Read / Editor | Get or update |
+| `POST` | `/flows/:id/archive`, `/restore` | Editor | Lifecycle |
+| `GET` / `POST` | `/flows/:id/connections` | Read / Editor | List linked connections, or link one with `{ "id": connectionId, "ordinal"?: n }`. Linking an already-linked pair updates its `ordinal` |
+| `POST` | `/flows/:id/connections/:connectionId/archive` | Editor | Unlink a connection |
+| `GET` / `POST` | `/flows/:id/mappings` | Read / Editor | List linked mappings, or link one with `{ "id": mappingId, "ordinal"?: n }` |
+| `POST` | `/flows/:id/mappings/:mappingId/archive` | Editor | Unlink a mapping |
 
-Body for create:
+Create body:
 
 ```json
 {
@@ -283,22 +419,26 @@ Body for create:
 }
 ```
 
-For webhook flows, set `triggerType: "webhook"` and `triggerEndpointId: <endpoint id with idempotency_key_jsonpath set>`.
+- `triggerType` is one of `schedule`, `webhook`, `poll`, `on_demand`.
+- The scheduler understands `@minutely`, `@hourly`, `@daily` and `*/N * * * *` (UTC), and schedules only in the project's **DEV** environment.
+- For a webhook flow, set `triggerType: "webhook"` and `triggerEndpointId` to a webhook endpoint that has `idempotency_key_jsonpath` set.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `validate`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `POST` | `/projects/:projectId/validate` | any | Run the readiness check; returns `ReadinessReport` |
+| `POST` | `/projects/:projectId/validate` | Read | Run the readiness check (read-only) and return a `ReadinessReport` |
 
 The report shape (`src/validate/readiness.ts`):
 
 ```json
 {
   "projectId": 7,
-  "status": "ready" | "warnings" | "blocked",
+  "status": "blocked",
   "findings": [
-    { "severity": "error" | "warning", "entityType": "system",
+    { "severity": "error", "entityType": "system",
       "entityId": 12, "entityRef": "SYS-A",
       "rule": "system.endpoints.min1",
       "message": "system SYS-A has no endpoints" }
@@ -310,134 +450,201 @@ The report shape (`src/validate/readiness.ts`):
 }
 ```
 
-Rules emitted (see `src/validate/readiness.ts`):
+`status` is `blocked` if there's any error, `warnings` if there are only warnings, and `ready` otherwise. The rules:
 
 | `rule` | Severity | What it means |
 |---|---|---|
-| `project.systems.min2` | error | Project has fewer than 2 active systems |
-| `system.base_url.recommended` | warning | A system has no `base_url` set |
-| `system.auth_method.recommended` | warning | A system has no `auth_method` set |
+| `project.systems.min2` | error | The project has fewer than 2 active systems |
+| `system.base_url.recommended` | warning | A system has no `base_url` |
+| `system.auth_method.recommended` | warning | A system has no `auth_method` |
 | `system.endpoints.min1` | error | An active system has no active endpoints |
 | `connection.source_endpoint.active` | error | A connection points at an archived source endpoint |
 | `connection.dest_endpoint.active` | error | A connection points at an archived destination endpoint |
-| `mapping.unique_key.source_field.required` | error | Mapping uses `source_field` strategy without `source_unique_field` |
-| `sor.entity.required` | error | An entity in a mapping has no SoR entry |
-| `flow.ready` | error | A flow has no mappings, no connections, or mismatched trigger config |
+| `mapping.unique_key.source_field.required` | error | A mapping uses the `source_field` strategy but has no `source_unique_field` |
+| `sor.entity.required` | error | An entity used in a mapping has no SoR entry |
+| `flow.ready` | error | A flow has no mappings or connections, or its trigger config doesn't match its type |
 | `raci.project.accountable.required` | error | An `approved` project has no Accountable person |
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `preflight`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `POST` | `/flows/:id/preflight?env=DEV` | any | Run preflight; writes `preflight_report`; returns report |
-| `GET` | `/flows/:id/preflight-reports` | any | List recent reports |
+| `POST` | `/flows/:id/preflight?env=DEV` | Editor (plus the PROD rule) | Probe the live systems, store a `preflight_report` row, and return the report with its `id` |
+| `GET` | `/flows/:id/preflight-reports` | Read | Stored reports, newest first |
 
-The returned `PreflightReport` carries source/dest connector check status, per-connection details (firewall rules, path intermediaries, credential presence, people), flow people (RACI), and arrays of warnings + errors.
+Preflight needs editor access because it makes outbound calls. The report covers connector checks for the source and destination, details per connection (firewall rules, path intermediaries, whether credentials resolve, people), flow people (RACI), and lists of warnings and errors. Preflight resolves credentials the same way a run does.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `run`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `POST` | `/flows/:id/run?env=DEV&inline=true` | any | Enqueue (and optionally execute synchronously) |
-| `GET` | `/flows/:id/runs` | any | List recent runs (default 50, max 500) |
-| `GET` | `/flow-runs/:id` | any | Get a run with its `flow_run_step` rows |
-| `GET` | `/flow-runs/:id/records` | any | List `record_sync_log` rows (default 1000, max 10000) |
+| `POST` | `/flows/:id/run?env=DEV&inline=false` | Editor (plus the PROD rule) | Enqueue a run |
+| `GET` | `/flows/:id/runs` | Read | Recent `flow_run` rows |
+| `GET` | `/flow-runs/:id` | Read | One run plus `steps` (its `flow_run_step` rows) |
+| `GET` | `/flow-runs/:id/records` | Read | The run's `record_sync_log` rows |
 
-`inline=true` (the default) runs the job synchronously and returns the `flow_run` row in the response — useful for tests and the "Run now" UI button. `inline=false` enqueues only; the worker picks it up.
+`inline` defaults to **`false`**:
+
+- `inline=false` (default) inserts a `ready` job for the worker to pick up and returns `202 { "jobId": n, "queued": true }`. Poll `GET /flows/:id/runs` or `GET /flow-runs/:id` to follow it.
+- `inline=true` runs the job synchronously inside the API process and returns `{ "jobId": n, "run": { …flow_run row… } }`. Inline jobs are never retried automatically.
+
+Error cases:
+
+- `404` if `env` doesn't exist in the project.
+- `409` if the flow or project is archived.
+- `403` if `env=PROD` and the caller's global role is `viewer`.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `dead-letter`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/dead-letter?archived=false&flowId=<n>` | any | List failed records (default 500, max 5000) |
-| `POST` | `/dead-letter/:id/reprocess` | editor+ | Enqueue a reprocess job; runs inline; archives the original DL row with `reprocessed_run_id` |
+| `GET` | `/projects/:projectId/dead-letter[?flowId&archived=true]` | Read | Failed records. By default only open (unarchived) ones |
+| `POST` | `/dead-letter/:id/reprocess[?inline=true]` | Editor (plus the PROD rule) | Enqueue a reprocess job. Response has the same shapes as `run` |
 
-Reprocessing reuses the original `idempotency_key`, so any partial work that already succeeded on another mapping short-circuits.
+Reprocessing replays the single stored payload through that dead letter's mapping only; it doesn't extract again. The original idempotency key is reused, so a record that already succeeded is skipped.
+
+- On `succeeded` or `skipped`, the dead letter is archived.
+- Otherwise it stays open, `reprocessed_run_id` points at the new run, and `attempt_count` goes up.
+- Enqueueing returns `409` if the dead letter is archived, isn't retryable, or already has an active job.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `reconcile`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/reconciliations` | any | List `reconciliation_report` rows |
-| `GET` | `/flows/:id/reconciliations` | any | Filter by flow |
+| `GET` | `/projects/:projectId/reconciliations[?flowId]` | Read | `reconciliation_report` rows (one per run) |
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `audit`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/projects/:projectId/audit?entityType=<type>` | any | List `audit_entry` rows scoped to entities in the project (joined via entity tables) |
+| `GET` | `/projects/:projectId/audit[?entityType]` | Read | `audit_entry` rows for the project (filtered on `audit_entry.project_id`), newest first |
 
-The audit feed includes `before_json`, `after_json`, `actor_user_id`, `actor_label`, `action`, `request_id`, `occurred_at_UTC`. The UI lets you filter by entity type and renders a diff view.
+Each row has `entity_type`, `entity_id`, `action`, `before_json`, `after_json`, `actor_user_id`, `actor_label`, `request_id` and `occurred_at_UTC`. Login and logout are audited too, but those rows aren't tied to a project.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### `webhooks`
 
-| Method | Path | Role | Purpose |
+| Method | Path | Access | Purpose |
 |---|---|---|---|
-| `POST` | `/webhooks/:projectId/:endpointId` | (public, secret-gated) | Enqueue + run a webhook-triggered flow |
+| `POST` | `/webhooks/:projectId/:endpointId` | Public, HMAC-signed | Enqueue the flow bound to this webhook endpoint; `202` |
 
-The contract:
+This route sits **before** `authPlugin()` because the callers are external systems, not user sessions. The contract:
 
-- Endpoint must have `mechanism='webhook'` and `idempotency_key_jsonpath` set.
-- A flow with `trigger_type='webhook'` and `trigger_endpoint_id=<this endpoint>` must exist and be active.
-- Header `x-imp-webhook-secret: <IMP_WEBHOOK_SHARED_SECRET>` is required when the env var is set.
-- Optional header `x-imp-environment: DEV|TEST|STG|PROD` (default DEV).
-- Body is JSON. The connector reads the `idempotency_key_jsonpath` value from it to compute the `sourcePk`.
-- Response: `{ "jobId": <n>, "runId": <n>, "ok": true }` after inline execution.
+- **Signature.** Send `x-imp-signature: sha256=<hex>`, where `<hex>` is `HMAC_SHA256(secret, envCode + "." + rawBody)`. The server computes it over the exact raw bytes it received and compares in constant time.
+- **Environment.** `x-imp-environment` names the environment code and defaults to `DEV`. The signature covers it.
+- **Secret.** The server reads the env var named in the endpoint's `webhook_secret_env_var` (pattern `^IMP_(SYS|WEBHOOK)_[A-Z0-9_]+$`). If that isn't set, it falls back to `IMP_WEBHOOK_SHARED_SECRET`. The shared fallback is accepted only for non-PROD environments: a correctly signed request with `x-imp-environment: PROD` that was verified with the shared secret gets `403 webhook_prod_requires_endpoint_secret`. Endpoints that receive PROD traffic need their own `webhook_secret_env_var` (an endpoint that names `IMP_WEBHOOK_SHARED_SECRET` itself counts as using the shared secret).
+- **Body.** A non-empty JSON object, at most **1 MiB**. The webhook connector uses the endpoint's `idempotency_key_jsonpath` to read the record key from it, and `version_jsonpath` (optional) to read the record version: a redelivery with the same key and a changed version is processed again.
 
-This route is mounted **outside** `authPlugin()` because callers are external systems, not user sessions. Authentication is the shared-secret header. In a production deployment you'd swap to per-endpoint secrets stored as `credential_location` rows of type `shared_secret`.
+Responses:
 
-[↑ Back to top](#table-of-contents)
+| Status | When |
+|---|---|
+| `202` | `{ "jobId": n, "queued": true }`. The worker runs it |
+| `400` | Invalid `x-imp-environment` value, or a body that isn't valid JSON |
+| `401` | Signature missing or wrong |
+| `403` | `webhook_prod_requires_endpoint_secret`: PROD targeted with the shared fallback secret |
+| `404` | Endpoint missing or not `mechanism='webhook'`; no active webhook flow bound to it; unknown environment |
+| `409` | Project archived, or more than one active webhook flow bound to the endpoint |
+| `413` | Body over 1 MiB |
+| `422` | Empty body, or JSON that isn't a non-empty object (array, string, number, `null`, `{}`) |
+| `503` | `webhook_not_configured`: no secret available |
+
+[↑ Back to TOC](#table-of-contents)
 
 ## API examples with `curl`
+
+These run against the published API port on the host. `curl` sends no `Origin` header, so the Origin check doesn't apply. `jq` is optional.
+
+### Log in and keep the cookie
+
+```sh
+curl -s -c cookies.txt -X POST http://127.0.0.1:28601/api/v1/auth/login \
+  -H "content-type: application/json" \
+  -d '{"email":"admin@example.com","password":"<your bootstrap password>"}'
+```
+
+[↑ Back to TOC](#table-of-contents)
 
 ### List projects
 
 ```sh
-curl -s http://localhost:28601/api/v1/projects \
-  --cookie "imp_session=$IMP_SESSION" \
-  | jq '.[] | {id, stable_id, name, status}'
+curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/projects?limit=100&offset=0" \
+  | jq '.[] | {id, stable_id, name, status, archived_at_UTC}'
 ```
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Create a system in an existing project
 
 ```sh
-curl -s -X POST "http://localhost:28601/api/v1/projects/$PID/systems" \
+curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/projects/$PID/systems" \
   -H "content-type: application/json" \
-  --cookie "imp_session=$IMP_SESSION" \
-  -d '{"name":"My CRM","role":"source","hosting":"saas","authMethod":"api_key","baseUrl":"http://localhost:28602","sorFor":"Customer"}'
+  -d '{"name":"My CRM","role":"source","hosting":"saas","authMethod":"api_key","baseUrl":"http://localhost:28602"}'
 ```
 
-### Trigger a flow synchronously and read the run
+[↑ Back to TOC](#table-of-contents)
+
+### Queue a run, then read it
 
 ```sh
-curl -s -X POST "http://localhost:28601/api/v1/flows/$FID/run?env=DEV&inline=true" \
-  --cookie "imp_session=$IMP_SESSION" \
-  | jq '.run | {id, status, records_total, records_succeeded, records_failed, records_skipped}'
+# Queue (default): returns {"jobId":…,"queued":true}
+curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/flows/$FID/run?env=DEV"
+
+# Latest run for the flow
+curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/flows/$FID/runs?limit=1" \
+  | jq '.[0] | {id, status, records_total, records_succeeded, records_failed, records_skipped}'
+
+# Or run synchronously and get the flow_run row back
+curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/flows/$FID/run?env=DEV&inline=true" | jq '.run.status'
 ```
 
-### Send an inbound webhook
+[↑ Back to TOC](#table-of-contents)
+
+### Send a signed inbound webhook
 
 ```sh
-curl -s -X POST "http://localhost:28601/webhooks/$PID/$EID" \
+SECRET=$(grep '^IMP_WEBHOOK_SHARED_SECRET=' .env | cut -d= -f2-)
+ENV_CODE=DEV
+BODY='{"id":"o-9001","customerId":"c-1001","total":"42.50","currency":"usd","status":"paid"}'
+SIG=$(printf '%s' "$ENV_CODE.$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.* //')
+
+curl -s -X POST "http://127.0.0.1:28601/api/v1/webhooks/$PID/$EID" \
   -H "content-type: application/json" \
-  -H "x-imp-webhook-secret: $IMP_WEBHOOK_SHARED_SECRET" \
-  -H "x-imp-environment: DEV" \
-  -d '{"id":"o-9001","customerId":"c-1001","total":"42.50","currency":"usd","status":"paid"}'
+  -H "x-imp-environment: $ENV_CODE" \
+  -H "x-imp-signature: sha256=$SIG" \
+  --data-raw "$BODY"
+# 202 {"jobId":…,"queued":true}
 ```
+
+The body you sign must be byte-for-byte the body you send.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Reprocess a dead-letter row
 
 ```sh
-curl -s -X POST "http://localhost:28601/api/v1/dead-letter/$DLID/reprocess" \
-  --cookie "imp_session=$IMP_SESSION" \
-  | jq
+curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/dead-letter/$DLID/reprocess" | jq
 ```
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
 
 ## License
 
-This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)** — Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
-Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)**: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International. Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
 
-[↑ Back to top](#table-of-contents)
+[↑ Back to TOC](#table-of-contents)
+
+---
+
+© 2026 Jaco Steyn — Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)

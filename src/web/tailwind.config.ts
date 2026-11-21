@@ -2,7 +2,7 @@ import type { Config } from "tailwindcss";
 
 export default {
   content: ["./src/web/**/*.{ts,tsx,html}"],
-  darkMode: ["class", "html.dark"],
+  darkMode: ["selector", '[data-theme="dark"]'],
   theme: {
     extend: {
       colors: {
@@ -17,6 +17,7 @@ export default {
         warning: "rgb(var(--warning) / <alpha-value>)",
         danger:  "rgb(var(--danger) / <alpha-value>)",
         archived: "rgb(var(--archived) / <alpha-value>)",
+        backdrop: "rgb(var(--backdrop) / <alpha-value>)",
       },
     },
   },

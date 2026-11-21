@@ -573,7 +573,7 @@ Reprocessing replays the single stored payload through that dead letter's mappin
 |---|---|---|---|
 | `GET` | `/projects/:projectId/audit[?entityType]` | Read | `audit_entry` rows for the project (filtered on `audit_entry.project_id`), newest first |
 
-Each row has `entity_type`, `entity_id`, `action` (including `lock` and `unlock` on the project), `before_json`, `after_json`, `actor_user_id`, `actor_label`, `request_id` and `occurred_at_UTC`. Login and logout are audited too, but those rows aren't tied to a project.
+Each row has `entity_type`, `entity_id`, `action` (including `lock` and `unlock` on the project), `before_json` and `after_json` (the full row before and after the write, as JSON objects, or `null` when there is no such state), `actor_user_id`, `actor_label`, `request_id` and `occurred_at_UTC`. Login and logout are audited too, but those rows aren't tied to a project.
 
 [↑ Back to TOC](#table-of-contents)
 

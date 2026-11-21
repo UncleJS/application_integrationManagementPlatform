@@ -166,7 +166,7 @@ Form fields: **Name** (required), Role (source / target / both), Vendor, Product
 
 **System-of-record for** is read-only. It lists the [SoR entries](#46-system-of-record-sor) that point at this system ("Derived from SoR entries that point at this system."). On a new system it says "Save the system first to link SoR entries."
 
-Under each active system row a line lists its people, for example "People (3): Bob Lead (Manager), Cara CRM SME (SME), Dan Billing SME (Backup SME)", with a **Manage people** button. The button opens a dialog:
+Under each active system row a line lists its people, for example "People (3): Bob Lead (Manager), Cara CRM SME (SME), Dan Billing SME (Backup SME)", with a **Manage people** button. Each name is a link that opens that person on the **People** tab. The button opens a dialog:
 
 - each linked person is shown with their contact number (or "no contact number"; set it on the People tab), email, a **role** dropdown and **Remove**;
 - roles are **Manager**, **SME** and **Backup SME**. A system can have any number of each, so you can add several backup SMEs. One person can also hold more than one role on the same system;
@@ -181,7 +181,7 @@ The readiness check warns when a system has no Base URL or no Auth method, and b
 
 ### 4.3 Endpoints (nested under Systems)
 
-Endpoints belong to a system. On the Systems tab, press **Manage endpoints** on a system's row. A dialog **Endpoints for &lt;system&gt;** opens with the usual list, **New endpoint**, Edit and Archive / Restore.
+Endpoints belong to a system. On the Systems tab, press **Manage endpoints** on a system's row. A dialog **Endpoints for &lt;system&gt;** opens with the usual list, **New endpoint**, Edit and Archive / Restore. The endpoints listed under a system row are links too: clicking one opens this dialog with that endpoint ready to edit.
 
 Columns: ID (`SYS-A.E1`, `SYS-A.E2`, …), Name, Mechanism, Path / resource, Created.
 
@@ -396,7 +396,7 @@ The same data is available from the API: `GET /api/v1/projects/:projectId/relati
 
 ## 7. Flows — creating and configuring
 
-The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Created. **New flow** opens the create card:
+The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Created. Under each active flow, two lines list its linked **Mappings** (in run order) and **Connections**, the first three of each with a count, the same way the Systems tab lists endpoints and people. A flow with none of either is marked "none yet — flow not ready". Each listed mapping or connection is a link that opens that record on the **Mappings** or **Connections** tab. **Manage mappings** and **Manage connections** open a window to link, unlink and reorder them, just like the panel on the flow's own page. Viewers and locked projects see **View mappings** / **View connections** with no edit controls. **New flow** opens the create card:
 
 - **Name** (required);
 - Direction;
@@ -405,7 +405,7 @@ The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Cr
 - Trigger endpoint (when webhook);
 - Operations (e.g. `upsert`), Expected volume / run, Notes.
 
-A flow also needs its **mappings** and **connections** linked, in order. Open the flow and use the **Mappings & connections** panel: pick an item and click **Link**, reorder with **↑**/**↓** (mappings run in that order), and **Unlink** to remove one (the link is archived; linking it again reactivates it). Until both lists have at least one item, Validate lists the flow as blocked.
+A flow also needs its **mappings** and **connections** linked, in order. Open the flow and use the **Mappings & connections** panel: pick an item and click **Link**, reorder with **↑**/**↓** (mappings run in that order), and **Unlink** to remove one (the link is archived; linking it again reactivates it). Click a linked item's name to open that mapping or connection. Until both lists have at least one item, Validate lists the flow as blocked.
 
 Click a flow's row to open it. The flow page shows its ID, name and trigger, an **Environment** select (DEV, TEST, STG, PROD), **Preflight** and **Run now** buttons, and **Recent runs**.
 
@@ -510,7 +510,7 @@ Only reprocessing closes a dead letter. A later normal run that loads the same r
 
 ## 12. Audit
 
-The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `redact`, `run`, `reprocess`, `login`, `logout` and `password_reset`. The before and after values are available through `GET /api/v1/projects/:projectId/audit`.
+The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `redact`, `run`, `reprocess`, `login`, `logout` and `password_reset`. The **Changes** column counts the fields the write changed. Select a row to expand it and see a **Field / Before / After** table: the old value is tinted red and the new value green. Only changed fields are shown; tick **Show unchanged fields** to see the full record. A `create` has no before state and an action such as `run` may have no snapshot at all; the expanded row says so. Secrets (such as password hashes) are never stored in the audit trail. The same values are available through `GET /api/v1/projects/:projectId/audit`.
 
 [↑ Back to TOC](#table-of-contents)
 

@@ -9,6 +9,11 @@ import { SYSTEM_PERSON_ROLE, type SystemPersonRole } from "../../shared/enums.ts
 import { Button, Empty, ErrorBox, Loading, Pill, Select } from "./ui.tsx";
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
+import { Link } from "react-router-dom";
+import { SummaryLinks } from "./SummaryLinks.tsx";
+
+// Opens the person's record on the People tab.
+const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people?open=${personId}`;
 
 const ALL = 1000; // API max page size.
 const SUMMARY_LIMIT = 3;
@@ -72,13 +77,14 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
   const sorted = useMemo(() => (links ?? []).slice().sort((a, b) =>
     roleRank(a.responsibility) - roleRank(b.responsibility) || a.full_name.localeCompare(b.full_name)), [links]);
 
-  const summary = (() => {
-    if (links == null) return "People: loading…";
-    if (sorted.length === 0) return "People (0): none yet";
-    const shown = sorted.slice(0, SUMMARY_LIMIT).map((l) => `${l.full_name} (${roleLabel(l.responsibility)})`).join(", ");
-    const more = sorted.length > SUMMARY_LIMIT ? `, … (+${sorted.length - SUMMARY_LIMIT} more)` : "";
-    return `People (${sorted.length}): ${shown}${more}`;
-  })();
+  const summary = (
+    <SummaryLinks title="People" limit={SUMMARY_LIMIT} emptyText="none yet"
+      items={links == null ? null : sorted.map((l) => ({
+        key: l.id,
+        label: `${l.full_name} (${roleLabel(l.responsibility)})`,
+        to: personUrl(projectId, l.person_id),
+      }))} />
+  );
 
   return (
     <div className="flex items-center justify-between gap-2 text-sm text-foreground">
@@ -172,7 +178,9 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
           {links.map((l) => (
             <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1">
               <div className="min-w-0 flex-1">
-                <div className="font-medium text-foreground">{l.full_name}</div>
+                <div className="font-medium text-foreground">
+                  <Link className="underline" to={personUrl(projectId, l.person_id)}>{l.full_name}</Link>
+                </div>
                 <div className="text-xs text-foreground/70">
                   {l.phone
                     ? <a className="underline" href={`tel:${l.phone.replace(/[^\d+]/g, "")}`}>{l.phone}</a>

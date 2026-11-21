@@ -16,7 +16,9 @@ export const auditRoutes = new Elysia({ name: "audit" })
     if (query.entityType) { sql += " AND a.entity_type = ?"; args.push(query.entityType); }
     sql += ` ORDER BY a.occurred_at_UTC DESC, a.id DESC${pageClause(parsePagination(query))}`;
     const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
-    return rows;
+    // MariaDB stores JSON as LONGTEXT, so the driver hands back strings.
+    // Return the before/after snapshots as real JSON objects.
+    return rows.map((r) => ({ ...r, before_json: parseSnapshot(r.before_json), after_json: parseSnapshot(r.after_json) }));
   }, {
     params: projectIdParams,
     query: t.Object({
@@ -26,3 +28,8 @@ export const auditRoutes = new Elysia({ name: "audit" })
     }),
     detail: { tags: ["audit"], summary: "List audit entries for a project" },
   });
+
+function parseSnapshot(v: unknown): unknown {
+  if (typeof v !== "string") return v ?? null;
+  try { return JSON.parse(v); } catch { return v; }
+}

@@ -11,6 +11,7 @@ import { EntityTable, type ColumnDef } from "./EntityTable.tsx";
 import { EntityForm } from "./EntityForm.tsx";
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
+import { SummaryLinks } from "./SummaryLinks.tsx";
 
 interface SystemRow {
   id: number;
@@ -89,13 +90,16 @@ export function EndpointsRowPanel({
     return load();
   }
 
-  const summary = (() => {
-    if (rows == null) return "Endpoints: loading…";
-    const shown = active.slice(0, SUMMARY_LIMIT).map(endpointLabel).join(", ");
-    const more = active.length > SUMMARY_LIMIT ? `, … (+${active.length - SUMMARY_LIMIT} more)` : "";
-    if (active.length === 0) return "Endpoints (0): none yet";
-    return `Endpoints (${active.length}): ${shown}${more}`;
-  })();
+  // Each endpoint links to this page's own deep link (handled above), which
+  // opens this window with that endpoint in the editor.
+  const summary = (
+    <SummaryLinks title="Endpoints" limit={SUMMARY_LIMIT} emptyText="none yet"
+      items={rows == null ? null : active.map((r) => ({
+        key: r.id,
+        label: endpointLabel(r),
+        to: `?system=${system.id}&endpoint=${r.id}`,
+      }))} />
+  );
 
   return (
     <div className="flex items-center justify-between gap-2 text-sm text-foreground">
@@ -147,6 +151,8 @@ function EndpointsManageBody({
   const handledEditId = useRef<number | null>(null);
 
   useEffect(() => {
+    // Cleared on close: let the same endpoint's link open its editor again.
+    if (!initialEditId) { handledEditId.current = null; return; }
     if (!canWrite || !initialEditId || rows == null || handledEditId.current === initialEditId) return;
     handledEditId.current = initialEditId;
     const row = rows.find((r) => r.id === initialEditId);

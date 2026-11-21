@@ -11,6 +11,7 @@ import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
 import { rowToFormValues } from "../rowMap.ts";
 import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
 import { useCanWriteProject } from "../access.ts";
+import { FlowLinkRowPanel } from "../components/FlowLinkRowPanel.tsx";
 
 const opt = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
 
@@ -148,6 +149,12 @@ export function Flows(): JSX.Element {
         onRow={(r) => nav(`${r.id}`)}
         canOpen={(r) => r.archived_at_UTC == null}
         rowLabel={() => "Open flow"}
+        rowExtras={projectId ? (r) => (
+          <div className="space-y-1">
+            <FlowLinkRowPanel flow={r} projectId={projectId} kind="mapping" />
+            <FlowLinkRowPanel flow={r} projectId={projectId} kind="connection" />
+          </div>
+        ) : undefined}
         columns={[
           { key: "stable_id", label: "ID", className: "tabnum" },
           { key: "name", label: "Name" },

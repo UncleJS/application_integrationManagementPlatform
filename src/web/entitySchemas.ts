@@ -5,6 +5,7 @@ import type { ColumnDef } from "./components/EntityTable.tsx";
 import type { FieldDef } from "./components/EntityForm.tsx";
 import { useParams } from "react-router-dom";
 import { useFkLabel, type FkKind } from "./fk.ts";
+import { api } from "./api.ts";
 import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
 import { SystemSorList } from "./components/SystemSorList.tsx";
 import { SystemPeoplePanel } from "./components/SystemPeoplePanel.tsx";
@@ -17,6 +18,16 @@ import {
 } from "../shared/enums.ts";
 
 const opts = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
+
+// Hostname + IP of the system that owns an endpoint, keyed for the source or
+// dest side of a connection form (used to prefill empty fields).
+async function endpointSystemAddress(endpointId: unknown, side: "source" | "dest"): Promise<Record<string, unknown> | void> {
+  const id = Number(endpointId);
+  if (!Number.isInteger(id) || id < 1) return;
+  const ep = await api.get<{ system_id: number }>(`/api/v1/endpoints/${id}`);
+  const sys = await api.get<{ hostname: string | null; ip_address: string | null }>(`/api/v1/systems/${ep.system_id}`);
+  return { [`${side}Host`]: sys.hostname, [`${side}Ip`]: sys.ip_address };
+}
 
 // One schema descriptor per entity. The EntityScreen component reads from this
 // list — adding a new project-scoped entity means appending one item here.
@@ -96,6 +107,7 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "vendor", label: "Vendor" },
       { key: "auth_method", label: "Auth" },
       { key: "base_url", label: "Base URL" },
+      { key: "hostname", label: "Hostname" },
       createdCol,
     ],
     fields: [
@@ -107,6 +119,8 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "hosting", label: "Hosting", kind: "select", options: opts(SYSTEM_HOSTING) },
       { key: "authMethod", label: "Auth method", kind: "select", options: opts(SYSTEM_AUTH_METHOD) },
       { key: "baseUrl", label: "Base URL", kind: "text" },
+      { key: "hostname", label: "Hostname", kind: "text", placeholder: "crm.example.internal" },
+      { key: "ipAddress", label: "IP address", kind: "text", placeholder: "10.0.0.10 or IPv6" },
       { key: "apiDocUrl", label: "API doc URL", kind: "text" },
       { key: "sandboxAvailable", label: "Sandbox available", kind: "boolean" },
       {
@@ -136,6 +150,8 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "name", label: "Name" },
       fkCol("source_endpoint_id", "Source endpoint", "endpoint"),
       fkCol("dest_endpoint_id", "Dest endpoint", "endpoint"),
+      { key: "source_host", label: "Source host" },
+      { key: "dest_host", label: "Dest host" },
       { key: "ports", label: "Ports" },
       { key: "protocol", label: "Proto" },
       { key: "direction", label: "Direction" },
@@ -143,13 +159,19 @@ export const entityScreens: EntityScreenSchema[] = [
     ],
     fields: [
       { key: "name", label: "Name", kind: "text", required: true },
-      { key: "sourceEndpointId", label: "Source endpoint", kind: "fk", fkKind: "endpoint", required: true },
-      { key: "destEndpointId", label: "Dest endpoint", kind: "fk", fkKind: "endpoint", required: true },
+      { key: "sourceEndpointId", label: "Source endpoint", kind: "fk", fkKind: "endpoint", required: true,
+        onChange: (v) => endpointSystemAddress(v, "source") },
+      { key: "destEndpointId", label: "Dest endpoint", kind: "fk", fkKind: "endpoint", required: true,
+        onChange: (v) => endpointSystemAddress(v, "dest") },
       { key: "ports", label: "Ports", kind: "text" },
       { key: "protocol", label: "Protocol", kind: "select", options: opts(CONNECTION_PROTOCOL) },
       { key: "direction", label: "Direction", kind: "select", required: true, options: opts(CONNECTION_DIRECTION) },
-      { key: "sourceHost", label: "Source host", kind: "text" },
-      { key: "destHost", label: "Dest host", kind: "text" },
+      { key: "sourceHost", label: "Source host", kind: "text", help: "Filled from the source endpoint's system when empty." },
+      { key: "sourceIp", label: "Source IP", kind: "text" },
+      { key: "sourceCidr", label: "Source CIDR", kind: "text" },
+      { key: "destHost", label: "Dest host", kind: "text", help: "Filled from the dest endpoint's system when empty." },
+      { key: "destIp", label: "Dest IP", kind: "text" },
+      { key: "destCidr", label: "Dest CIDR", kind: "text" },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
   },

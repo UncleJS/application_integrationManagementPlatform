@@ -158,7 +158,7 @@ To keep CONFIG clean, env-varying fields live in dedicated **overlay tables** ra
 | Overlay table | Overrides | API | Used by the engine |
 |---|---|---|---|
 | `endpoint_env_overlay` | `base_url` | `/api/v1/endpoints/:id/overlays` | yes: base URL resolution |
-| `connection_env_overlay` | `source_host`, `source_cidr`, `dest_host`, `dest_cidr`, `ports` | `/api/v1/connections/:id/overlays` | yes: the preflight report shows the env's hosts and ports |
+| `connection_env_overlay` | `source_host`, `source_ip`, `source_cidr`, `dest_host`, `dest_ip`, `dest_cidr`, `ports` | `/api/v1/connections/:id/overlays` | yes: the preflight report shows the env's hosts and ports |
 | `credential_location_env_overlay` | `store_location`, `env_var_name` | none yet | yes: only `env_var_name` |
 | `firewall_rule_env_overlay` | `status`, `change_ref` | none yet | no |
 
@@ -220,7 +220,7 @@ The readiness check requires **each active system to have at least 1 active endp
 
 ## Connection
 
-A **connection** is the network reality between two endpoints: a source endpoint at one system reaches a destination endpoint at another. It captures `source_host` / `source_cidr`, `dest_host` / `dest_cidr`, `ports` (CSV), `protocol` (tcp / udp / http / https / grpc / amqp / sftp / custom), `direction` (outbound / inbound), and free-text `notes`. Per-environment hosts and ports live in `connection_env_overlay`.
+A **connection** is the network reality between two endpoints: a source endpoint at one system reaches a destination endpoint at another. It captures `source_host` / `source_ip` / `source_cidr`, `dest_host` / `dest_ip` / `dest_cidr`, `ports` (CSV), `protocol` (tcp / udp / http / https / grpc / amqp / sftp / custom), `direction` (outbound / inbound), and free-text `notes`. Per-environment hosts, IPs and ports live in `connection_env_overlay`. Each system also records its own `hostname` and `ip_address`; the connection form prefills empty host/IP fields from the systems of the chosen endpoints.
 
 A connection is what goes through firewalls, what egresses through a proxy, and what carries credentials. Firewall rules link to connections (and to flows that use them) via `firewall_rule_connection` and `firewall_rule_flow`. Credential locations link to a connection, to an endpoint, or to both, so the engine can resolve "which env var holds the API key for this endpoint on this connection".
 

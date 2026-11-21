@@ -20,6 +20,15 @@ if (!PASS) {
 const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:28602";
 const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:28603";
 
+// Documented network addresses (RFC 1123 hostnames, private IPs). They describe
+// the systems for the network docs only; the engine calls baseUrl, not these.
+const CRM_HOST = "crm.acme.internal";
+const CRM_IP = "10.20.1.10";
+const BILLING_HOST = "billing.acme.internal";
+const BILLING_IP = "10.20.2.10";
+const NOTIFY_HOST = "notifier.acme.internal";
+const NOTIFY_IP = "10.20.3.10";
+
 async function main(): Promise<void> {
   const c = new ImpClient(BASE);
   await c.login(EMAIL, PASS!);
@@ -89,6 +98,7 @@ async function main(): Promise<void> {
     vendor: "ACME Inc.", product: "ACME CRM", version: "2026.5",
     hosting: "saas", authMethod: "api_key",
     baseUrl: CRM_URL, apiDocUrl: "https://acme.test/crm/docs",
+    hostname: CRM_HOST, ipAddress: CRM_IP,
     rateLimitNotes: "60 req/min per token", sandboxAvailable: true,
     sorFor: "Customer",
     notes: "System of record for customer master data.",
@@ -98,6 +108,7 @@ async function main(): Promise<void> {
     vendor: "ACME Inc.", product: "ACME Billing", version: "2026.4",
     hosting: "saas", authMethod: "api_key",
     baseUrl: BILLING_URL,
+    hostname: BILLING_HOST, ipAddress: BILLING_IP,
     sorFor: "Invoice",
     notes: "Receives customer + order events.",
   });
@@ -106,6 +117,7 @@ async function main(): Promise<void> {
     vendor: "ACME Inc.", product: "ACME Notifier", version: "2026.1",
     hosting: "saas", authMethod: "api_key",
     baseUrl: "http://nonexistent.acme.test",  // deliberately broken for the failing flow
+    hostname: NOTIFY_HOST, ipAddress: NOTIFY_IP,
     notes: "Sends notifications; intentionally unreachable in this seed to demonstrate dead-letter.",
   });
   console.log(`[seed] systems: ${sysCRM.stable_id} ${sysBILL.stable_id} ${sysNOTIFY.stable_id}`);
@@ -149,21 +161,21 @@ async function main(): Promise<void> {
   const connCRMtoBILL = await c.post<Created>(`/api/v1/projects/${projId}/connections`, {
     name: "CRM → Billing customers",
     sourceEndpointId: epCRMcustomers.id, destEndpointId: epBILLcustomers.id,
-    sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
+    sourceHost: CRM_HOST, sourceIp: CRM_IP, destHost: BILLING_HOST, destIp: BILLING_IP,
     ports: "28603", protocol: "https", direction: "outbound",
     notes: "Used by FLOW-01 (nightly Customer sync).",
   });
   const connBILLtoCRM = await c.post<Created>(`/api/v1/projects/${projId}/connections`, {
     name: "Billing → CRM order webhook",
     sourceEndpointId: epBILLorders.id, destEndpointId: epCRMorderWebhook.id,
-    sourceHost: new URL(BILLING_URL).hostname, destHost: "localhost",
+    sourceHost: BILLING_HOST, sourceIp: BILLING_IP, destHost: CRM_HOST, destIp: CRM_IP,
     ports: "28601", protocol: "https", direction: "inbound",
     notes: "Inbound webhook into IMP, then forwarded to CRM. Demonstrates inbound direction.",
   });
   const connCRMtoNOTIFY = await c.post<Created>(`/api/v1/projects/${projId}/connections`, {
     name: "CRM → Notifier orders",
     sourceEndpointId: epCRMcustomers.id, destEndpointId: epNOTIFYorders.id,
-    sourceHost: new URL(CRM_URL).hostname, destHost: "nonexistent.acme.test",
+    sourceHost: CRM_HOST, sourceIp: CRM_IP, destHost: NOTIFY_HOST, destIp: NOTIFY_IP,
     ports: "443", protocol: "https", direction: "outbound",
     notes: "Used by FLOW-03 (intentionally failing).",
   });
@@ -230,7 +242,7 @@ async function main(): Promise<void> {
 
   // Firewall rule
   const fw01 = await c.post<Created>(`/api/v1/projects/${projId}/firewall-rules`, {
-    sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
+    sourceHost: CRM_HOST, destHost: BILLING_HOST,
     ports: "28603", protocol: "tcp", device: "edge-fw-01", status: "verified",
     notes: "Allow egress CRM → Billing.",
   });

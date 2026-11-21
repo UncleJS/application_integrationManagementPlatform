@@ -95,6 +95,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 | `0004_endpoint_version_jsonpath.sql` | `endpoint.version_jsonpath` (webhook record version) |
 | `0005_clients_rbac.sql` | `client`, `project.client_id`, `user_group`, `user_group_member`, `role_assignment` (backfilled from `project_member`), `app_user.must_change_password` / `password_changed_at_UTC`, `person.user_id`, audit action `password_reset` |
 | `0006_project_lock.sql` | `project.lock_level` / `locked_UTC` / `locked_by_user_id` / `lock_reason` (manual project lock, with check constraint `chk_project_lock`), audit actions `lock` and `unlock` |
+| `0007_network_addresses.sql` | `system.hostname` / `ip_address`, `connection.source_ip` / `dest_ip`, and the same `source_ip` / `dest_ip` on `connection_env_overlay` |
 
 `scripts/migrate.ts` applies the files in name order and records each one in `schema_migrations` (`name`, `applied_at_UTC`). It runs inside the `imp-dev` container:
 
@@ -194,7 +195,7 @@ Fields that differ between DEV, TEST, STG and PROD live in companion `*_env_over
 | Parent | Overlay | What varies |
 |---|---|---|
 | `endpoint` | `endpoint_env_overlay` | `base_url` |
-| `connection` | `connection_env_overlay` | `source_host`, `source_cidr`, `dest_host`, `dest_cidr`, `ports` |
+| `connection` | `connection_env_overlay` | `source_host`, `source_ip`, `source_cidr`, `dest_host`, `dest_ip`, `dest_cidr`, `ports` |
 | `credential_location` | `credential_location_env_overlay` | `store_location`, `env_var_name` |
 | `firewall_rule` | `firewall_rule_env_overlay` | `status`, `change_ref`, `notes` |
 
@@ -546,6 +547,8 @@ A participating application or service. The DDL quotes the name (`` `system` ``)
 | `hosting` | ENUM('saas','on_prem','private_cloud','hybrid') | |
 | `auth_method` | ENUM('api_key','oauth2','basic','mtls','saml','token','none') | |
 | `base_url`, `api_doc_url` | VARCHAR(512) | `base_url` is the default for every environment |
+| `hostname` | VARCHAR(255) NULL | added in `0007`; the system's RFC 1123 hostname, for example `crm.acme.internal` (no scheme, port or path). Documentation only: the engine calls `base_url` |
+| `ip_address` | VARCHAR(45) NULL | added in `0007`; IPv4 or IPv6 address. 45 characters fits the longest IPv6 text form |
 | `rate_limit_notes` | TEXT | |
 | `sandbox_available` | BOOLEAN | |
 | `sor_for` | TEXT | free-text list of entities |
@@ -609,7 +612,9 @@ The network path between two endpoints.
 | `stable_id` | VARCHAR(32) | `CONN-NN` |
 | `name` | VARCHAR(255) | |
 | `source_endpoint_id`, `dest_endpoint_id` | FK → endpoint | |
-| `source_host`, `source_cidr`, `dest_host`, `dest_cidr` | various | |
+| `source_host`, `dest_host` | VARCHAR(255) NULL | RFC 1123 hostname, checked by the API |
+| `source_ip`, `dest_ip` | VARCHAR(45) NULL | added in `0007`; IPv4 or IPv6, checked by the API. The UI prefills empty host and IP fields from the chosen endpoint's system (`system.hostname` / `ip_address`); the value is stored on the connection, with no fallback to the system at read time |
+| `source_cidr`, `dest_cidr` | VARCHAR(64) NULL | |
 | `ports` | VARCHAR(255) | comma-separated: `"443"` or `"443,8443"` |
 | `protocol` | ENUM | `tcp`/`udp`/`http`/`https`/`grpc`/`amqp`/`sftp`/`custom` |
 | `direction` | ENUM('outbound','inbound') | |
@@ -621,7 +626,7 @@ The network path between two endpoints.
 
 ### `connection_env_overlay`
 
-Per-environment host, CIDR and ports. Preflight applies it before listing the connection.
+Per-environment `source_host`, `source_ip`, `source_cidr`, `dest_host`, `dest_ip`, `dest_cidr` and `ports` (`source_ip` / `dest_ip` added in `0007`). Preflight applies it before listing the connection: an overlay value wins over the connection's own value. **Unique among active**: `(connection_id, env_active)`.
 
 [↑ Back to TOC](#table-of-contents)
 

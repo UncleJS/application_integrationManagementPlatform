@@ -68,7 +68,7 @@ This document is for the engineer extending IMP — adding entities, connectors,
 ├── src/
 │   ├── api/                            # Elysia server, auth helpers, pagination, route modules
 │   ├── auth/                           # passwords + sessions
-│   ├── db/                             # mysql2 client + migrations/ (0001–0003)
+│   ├── db/                             # mysql2 client + migrations/ (0001–0007)
 │   ├── engine/                         # lifecycle, connectors, transform, resolve, net, ...
 │   ├── repo/                           # withAudit, ids, raci, context, scope
 │   ├── seed/                           # ImpClient (used by scripts/seed-acme.ts)
@@ -161,7 +161,7 @@ git add package.json bun.lock
 
 ## Schema changes
 
-The schema lives in `src/db/migrations/` as hand-written SQL: `0001_initial.sql` through `0004_endpoint_version_jsonpath.sql`. New changes go into the next number (`0005_<name>.sql`), and so on. These files are the only source of truth for the schema (there is no ORM schema to keep in sync).
+The schema lives in `src/db/migrations/` as hand-written SQL: `0001_initial.sql` through `0007_network_addresses.sql` (the full list with what each adds is in [data-model.md](./data-model.md#schema-source-and-migrations)). New changes go into the next number (`0008_<name>.sql`), and so on. These files are the only source of truth for the schema (there is no ORM schema to keep in sync).
 
 [↑ Back to TOC](#table-of-contents)
 

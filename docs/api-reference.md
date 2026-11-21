@@ -352,6 +352,15 @@ A second active Accountable on the same work item returns `409`.
 | `POST` | `/systems/:systemId/archive`, `/restore` | Editor | Lifecycle |
 | `GET` / `POST` | `/systems/:systemId/people` | Read / Editor | Per-system responsibilities (business owner, SME, …) |
 
+Network address fields in the create / update body (both optional; an empty string or `null` skips the check):
+
+| Body key | Column | Rule |
+|---|---|---|
+| `hostname` | `hostname` | RFC 1123 hostname, for example `crm.acme.internal`. No scheme, port or path |
+| `ipAddress` | `ip_address` | a valid IPv4 or IPv6 address |
+
+A value that fails the rule returns `422` with a validation error.
+
 [↑ Back to TOC](#table-of-contents)
 
 ### `endpoints`
@@ -374,8 +383,18 @@ On a webhook endpoint, `webhookSecretEnvVar` holds the **name** of the env var w
 | `GET` / `POST` | `/projects/:projectId/connections` | Read / Editor | List or create a connection. Create issues `CONN-NN` |
 | `GET` / `PATCH` | `/connections/:id` | Read / Editor | Get or update |
 | `POST` | `/connections/:id/archive`, `/restore` | Editor | Lifecycle |
-| `GET` / `POST` | `/connections/:id/overlays` | Read / Editor | Per-environment host, CIDR and port overrides. `POST` upserts |
+| `GET` / `POST` | `/connections/:id/overlays` | Read / Editor | Per-environment host, IP, CIDR and port overrides. `POST` upserts |
 | `GET` / `POST` | `/connections/:id/people` | Read / Editor | Attach people with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`) |
+
+Network fields in the connection create / update body and in the overlay `POST` body (all optional; an empty string or `null` skips the check):
+
+| Body key | Column | Rule |
+|---|---|---|
+| `sourceHost`, `destHost` | `source_host`, `dest_host` | RFC 1123 hostname (no scheme, port or path) |
+| `sourceIp`, `destIp` | `source_ip`, `dest_ip` | a valid IPv4 or IPv6 address |
+| `sourceCidr`, `destCidr` | `source_cidr`, `dest_cidr` | free text |
+
+A host or IP that fails its rule returns `422` with a validation error. The IPs are stored as sent: the API does not copy them from the endpoints' systems (the UI prefills them, see the [user guide](./user-guide.md#44-connections)). The preflight report lists `sourceHost`, `sourceIp`, `destHost`, `destIp` and `ports` per connection, with the environment's overlay value winning over the connection's own.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -518,7 +537,7 @@ The report shape (`src/validate/readiness.ts`):
 | `POST` | `/flows/:id/preflight?env=DEV` | Editor (plus the PROD rule) | Probe the live systems, store a `preflight_report` row, and return the report with its `id` |
 | `GET` | `/flows/:id/preflight-reports` | Read | Stored reports, newest first |
 
-Preflight needs editor access because it makes outbound calls. The report covers connector checks for the source and destination, details per connection (firewall rules, path intermediaries, whether credentials resolve, people), flow people (RACI), and lists of warnings and errors. Preflight resolves credentials the same way a run does.
+Preflight needs editor access because it makes outbound calls. The report covers connector checks for the source and destination, details per connection (`sourceHost`, `sourceIp`, `destHost`, `destIp` and `ports`, with the environment overlay winning over the connection's own values; firewall rules, path intermediaries, whether credentials resolve, people), flow people (RACI), and lists of warnings and errors. Preflight resolves credentials the same way a run does.
 
 [↑ Back to TOC](#table-of-contents)
 

@@ -23,7 +23,9 @@ export interface PreflightConnectionReport {
   connectionStableId: string;
   direction: "outbound" | "inbound";
   sourceHost: string | null;
+  sourceIp: string | null;
   destHost: string | null;
+  destIp: string | null;
   ports: string | null;
   firewallRules: Array<{ stableId: string; status: string; ports: string | null }>;
   pathIntermediaries: Array<{ component: string; host: string | null }>;
@@ -151,7 +153,7 @@ export async function runPreflight(projectId: number, flowId: number, environmen
 
   // Connections + their FW rules + path intermediaries + credentials + people
   const [connRows] = await rawPool.query<RowDataPacket[]>(
-    `SELECT c.id, c.stable_id, c.direction, c.source_host, c.dest_host, c.ports
+    `SELECT c.id, c.stable_id, c.direction, c.source_host, c.source_ip, c.dest_host, c.dest_ip, c.ports
        FROM flow_connection fc JOIN connection c ON c.id = fc.connection_id
       WHERE fc.flow_id = ? AND fc.archived_at_UTC IS NULL AND c.archived_at_UTC IS NULL`,
     [flowId],
@@ -160,11 +162,13 @@ export async function runPreflight(projectId: number, flowId: number, environmen
   const connections: PreflightConnectionReport[] = [];
   for (const c of connRows) {
     const [overlayRows] = await rawPool.query<RowDataPacket[]>(
-      "SELECT source_host, dest_host, ports FROM connection_env_overlay WHERE connection_id = ? AND environment_id = ? AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1",
+      "SELECT source_host, source_ip, dest_host, dest_ip, ports FROM connection_env_overlay WHERE connection_id = ? AND environment_id = ? AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1",
       [c.id, environmentId],
     );
     const sourceHost = (overlayRows[0]?.source_host as string | undefined) ?? (c.source_host as string | null);
     const destHost = (overlayRows[0]?.dest_host as string | undefined) ?? (c.dest_host as string | null);
+    const sourceIp = (overlayRows[0]?.source_ip as string | undefined) ?? (c.source_ip as string | null);
+    const destIp = (overlayRows[0]?.dest_ip as string | undefined) ?? (c.dest_ip as string | null);
     const ports = (overlayRows[0]?.ports as string | undefined) ?? (c.ports as string | null);
 
     const [fwLinks] = await rawPool.query<RowDataPacket[]>(
@@ -216,7 +220,9 @@ export async function runPreflight(projectId: number, flowId: number, environmen
       connectionStableId: String(c.stable_id),
       direction: c.direction as "outbound" | "inbound",
       sourceHost: sourceHost ?? null,
+      sourceIp: sourceIp ?? null,
       destHost: destHost ?? null,
+      destIp: destIp ?? null,
       ports: ports ?? null,
       firewallRules,
       pathIntermediaries: piRows.map((r) => ({ component: String(r.component), host: (r.host as string | null) ?? null })),

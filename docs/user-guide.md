@@ -160,9 +160,11 @@ In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing S
 
 ### 4.2 Systems
 
-The **Systems** tab lists the applications taking part. Columns: ID (`SYS-A`, `SYS-B`, …), Name, Role, Vendor, Auth, Base URL, Created.
+The **Systems** tab lists the applications taking part. Columns: ID (`SYS-A`, `SYS-B`, …), Name, Role, Vendor, Auth, Base URL, Hostname, Created.
 
-Form fields: **Name** (required), Role (source / target / both), Vendor, Product, Version, Hosting, Auth method, Base URL, API doc URL, Sandbox available, **System-of-record for**, Notes.
+Form fields: **Name** (required), Role (source / target / both), Vendor, Product, Version, Hosting, Auth method, Base URL, Hostname, IP address, API doc URL, Sandbox available, **System-of-record for**, Notes.
+
+**Hostname** is a plain RFC 1123 hostname such as `crm.acme.internal` (no `https://`, port or path), and **IP address** is an IPv4 or IPv6 address. Both are optional; an invalid value is refused with a validation error. They are used to prefill connection hosts and IPs (see [4.4 Connections](#44-connections)).
 
 **System-of-record for** is read-only. It lists the [SoR entries](#46-system-of-record-sor) that point at this system ("Derived from SoR entries that point at this system."). On a new system it says "Save the system first to link SoR entries."
 
@@ -175,7 +177,7 @@ Under each active system row a line lists its people, for example "People (3): B
 
 Every change is written to the Audit tab. The API is `GET`/`POST /systems/:id/people`, `PATCH /systems/:id/people/:linkId` and `POST /systems/:id/people/:linkId/archive`.
 
-The readiness check warns when a system has no Base URL or no Auth method, and blocks a project with fewer than two active systems. ACME Sync has ACME CRM (source), ACME Billing (target) and ACME Notifier (target; its base URL is deliberately unreachable). Bob Lead is Manager of CRM and Billing. Cara is SME on CRM and Backup SME on Billing; Dan is the reverse.
+The readiness check warns when a system has no Base URL or no Auth method, and blocks a project with fewer than two active systems. ACME Sync has ACME CRM (source), ACME Billing (target) and ACME Notifier (target; its base URL is deliberately unreachable), with the hostnames `crm.acme.internal` (10.20.1.10), `billing.acme.internal` (10.20.2.10) and `notifier.acme.internal` (10.20.3.10). Bob Lead is Manager of CRM and Billing. Cara is SME on CRM and Backup SME on Billing; Dan is the reverse.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -200,11 +202,15 @@ Things to know:
 
 ### 4.4 Connections
 
-A connection records the network path from a source endpoint to a destination endpoint. Columns include ID (`CONN-NN`), Name, Ports, Proto and Direction.
+A connection records the network path from a source endpoint to a destination endpoint. Columns include ID (`CONN-NN`), Name, Source host, Dest host, Ports, Proto and Direction.
 
-Form fields: **Name** (required), **Source endpoint** and **Dest endpoint** (required, picked from the project's endpoints), Ports, Protocol, **Direction** (required: outbound / inbound), Source host, Dest host, Notes.
+Form fields: **Name** (required), **Source endpoint** and **Dest endpoint** (required, picked from the project's endpoints), Ports, Protocol, **Direction** (required: outbound / inbound), Source host, Source IP, Source CIDR, Dest host, Dest IP, Dest CIDR, Notes.
 
-The source and destination CIDRs, per-environment hosts and ports (overlays), and the people responsible for a connection are API-only for now. Both endpoints must stay active: archiving an endpoint that an active connection uses blocks the project in Validate.
+When you pick a source or dest endpoint, any empty host and IP fields on that side are filled from the endpoint's system (its **Hostname** and **IP address**). Fields you already typed are left alone. The values are saved on the connection itself: changing the system later does not change existing connections. Hosts must be RFC 1123 hostnames and IPs valid IPv4 or IPv6 addresses.
+
+The flow's preflight shows each connection as `host (ip) → host (ip) : ports`, using the environment's overlay values where they exist.
+
+Per-environment hosts, IPs, CIDRs and ports (overlays), and the people responsible for a connection are API-only for now. Both endpoints must stay active: archiving an endpoint that an active connection uses blocks the project in Validate.
 
 [↑ Back to TOC](#table-of-contents)
 

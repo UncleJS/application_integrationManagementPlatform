@@ -39,6 +39,12 @@ const POLL_TIMEOUT_MS = 60000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isActive = (status: string) => status === "running" || status === "queued";
 
+// "host (ip)", whichever parts are set; "?" when neither is.
+function hostIp(host: string | null | undefined, ip: string | null | undefined): string {
+  if (host && ip) return `${host} (${ip})`;
+  return host || ip || "?";
+}
+
 export function FlowDetail(): JSX.Element {
   const { flowId } = useParams();
   const envId = useId();
@@ -147,7 +153,7 @@ export function FlowDetail(): JSX.Element {
               <ul className="ml-4 list-disc">
                 {preflight.connections.map((c: PreflightConnectionReport) => (
                   <li key={c.connectionStableId} className="text-foreground">
-                    <code>{c.connectionStableId}</code> ({c.direction}) — {c.sourceHost ?? "?"} → {c.destHost ?? "?"} : {c.ports ?? "?"}
+                    <code>{c.connectionStableId}</code> ({c.direction}) — {hostIp(c.sourceHost, c.sourceIp)} → {hostIp(c.destHost, c.destIp)} : {c.ports ?? "?"}
                     <ul className="ml-4 list-square">
                       {c.firewallRules.map((r) => (
                         <li key={`${c.connectionStableId}:fw:${r.stableId}`} className="text-foreground">FW <code>{r.stableId}</code> — {r.status}</li>

@@ -8,9 +8,13 @@ export const PAGE_LIMIT = 100;
 // Loads one page of a list endpoint. Every fetch is abortable, so a stale
 // response (older project, older page, unmounted screen) can never overwrite
 // the current one. `url` null means "not ready yet". Changing `url` resets
-// the page to the first one.
-export function usePagedList<T>(url: string | null, limit = PAGE_LIMIT) {
-  const [offset, setOffset] = useState(0);
+// the page to the first one. Pass `view` (listNav.ts useListView) to keep the
+// page offset in the URL instead, so returning from a record restores it.
+export function usePagedList<T>(url: string | null, limit = PAGE_LIMIT,
+  view?: { offset: number; setOffset: (n: number) => void }) {
+  const [ownOffset, setOwnOffset] = useState(0);
+  const offset = view ? view.offset : ownOffset;
+  const setOffset = view ? view.setOffset : setOwnOffset;
   const [tick, setTick] = useState(0);
   const [rows, setRows] = useState<T[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -19,7 +23,7 @@ export function usePagedList<T>(url: string | null, limit = PAGE_LIMIT) {
 
   if (prevUrl !== url) {
     setPrevUrl(url);
-    setOffset(0);
+    if (!view) setOwnOffset(0);
     setRows(null);
     setErr(null);
   }

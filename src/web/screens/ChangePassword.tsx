@@ -5,7 +5,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, errorMessage } from "../api.ts";
-import { Button, Card, CardBody, ErrorBox, Input, Notice } from "../components/ui.tsx";
+import { Button, Card, CardBody, ErrorBox, Input, Notice, PageDescription } from "../components/ui.tsx";
 import { useMe, useReloadMe } from "../access.ts";
 
 const MIN_LENGTH = 12;
@@ -51,7 +51,10 @@ export function ChangePassword(): JSX.Element {
     <div className="mx-auto mt-8 w-full max-w-md">
       <Card>
         <CardBody className="space-y-4">
-          <h1 className="text-lg font-semibold text-foreground">Change password</h1>
+          <div>
+            <h1 className="text-lg font-semibold text-foreground">Change password</h1>
+            <PageDescription>Set a new password for your account.</PageDescription>
+          </div>
           {me.mustChangePassword && (
             <Notice>You signed in with a temporary password. Choose a new one to continue.</Notice>
           )}

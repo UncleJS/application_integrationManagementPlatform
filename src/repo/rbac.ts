@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Jaco Steyn
 import type { Connection, Pool, RowDataPacket } from "mysql2/promise";
 import { rawPool } from "../db/client.ts";
+import { PDF_EXPORT_ROLES } from "../shared/enums.ts";
+import type { Actor } from "./context.ts";
 
 // Shared role-based access SQL. src/api/auth.ts, /auth/me and the admin
 // "access" view all go through these, so there is exactly one definition of
@@ -134,4 +136,29 @@ export async function userAccessSummary(userId: number): Promise<RowDataPacket[]
     g.params,
   );
   return rows;
+}
+
+// PDF export (issue 9): true when user `?` is linked (person.user_id) to an
+// active, non-redacted person that holds one of PDF_EXPORT_ROLES on the
+// project in an active project_person row. The person is the project's own
+// row, or a central person with an active membership on the project.
+// `projectCol` is the SQL expression for the project id (a column or `?`).
+export function canExportPdfSql(userId: number, projectCol: string): { sql: string; params: unknown[] } {
+  const roles = PDF_EXPORT_ROLES.map(() => "?").join(", ");
+  return {
+    sql: `EXISTS (SELECT 1 FROM project_person pp JOIN person pe ON pe.id = pp.person_id
+                   WHERE pp.project_id = ${projectCol} AND pp.archived_at_UTC IS NULL AND pp.role IN (${roles})
+                     AND pe.user_id = ? AND pe.archived_at_UTC IS NULL AND pe.redacted_at_UTC IS NULL
+                     AND ((pe.scope_type = 'project' AND pe.project_id = pp.project_id)
+                       OR (pe.scope_type <> 'project' AND EXISTS (SELECT 1 FROM project_person_member m
+                             WHERE m.project_id = pp.project_id AND m.person_id = pe.id AND m.archived_at_UTC IS NULL))))`,
+    params: [...PDF_EXPORT_ROLES, userId],
+  };
+}
+
+export async function canExportPdf(actor: Actor, projectId: number, q: Queryable = rawPool): Promise<boolean> {
+  if (actor.kind === "system" || actor.role === "admin") return true;
+  const e = canExportPdfSql(actor.userId, "?");
+  const [rows] = await (q as Pool).query<RowDataPacket[]>(`SELECT ${e.sql} AS ok`, [projectId, ...e.params]);
+  return Number(rows[0]?.ok ?? 0) === 1;
 }

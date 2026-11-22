@@ -31,7 +31,6 @@ interface EndpointRow {
   [k: string]: unknown;
 }
 
-const SUMMARY_LIMIT = 3;
 
 function endpointLabel(r: EndpointRow): string {
   const id = r.stable_id_dotted ?? (r.system_stable_id && r.local_seq != null
@@ -93,7 +92,7 @@ export function EndpointsRowPanel({
   // Each endpoint links to this page's own deep link (handled above), which
   // opens this window with that endpoint in the editor.
   const summary = (
-    <SummaryLinks title="Endpoints" limit={SUMMARY_LIMIT} emptyText="none yet"
+    <SummaryLinks title="Endpoints" emptyText="none yet"
       items={rows == null ? null : active.map((r) => ({
         key: r.id,
         label: endpointLabel(r),
@@ -103,12 +102,12 @@ export function EndpointsRowPanel({
 
   return (
     <div className="flex items-center justify-between gap-2 text-sm text-foreground">
-      <div className="flex items-baseline gap-2">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <span aria-hidden="true" className="text-foreground/80">└─</span>
-        <span className="text-foreground">{summary}</span>
+        <span className="min-w-0 text-foreground">{summary}</span>
         {err && <span className="text-danger">— {err}</span>}
       </div>
-      <Button variant="secondary" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
+      <Button variant="secondary" className="shrink-0" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
         {canWrite ? "Manage endpoints" : "View endpoints"}
       </Button>
       <Modal
@@ -260,7 +259,7 @@ function EndpointsManageBody({
                 <Pill>{editing.stable_id_dotted ?? `${editing.system_stable_id}.E${editing.local_seq}`}</Pill>
               )}
               <span className="text-secondary tabnum">#{editing.id}</span>
-              <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
+              <Button variant="primary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>
           <CardBody>

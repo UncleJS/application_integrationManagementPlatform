@@ -66,6 +66,7 @@ After seeding, open the ACME Sync project, go to **Flows**, open **FLOW-01 Night
 - [`api-reference.md`](api-reference.md) — REST API by OpenAPI tag. Conventions (cookie session, roles, pagination, error shape), the auth flow, the signed inbound-webhook contract.
 - [`engine.md`](engine.md) — flow lifecycle, the `Connector` interface, the REST and Webhook connectors, the transform DSL, idempotency, dead letters, reconciliation, and the worker loops.
 - [`operations.md`](operations.md) — lifecycle scripts, Quadlet unit layout, secrets and rotation, backup, scheduler verification, troubleshooting.
+- [`integration-adapters-design.md`](integration-adapters-design.md) — **proposal**: IMP as a standalone design platform, removal of the built-in engine, move to PostgreSQL, optional n8n execution adapter and Git (Forgejo) target, phased plan.
 - [`development.md`](development.md) — repo layout, the container-only workflow, how to add a new entity / connector / transform operator, the test suite, UI conventions.
 
 [↑ Back to TOC](#table-of-contents)
@@ -77,7 +78,7 @@ After seeding, open the ACME Sync project, go to **Flows**, open **FLOW-01 Night
 - **Stable IDs**: human-friendly identifiers (`PROJ-01`, `SYS-A`, `CONN-01`, `MAP-01`, `FLOW-01`, `FW-01`, `FR-01`, `NFR-01`, `BR-01`) are issued by the server (`src/repo/ids.ts`) and used throughout the UI, API, audit log, and seeded fixtures.
 - **Secrets-by-name**: the database stores only the *name* of the env var that holds a secret (e.g. `env:IMP_SYS_A_API_KEY`; names must match `^IMP_SYS_[A-Z0-9_]+$`). The value lives in the repo-local `.env`. The API never returns a value, and the engine reads `process.env` at run time.
 - **Containers only**: everything builds and runs inside rootless Podman containers managed by Quadlet and `systemctl --user`; commands in these docs are `./scripts/*.sh`, `podman` or `systemctl --user`. Nothing is installed on the host.
-- **Local-only**: code, configs, logs, and screenshots stay on the local box. Only `127.0.0.1:28600` and `127.0.0.1:28601` are published; no tunnels, no hosted deploys, no image pushes.
+- **Local-only**: code, configs, logs, and screenshots stay on the local box. Only the web UI (`0.0.0.0:28600`, reachable on the LAN) and the API on loopback (`127.0.0.1:28601`) are published; no tunnels, no hosted deploys, no image pushes.
 
 [↑ Back to TOC](#table-of-contents)
 

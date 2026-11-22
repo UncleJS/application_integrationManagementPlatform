@@ -132,7 +132,7 @@ It does not start anything; run `./scripts/start.sh` next.
 After start, the pod publishes only:
 
 - `127.0.0.1:28601` — API + webhook receiver
-- `127.0.0.1:28600` — Vite dev server (web UI)
+- `0.0.0.0:28600` — Vite dev server (web UI), reachable from the network; list each address in `IMP_CORS_ORIGINS`
 
 MariaDB (3306) and the stubs (28602, 28603) are reachable only inside the pod.
 
@@ -236,7 +236,7 @@ MariaDB keeps its data in the `imp-mariadb-data` volume across restarts. The stu
 The unit files live in the repo at `quadlet/`:
 
 ```
-imp-pod.pod                  # pod; publishes 127.0.0.1:28600 and 127.0.0.1:28601 only
+imp-pod.pod                  # pod; publishes 0.0.0.0:28600 (web) and 127.0.0.1:28601 (API) only
 imp-mariadb.container        # docker.io/library/mariadb:12.3, --default-time-zone=+00:00, health check
 imp-dev.container            # localhost/imp-dev:latest; api + worker + web + migrate + bootstrap
 imp-stub-crm.container       # same image, Exec=bun run src/stubs/crm/index.ts (port 28602)
@@ -409,6 +409,8 @@ UPDATE person SET
 WHERE id = 123;
 SQL
 ```
+
+A client or global person (`scope_type` `client` or `global`) is one row shared by every project it is a member of (`project_person_member`), so redacting it affects all of those projects. To see which projects first: `SELECT project_id FROM project_person_member WHERE person_id = 123 AND archived_at_UTC IS NULL;`.
 
 For an app user, the equivalent is to set `email = CONCAT('redacted+', id, '@local.invalid')`, `display_name = CONCAT('Redacted #', id)`, `password_hash = ''`, `redacted_at_UTC = UTC_TIMESTAMP(6)` and `archived_at_UTC = UTC_TIMESTAMP(6)`, and to delete that user's `app_session` rows so open sessions end. Direct SQL bypasses `withAudit`, so record the redaction in your change log.
 

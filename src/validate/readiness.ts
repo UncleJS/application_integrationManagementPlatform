@@ -175,6 +175,33 @@ export async function runReadinessCheck(projectId: number): Promise<ReadinessRep
     });
   }
 
+  // ── RACI: every open question, assumption and risk needs an Accountable ──
+  // Project-level findings only: they block the project status, not flow runs.
+  const RACI_ITEMS: Array<{ type: string; table: string; textCol: string; label: string }> = [
+    { type: "open_question", table: "open_question", textCol: "question", label: "open question" },
+    { type: "assumption", table: "assumption", textCol: "statement", label: "assumption" },
+    { type: "risk", table: "risk", textCol: "description", label: "risk" },
+  ];
+  for (const it of RACI_ITEMS) {
+    const [rows] = await rawPool.query<RowDataPacket[]>(
+      `SELECT t.id, t.${it.textCol} AS txt FROM ${it.table} t
+        WHERE t.project_id = ? AND t.archived_at_UTC IS NULL
+          AND NOT EXISTS (SELECT 1 FROM raci_assignment ra
+                           WHERE ra.work_item_type = ? AND ra.work_item_id = t.id
+                             AND ra.role = 'A' AND ra.archived_at_UTC IS NULL)
+        ORDER BY t.id`, [projectId, it.type],
+    );
+    for (const r of rows) {
+      const line = String(r.txt ?? "").split("\n")[0]!.trim();
+      const short = line.length > 80 ? `${line.slice(0, 79)}…` : line;
+      findings.push({
+        severity: "error", entityType: it.type, entityId: r.id as number, entityRef: short,
+        rule: `raci.${it.type}.accountable.required`,
+        message: `${it.label} has no Accountable person: ${short}`,
+      });
+    }
+  }
+
   const errors = findings.filter((f) => f.severity === "error").length;
   const warnings = findings.filter((f) => f.severity === "warning").length;
   const status: ReadinessReport["status"] = errors > 0 ? "blocked" : warnings > 0 ? "warnings" : "ready";

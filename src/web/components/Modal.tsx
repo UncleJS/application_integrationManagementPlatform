@@ -123,7 +123,7 @@ export function Modal({
               type="button"
               onClick={() => onCloseRef.current()}
               aria-label="Close"
-              className="rounded-md px-2 py-0.5 text-foreground hover:bg-elevated"
+              className="btn btn-primary rounded-md bg-accent px-2 py-0.5 text-accentFg"
             ><span aria-hidden="true">×</span></button>
           </div>
         )}

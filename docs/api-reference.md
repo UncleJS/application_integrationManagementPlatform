@@ -55,6 +55,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
 - [API examples with `curl`](#api-examples-with-curl)
   - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
   - [List projects](#list-projects)
+  - [Export a project's design as PDF](#export-a-projects-design-as-pdf)
   - [Create a system in an existing project](#create-a-system-in-an-existing-project)
   - [Queue a run, then read it](#queue-a-run-then-read-it)
   - [Send a signed inbound webhook](#send-a-signed-inbound-webhook)
@@ -170,7 +171,7 @@ Every list endpoint accepts `?limit=<n>&offset=<n>`.
   - **`null`** clears a nullable field;
   - a field that's required on create (a `NOT NULL` column) only accepts a value.
 - On a flow, `null` for `direction`, `operationTypes` or `deletePropagation` resets the column to its default.
-- Foreign keys in a body (for example `systemId`, `personId`, `triggerEndpointId`) must point at an **active row in the same project**; otherwise you get `422`.
+- Foreign keys in a body (for example `systemId`, `personId`, `triggerEndpointId`) must point at an **active row in the same project**; otherwise you get `422`. For a `personId` that means one of the project's people: an own project person, or a central (client or global) person with an active membership on the project. An archived person or membership also gives `422`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -200,7 +201,7 @@ A manual lock (`admin` or `integration_manager`) wins over `approved` when both 
 
 While a project is locked:
 
-- **Blocked with `409`**: design edits, that is creating, updating, linking, unlinking, archiving or restoring the project's entities (systems, endpoints, connections, mappings and field rules, SoR entries, credentials, path intermediaries, flows, firewall rules, people, RACI, requirements, environments, and so on) and `PATCH /projects/:projectId`. The body is `{ "error": "<message>", "details": { "lockState": "admin" | "integration_manager" | "approved" } }`, with one of these messages:
+- **Blocked with `409`**: design edits, that is creating, updating, linking, unlinking, archiving or restoring the project's entities (systems, endpoints, connections, mappings and field rules, SoR entries, credentials, path intermediaries, flows, firewall rules, people, project roles and the project's own People roles options, RACI, requirements, environments, and so on) and `PATCH /projects/:projectId`. The body is `{ "error": "<message>", "details": { "lockState": "admin" | "integration_manager" | "approved" } }`, with one of these messages:
   - `project is locked by an admin`
   - `project is locked by an integration manager`
   - `project is approved and locked; move it back to draft or in_review to edit`
@@ -299,6 +300,7 @@ The tables below write that as "generic CRUD".
 | `POST` | `/projects/:projectId/archive`, `/restore` | Global `admin` | Archive or restore |
 | `GET` | `/projects/:projectId/environments` | Read | Environments in `ordinal` order |
 | `GET` | `/projects/:projectId/relationship-map` | Read | Every active (non-archived) record in the project as nodes, and the links between them as edges. Used by the **Map** tab |
+| `GET` | `/projects/:projectId/export.pdf` | Admin, or Product owner / Project manager / Integration developer | The project's full design as a printable PDF (`application/pdf`, sent as an attachment named `<stable_id>-design-<yyyy-MM-dd>.pdf`). Used by **Export PDF** in the project bar |
 | — | `/projects/:projectId/environments-crud` | Generic CRUD | Add, rename or archive environments |
 
 The relationship map is read-only and open to any project member (viewer or editor); non-members get `404`. Its shape:
@@ -306,7 +308,7 @@ The relationship map is read-only and open to any project member (viewer or edit
 ```json
 {
   "nodes": [
-    { "key": "system:12", "type": "system", "id": 12, "stableId": "SYS-A", "label": "ACME CRM", "tab": "systems?open=12" }
+    { "key": "system:12", "type": "system", "id": 12, "stableId": "SYS-A", "label": "ACME CRM", "tab": "systems/12" }
   ],
   "edges": [
     { "from": "system:12", "to": "endpoint:30", "label": "exposes" }
@@ -314,7 +316,9 @@ The relationship map is read-only and open to any project member (viewer or edit
 }
 ```
 
-`key` is unique within the response and is what `from` and `to` refer to. `tab` is the path under `/projects/:projectId/` that opens that specific record: its tab with the record's edit panel open (for example `connections?open=12`), an endpoint inside its system's **Manage endpoints** window (`systems?system=3&endpoint=7`), or a flow's detail page (`flows/4`). Edge labels are `exposes`, `source`, `destination`, `target`, `step N`, `uses`, `depends on`, `triggers`, `owned by`, `secret for`, `allows`, `on path`, a person's system role (Manager, SME, Backup SME) or their connection responsibility. Requirements and business rules appear as nodes without edges.
+`key` is unique within the response and is what `from` and `to` refer to. `tab` is the path under `/projects/:projectId/` that opens that specific record: the record's own page (for example `connections/12`), an endpoint inside its system's **Manage endpoints** window (`systems?system=3&endpoint=7`), or a flow's detail page (`flows/4`). Edge labels are `exposes`, `source`, `destination`, `target`, `step N`, `uses`, `depends on`, `triggers`, `owned by`, `secret for`, `allows`, `on path`, a person's system role (Manager, SME, Backup SME) or their connection responsibility. Requirements and business rules appear as nodes without edges.
+
+The design export (`export.pdf`) is read-only too, but restricted: platform admins may always export, other users only when a person linked to their login (`person.user_id`: the project's own person, or a central person with an active membership on the project) holds the `product_owner`, `project_manager` or `integration_developer` role in an active project role (`/project-people`). Other members get `403`, non-members `404`, and a request without a session `401`. Project rows (`GET /projects`, `GET /projects/:id`) carry `can_export_pdf` (`1`/`0`) for the actor. The PDF is built on the server from the current, active (non-archived) records each time: a title page, a contents page with page numbers, one section per area of the design (overview, people and RACI (every project person is listed in the RACI table, also those without a RACI role), systems and endpoints, connections, credentials, mappings, systems of record, flows, firewall rules, requirements and policies, risks, glossary), and a running header and `Page n of m` footer. Credential secrets are never included, only their locations.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -333,13 +337,53 @@ The relationship map is read-only and open to any project member (viewer or edit
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| — | `/projects/:projectId/people` | Generic CRUD | People (contacts) in the project. These aren't login users |
-| — | `/projects/:projectId/project-people` | Generic CRUD | Project-level role labels (sponsor, BA, …) |
-| `GET` | `/projects/:projectId/raci[?workItemType&workItemId]` | Read | RACI assignments |
+| — | `/projects/:projectId/people` | Generic CRUD | People (contacts) in the project. These aren't login users. The list returns the project's own people plus its active central members; each row carries `scope_type` (`project`, `client`, `global`), `client_id` and `membership_id` (NULL for own people). `PATCH`, archive or restore of a central row through this route returns `409` `central_person`: edit it in its directory |
+| `GET` | `/projects/:projectId/people/directory?q=&limit=10` | Editor | Type-ahead for **Add from directory**: candidates not yet on the project, either `{kind: "person", personId, scope_type, full_name, email, org}` (global people and the client's people) or `{kind: "user", userId, display_name, email, personId}` (platform users; `personId` is the user's global person, or `null`) |
+| `POST` | `/projects/:projectId/people/members` | Editor | Body `{personId}` or `{userId}`. Adds a central person to the project and returns `201 {membershipId, personId}`. With `userId`, the user's global person is found or created. `409` `already_member`; `422` if the person isn't eligible (a project person, or a client person of another client); `409` while the project is locked or archived |
+| `POST` | `/projects/:projectId/people/members/:membershipId/archive` | Editor | Remove a central person from the project. Existing role, RACI, system and connection links stay as history |
+| `POST` | `/projects/:projectId/people/:id/promote` | Editor, plus `client_admin` (scope `client`) or global `admin` (scope `global`) | Body `{scope: "client" \| "global"}`. Turns an own project person into a central person and adds it to the project as a member, keeping its links. `409` `duplicate_user_person` if the linked user already has a global person |
+| — | `/projects/:projectId/project-people` | Generic CRUD | A person's roles on the project, `{personId, role, notes?}`, one row per role. `role` must be a code in the project's People roles list (see below), or the `POST`/`PATCH` returns `422` `unknown_person_role`. Rows whose role was archived later, or legacy values, still read back |
+| `GET` | `/clients/:clientId/person-role-options` | Client read | The client's own People roles options, active and archived |
+| `POST` | `/clients/:clientId/person-role-options` | Global `admin` or `client_admin` | Body `{code, label, sortOrder?}`. Adds a People roles option for every project of the client |
+| `PATCH` | `/clients/:clientId/person-role-options/:optionId` | Global `admin` or `client_admin` | Body `{label?, sortOrder?}`. The `code` can't change |
+| `POST` | `/clients/:clientId/person-role-options/:optionId/archive`, `/restore` | Global `admin` or `client_admin` | Remove from or bring back to the picker. Existing assignments keep the role |
+| `GET` | `/projects/:projectId/person-role-options` | Read (project viewer) | The project's own People roles options, active and archived |
+| `POST` | `/projects/:projectId/person-role-options` | Integration manager | Body `{code, label, sortOrder?}`. `409` while the project is locked or approved |
+| `PATCH` | `/projects/:projectId/person-role-options/:optionId` | Integration manager | Body `{label?, sortOrder?}`. `409` while locked or approved |
+| `POST` | `/projects/:projectId/person-role-options/:optionId/archive`, `/restore` | Integration manager | Lifecycle. `409` while locked or approved |
+| `GET` | `/projects/:projectId/person-role-options/effective` | Read (project viewer) | The combined active list: `[{code, label, source: "builtin" \| "client" \| "project"}]`, built-ins first, then client options, then project options |
+| `GET` | `/projects/:projectId/raci[?workItemType&workItemId]` | Read | RACI assignments. Each row also carries the person's `full_name` and `email` (joined from `person`) |
 | `POST` | `/projects/:projectId/raci` | Editor | `{workItemType, workItemId, role: R\|A\|C\|I, personId}`. An unknown `workItemType` returns `422` |
 | `POST` | `/raci/:id/archive`, `/raci/:id/restore` | Editor | Lifecycle |
 
 A second active Accountable on the same work item returns `409`.
+
+**People directories.** Central people live in a global directory and in one directory per client. Both have the same routes; the client versions sit under `/clients/:clientId/people`.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/people[?q&includeArchived=true]` | Any signed-in user | Global people |
+| `POST` | `/people` | Global `admin` | Body as for a project person (`{fullName, email?, phone?, channel?, org?, department?, notes?}`). Creates a global person |
+| `GET` / `PATCH` | `/people/:id` | Read: any signed-in user; write: global `admin` | One global person |
+| `POST` | `/people/:id/archive`, `/restore` | Global `admin` | Lifecycle |
+| `GET` | `/people/:id/projects` | Any signed-in user | The projects the person is a member of ("Used on projects") |
+| `GET` | `/clients/:clientId/people[?q&includeArchived=true]`, `/clients/:clientId/people/:id`, `/clients/:clientId/people/:id/projects` | Client read | The client's people |
+| `POST` / `PATCH` | `/clients/:clientId/people`, `/clients/:clientId/people/:id`, `…/:id/archive`, `…/:id/restore` | Global `admin` or `client_admin` | Write the client's people. An archived client is rejected |
+
+**Owning company.** While the platform's owning company is set (see below), every global person's `org` is that company: `POST /people`, `PATCH /people/:id` (when `org` is sent), promotion with `scope: "global"`, and the global person created for a user all store the owner's name, whatever `org` the body carries.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/settings` | Any signed-in user | Platform settings: `{ownerCompanyName, ownerCompanyCode, updatedAtUTC}` (each `null` when unset) |
+| `PATCH` | `/settings` | Global `admin` | Body `{ownerCompanyName?, ownerCompanyCode?}`; `""` or `null` clears a value. Setting a name also sets `org` on every global person (archived ones too). `422` if the code has characters other than letters, digits, `-` and `_`. Audited as `update` of `platform_setting` #1 |
+
+A change to a central person shows on every project it is on. Directory edits are audited with `project_id` NULL; adding, removing and promoting on a project are audited on that project.
+
+**People roles.** The list a `project_person.role` must come from is the built-in defaults (`sponsor`, `delivery_manager`, `project_manager`, `business_analyst`, `solution_architect`, `lead_engineer`, `integration_developer`, `system_sme`, `firewall_engineer`, `security_approver`, `tester`, `product_owner`), plus the client's active options, plus the project's own active options. Options can only be added: built-ins and inherited options can't be hidden. Option errors:
+
+- `422` if `code` isn't snake_case (`^[a-z][a-z0-9_]{0,63}$`) or `label` is empty.
+- `422` `role_code_inherited` if a project option reuses a code that is already a built-in or an active client option (and a client option that reuses a built-in code).
+- `409` if the code already exists among the active options of the same client or project.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -350,7 +394,7 @@ A second active Accountable on the same work item returns `409`.
 | `GET` / `POST` | `/projects/:projectId/systems` | Read / Editor | List or create a system. Create issues `SYS-A`, `SYS-B`, … |
 | `GET` / `PATCH` | `/systems/:systemId` | Read / Editor | Get or update |
 | `POST` | `/systems/:systemId/archive`, `/restore` | Editor | Lifecycle |
-| `GET` / `POST` | `/systems/:systemId/people` | Read / Editor | Per-system responsibilities (business owner, SME, …) |
+| `GET` / `POST` | `/systems/:systemId/people` | Read / Editor | Per-system responsibilities (business owner, SME, …). `personId` must be one of the project's people (own or member) |
 
 Network address fields in the create / update body (both optional; an empty string or `null` skips the check):
 
@@ -384,7 +428,7 @@ On a webhook endpoint, `webhookSecretEnvVar` holds the **name** of the env var w
 | `GET` / `PATCH` | `/connections/:id` | Read / Editor | Get or update |
 | `POST` | `/connections/:id/archive`, `/restore` | Editor | Lifecycle |
 | `GET` / `POST` | `/connections/:id/overlays` | Read / Editor | Per-environment host, IP, CIDR and port overrides. `POST` upserts |
-| `GET` / `POST` | `/connections/:id/people` | Read / Editor | Attach people with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`) |
+| `GET` / `POST` | `/connections/:id/people` | Read / Editor | Attach people with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`). `personId` must be one of the project's people (own or member) |
 
 Network fields in the connection create / update body and in the overlay `POST` body (all optional; an empty string or `null` skips the check):
 
@@ -472,6 +516,8 @@ Create body:
 ```json
 {
   "name": "Nightly Customer sync",
+  "endpointAId": 11,
+  "endpointBId": 14,
   "direction": "a_to_b",
   "triggerType": "schedule",
   "triggerCron": "@daily",
@@ -482,6 +528,7 @@ Create body:
 }
 ```
 
+- `endpointAId` and `endpointBId` (optional) name the two sides that `direction` (`a_to_b`, `b_to_a`, `bidirectional`) refers to. Both must be endpoints in the project and must differ, or the request fails with `422`. `null` clears one.
 - `triggerType` is one of `schedule`, `webhook`, `poll`, `on_demand`.
 - The scheduler understands `@minutely`, `@hourly`, `@daily` and `*/N * * * *` (UTC), and schedules only in the project's **DEV** environment.
 - For a webhook flow, set `triggerType: "webhook"` and `triggerEndpointId` to a webhook endpoint that has `idempotency_key_jsonpath` set.
@@ -644,6 +691,15 @@ curl -s -c cookies.txt -X POST http://127.0.0.1:28601/api/v1/auth/login \
 ```sh
 curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/projects?limit=100&offset=0" \
   | jq '.[] | {id, stable_id, name, status, archived_at_UTC}'
+```
+
+[↑ Back to TOC](#table-of-contents)
+
+### Export a project's design as PDF
+
+```sh
+# -OJ saves the file under the server's name, e.g. PROJ-03-design-2026-11-22.pdf
+curl -s -b cookies.txt -OJ "http://127.0.0.1:28601/api/v1/projects/$PID/export.pdf"
 ```
 
 [↑ Back to TOC](#table-of-contents)

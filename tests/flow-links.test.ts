@@ -91,3 +91,29 @@ describe("flow linking", () => {
     expect(r.body.run.status).toBe("succeeded");
   });
 });
+
+describe("flow endpoints A and B", () => {
+  test("create and patch set, validate and clear endpoints A and B", async () => {
+    const f = await admin.post(`/api/v1/projects/${p.projId}/flows`, {
+      name: "A to B", endpointAId: p.epA.id, endpointBId: p.epB.id, direction: "a_to_b", triggerType: "on_demand",
+    });
+    expect([Number(f.endpoint_a_id), Number(f.endpoint_b_id)]).toEqual([p.epA.id, p.epB.id]);
+
+    // A and B must differ, also when only one side is sent.
+    expect((await admin.call("POST", `/api/v1/projects/${p.projId}/flows`, {
+      name: "Same", endpointAId: p.epA.id, endpointBId: p.epA.id, triggerType: "on_demand",
+    })).status).toBe(422);
+    expect((await admin.call("PATCH", `/api/v1/flows/${f.id}`, { endpointBId: p.epA.id })).status).toBe(422);
+
+    // Endpoints from another project are rejected.
+    const other = await buildProject(admin, "Flow endpoints other");
+    expect((await admin.call("PATCH", `/api/v1/flows/${f.id}`, { endpointAId: other.epA.id })).status).toBe(422);
+
+    // Swap sides, then clear one.
+    const swapped = await admin.patch(`/api/v1/flows/${f.id}`, { endpointAId: p.epB.id, endpointBId: p.epA.id });
+    expect([Number(swapped.endpoint_a_id), Number(swapped.endpoint_b_id)]).toEqual([p.epB.id, p.epA.id]);
+    const cleared = await admin.patch(`/api/v1/flows/${f.id}`, { endpointBId: null });
+    expect(cleared.endpoint_b_id).toBeNull();
+    expect(Number(cleared.endpoint_a_id)).toBe(p.epB.id);
+  });
+});

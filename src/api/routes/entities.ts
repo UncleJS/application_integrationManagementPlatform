@@ -3,6 +3,7 @@
 import { Elysia, t } from "elysia";
 import { crudRoutes } from "../crud.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
+import { isAllowedPersonRole } from "../../repo/personRoles.ts";
 import { ValidationError } from "../../shared/errors.ts";
 
 // Generic CRUD for entities that don't need special stable-id issuance.
@@ -20,15 +21,18 @@ function validateCredential(body: Record<string, unknown>): void {
   }
 }
 
-const peopleBody = t.Object({
-  fullName: t.String({ minLength: 1, maxLength: 255 }),
-  email: t.Optional(t.String({ maxLength: 255 })),
-  phone: t.Optional(t.String({ maxLength: 64 })),
-  channel: t.Optional(t.String({ maxLength: 255 })),
-  org: t.Optional(t.String({ maxLength: 255 })),
-  department: t.Optional(t.String({ maxLength: 255 })),
-  notes: t.Optional(t.String()),
-});
+// project_person.role must be one of the project's allowed roles (built-ins +
+// client options + project options) when it is set. Rows that already hold a
+// legacy value stay readable and archivable; only writing one is rejected.
+async function validateProjectPersonRole(
+  body: Record<string, unknown>, _partial: boolean, ctx: { conn: Parameters<typeof isAllowedPersonRole>[0]; parentId: number },
+): Promise<void> {
+  if (body.role === undefined) return;
+  const role = String(body.role);
+  if (!(await isAllowedPersonRole(ctx.conn, ctx.parentId, role))) {
+    throw new ValidationError("unknown_person_role", { field: "role", role });
+  }
+}
 
 const projectPersonBody = t.Object({
   personId: t.Integer({ minimum: 1 }),
@@ -108,17 +112,13 @@ const envBody = t.Object({
 });
 
 export const entityRoutes = new Elysia({ name: "entities" })
-  .use(crudRoutes({
-    basePath: "/projects/:projectId/people", parentParam: "projectId", parentColumn: "project_id",
-    table: "person", entityType: "person", bodySchema: peopleBody,
-    cols: { fullName: "full_name", email: "email", phone: "phone", channel: "channel", org: "org", department: "department", notes: "notes" },
-    tags: ["people"],
-  }))
+  // /projects/:projectId/people (own + central members) is in project-people.ts.
   .use(crudRoutes({
     basePath: "/projects/:projectId/project-people", parentParam: "projectId", parentColumn: "project_id",
     table: "project_person", entityType: "project_person", bodySchema: projectPersonBody,
     cols: { personId: "person_id", role: "role", notes: "notes" }, tags: ["people"],
-    fkChecks: { personId: "person" },
+    fkChecks: { personId: "person" },   // own person or active central member
+    validate: validateProjectPersonRole,
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/credential-locations", parentParam: "projectId", parentColumn: "project_id",

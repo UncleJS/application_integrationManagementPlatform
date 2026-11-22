@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
 // Role grants for one client or one project, to users or groups. Used by the
-// client detail page and the project Access tab. Grants inherited from the
+// client detail page and the project Overview (Project roles tab). Grants inherited from the
 // project's client are shown read-only; the integration manager is appointed
 // on the project Overview, so that row is read-only here too.
 import React, { useCallback, useEffect, useId, useState } from "react";
@@ -165,7 +165,7 @@ export function RoleAssignmentsPanel({
       </CardHeader>
       <CardBody className="space-y-3">
         {canManage && (
-          <form onSubmit={add} className="flex flex-wrap items-end gap-3 border-b border-border pb-3">
+          <form onSubmit={add} className="flex flex-wrap items-start gap-3 border-b border-border pb-3">
             <div className="flex flex-col gap-1">
               <label htmlFor={typeId} className="text-xs text-foreground">Grant to</label>
               <Select id={typeId} value={ptype} className="w-28"
@@ -182,7 +182,7 @@ export function RoleAssignmentsPanel({
                 {grantableRoles.map((x) => <option key={x} value={x}>{roleLabel(x)}</option>)}
               </Select>
             </div>
-            <Button type="submit" disabled={busy === "add" || !pid}>{busy === "add" ? "Granting…" : "Grant"}</Button>
+            <Button className="mt-5" type="submit" disabled={busy === "add" || !pid}>{busy === "add" ? "Granting…" : "Grant"}</Button>
           </form>
         )}
         {err && <ErrorBox>{err}</ErrorBox>}

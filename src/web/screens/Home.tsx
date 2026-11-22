@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { LOCK_LABEL, MeContext } from "../access.ts";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
-import { Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
+import { Card, CardBody, CardHeader, Empty, ErrorBox, LinkButton, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 
 const RECENT = 10;
 
@@ -38,7 +38,6 @@ const STEPS: { tab: string; label: string; what: string }[] = [
   { tab: "validate", label: "Validate", what: "see what is still missing" },
 ];
 
-const linkBtn = "inline-flex items-center rounded-md border border-border bg-elevated px-3 py-1.5 text-sm text-foreground hover:bg-surface";
 
 export function Home(): JSX.Element {
   const me = useContext(MeContext);
@@ -65,11 +64,12 @@ export function Home(): JSX.Element {
     <div className="w-full space-y-4">
       <ScreenHeader
         title="Home"
+        description="Your starting point: jump into projects or open the API docs."
         subtitle={me ? `Signed in as ${me.email} (${me.role})` : undefined}
         actions={
           <div className="flex gap-2">
-            <Link to="/projects" className={linkBtn}>All projects</Link>
-            <a href="/docs" target="_blank" rel="noreferrer" className={linkBtn}>API docs</a>
+            <LinkButton to="/projects">All projects</LinkButton>
+            <LinkButton href="/docs" target="_blank" rel="noreferrer">API docs</LinkButton>
           </div>
         }
       />
@@ -93,11 +93,11 @@ export function Home(): JSX.Element {
             {projects == null ? (err ? null : <Loading />) : projects.length === 0 ? (
               <Empty>No projects yet. <Link to="/projects" className="underline">Create a project</Link>.</Empty>
             ) : (
-              <ul className="space-y-1">
+              <ul className="zebra space-y-1">
                 {projects.map((p) => (
-                  <li key={p.id}>
+                  <li key={p.id} className="rounded-md">
                     <Link to={`/projects/${p.id}`}
-                      className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1.5 text-sm text-foreground hover:bg-surface">
+                      className="flex flex-wrap items-center gap-2 rounded-md border border-border px-2 py-1.5 text-sm text-foreground">
                       <Pill>{p.stable_id}</Pill>
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="font-medium">{p.name}</span>

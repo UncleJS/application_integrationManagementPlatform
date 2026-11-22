@@ -52,9 +52,9 @@ describe("relationship map", () => {
     expect(m.nodes.find((n) => n.key === k("flow", p.flow.id))!.tab).toBe(`flows/${p.flow.id}`);
     // Each node links to its own record, not just its tab.
     const tabOf = (key: string) => m.nodes.find((n) => n.key === key)!.tab;
-    expect(tabOf(k("connection", p.conn.id))).toBe(`connections?open=${p.conn.id}`);
-    expect(tabOf(k("system", p.sysA.id))).toBe(`systems?open=${p.sysA.id}`);
-    expect(tabOf(k("data_mapping", p.map.id))).toBe(`mappings?open=${p.map.id}`);
+    expect(tabOf(k("connection", p.conn.id))).toBe(`connections/${p.conn.id}`);
+    expect(tabOf(k("system", p.sysA.id))).toBe(`systems/${p.sysA.id}`);
+    expect(tabOf(k("data_mapping", p.map.id))).toBe(`mappings/${p.map.id}`);
     expect(tabOf(k("endpoint", p.epA.id))).toBe(`systems?system=${p.sysA.id}&endpoint=${p.epA.id}`);
     // Every edge points at a node in the map.
     for (const e of m.edges) { expect(keys).toContain(e.from); expect(keys).toContain(e.to); }

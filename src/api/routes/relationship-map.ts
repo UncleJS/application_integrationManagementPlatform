@@ -14,7 +14,7 @@ export type MapNodeType =
   | "credential_location" | "firewall_rule" | "path_intermediary" | "person"
   | "functional_req" | "non_functional_req" | "business_rule";
 
-// tab: path under /projects/:id that opens this record, e.g. "connections?open=12",
+// tab: path under /projects/:id that opens this record, e.g. "connections/12",
 // "systems?system=3&endpoint=7" or "flows/4".
 export interface MapNode { key: string; type: MapNodeType; id: number; stableId: string | null; label: string; tab: string }
 export interface MapEdge { from: string; to: string; label: string }
@@ -23,7 +23,7 @@ const SYSTEM_ROLE_LABEL: Record<string, string> = { manager: "Manager", sme: "SM
 
 const key = (type: MapNodeType, id: number | string) => `${type}:${Number(id)}`;
 // Path under /projects/:id that opens this one record in its tab.
-const open = (tab: string, id: unknown) => `${tab}?open=${Number(id)}`;
+const open = (tab: string, id: unknown) => `${tab}/${Number(id)}`;
 const short = (s: unknown, n = 60) => {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
@@ -31,6 +31,7 @@ const short = (s: unknown, n = 60) => {
 
 export async function buildRelationshipMap(projectId: number): Promise<{ nodes: MapNode[]; edges: MapEdge[] }> {
   const q = async (sql: string) => (await rawPool.query<RowDataPacket[]>(sql, [projectId]))[0];
+  const q2 = async (sql: string) => (await rawPool.query<RowDataPacket[]>(sql, [projectId, projectId]))[0];
   const nodes: MapNode[] = [];
   const edges: MapEdge[] = [];
   const add = (type: MapNodeType, r: RowDataPacket, stableId: string | null, label: string, tab: string) =>
@@ -49,7 +50,11 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
     q("SELECT id, secret_type, store_location, connection_id, endpoint_id FROM credential_location WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
     q("SELECT id, stable_id, dest_host, ports FROM firewall_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
     q("SELECT id, component, host FROM path_intermediary WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
-    q("SELECT id, full_name FROM person WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY full_name"),
+    // Own people and central people with an active membership.
+    q2(`SELECT id, full_name FROM person WHERE archived_at_UTC IS NULL AND (
+          (scope_type = 'project' AND project_id = ?) OR id IN
+          (SELECT person_id FROM project_person_member WHERE project_id = ? AND archived_at_UTC IS NULL))
+        ORDER BY full_name`),
     q("SELECT id, stable_id, statement FROM functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
     q("SELECT id, stable_id, category FROM non_functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
     q("SELECT id, stable_id, rule FROM business_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),

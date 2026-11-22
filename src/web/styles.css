@@ -26,6 +26,18 @@
   --danger-hover: 255 145 145;
   --archived: 200 200 220;      /* used WITH italic + opacity in components */
   --backdrop: 0 0 0;
+  /* Zebra rows + row hover (lists and tables). */
+  --stripe:    32 38 52;
+  --row-hover: 52 62 84;
+  /* Pill palette: bright pastels on dark. */
+  --c-blue:   110 175 255;
+  --c-violet: 185 145 255;
+  --c-teal:   70 215 200;
+  --c-pink:   255 130 200;
+  --c-orange: 255 165 90;
+  --c-lime:   175 225 90;
+  --c-indigo: 140 150 255;
+  --c-cyan:   90 210 245;
 }
 
 [data-theme="light"] {
@@ -44,6 +56,17 @@
   --danger-hover: 150 20 20;
   --archived: 70 72 96;
   --backdrop: 10 12 20;
+  --stripe:    226 231 241;
+  --row-hover: 204 214 230;
+  /* Pill palette: deep shades on light (AA text contrast). */
+  --c-blue:   20 90 190;
+  --c-violet: 110 50 190;
+  --c-teal:   0 115 105;
+  --c-pink:   175 30 110;
+  --c-orange: 170 75 0;
+  --c-lime:   70 110 0;
+  --c-indigo: 60 60 180;
+  --c-cyan:   0 105 140;
 }
 
 html, body, #root { height: 100%; }
@@ -65,16 +88,61 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
 ::-webkit-scrollbar-thumb { background: rgb(var(--border)); border-radius: 8px; }
 ::-webkit-scrollbar-thumb:hover { background: rgb(var(--accent)); }
 
+/* Zebra striping for data lists: put `zebra` on the <ul>/<ol>. Higher
+   specificity than the bg-* utilities on items, so it always wins. Tables
+   stripe by row index in EntityTable/Audit instead (extras rows break nth-child). */
+.zebra > * { background-color: rgb(var(--surface)); }
+.zebra > :nth-child(even) { background-color: rgb(var(--stripe)); }
+.zebra > *:has(> a:hover), .zebra > a:hover { background-color: rgb(var(--row-hover)); }
+
+/* Selected nav item (navItemCls in ui.tsx): solid accent chip. Specific
+   selectors so no hover utility can make the text unreadable. */
+a.nav-item.nav-active,
+a.nav-item.nav-active:focus-visible {
+  background-color: rgb(var(--accent));
+  color: rgb(var(--accent-fg));
+  box-shadow: 0 0 0 1px rgb(var(--accent-hover));
+}
+a.nav-item.nav-active:hover {
+  background-color: rgb(var(--accent-hover));
+  color: rgb(var(--accent-fg));
+}
+
+/* In-page tabs (components/Tabs.tsx): underline strip, so they read
+   differently from the chip-style section nav above. */
+button.tab-item {
+  color: rgb(var(--fg) / 0.8);
+  border-color: transparent;
+  border-top-left-radius: 0.375rem;
+  border-top-right-radius: 0.375rem;
+}
+button.tab-item:hover {
+  color: rgb(var(--fg));
+  background-color: rgb(var(--elevated));
+}
+button.tab-item.tab-active,
+button.tab-item.tab-active:hover {
+  color: rgb(var(--fg));
+  font-weight: 600;
+  border-color: rgb(var(--accent));
+  background-color: rgb(var(--surface));
+}
+
 /* Primary / danger button hover. Specific selectors so no generic hover
    utility can override the text colour: the text keeps --accent-fg on a
    slightly shifted background in both themes. */
 button.btn.btn-primary:hover:not(:disabled),
-button.btn.btn-primary:focus-visible {
+button.btn.btn-primary:focus-visible,
+a.btn.btn-primary:hover,
+a.btn.btn-primary:focus-visible {
   background-color: rgb(var(--accent-hover));
   color: rgb(var(--accent-fg));
 }
+a.btn { text-decoration: none; }
 button.btn.btn-danger:hover:not(:disabled),
-button.btn.btn-danger:focus-visible {
+button.btn.btn-danger:focus-visible,
+a.btn.btn-danger:hover,
+a.btn.btn-danger:focus-visible {
   background-color: rgb(var(--danger-hover));
   color: rgb(var(--accent-fg));
 }

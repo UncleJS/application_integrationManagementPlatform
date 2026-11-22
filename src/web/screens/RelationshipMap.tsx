@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
+import { Tabs } from "../components/Tabs.tsx";
 
 type NodeType =
   | "system" | "endpoint" | "connection" | "data_mapping" | "flow" | "system_of_record"
@@ -236,58 +237,63 @@ export function RelationshipMap(): JSX.Element {
 
   return (
     <div className="w-full space-y-4">
-      <ScreenHeader title="Relationship map" subtitle="Every active record in this project and how they link. Click a record to highlight its links; Ctrl+click (⌘+click) to open it." />
+      <ScreenHeader title="Relationship map" description="Every active record in this project and how they link." />
       {err && <ErrorBox>{err}</ErrorBox>}
-      {data == null ? (err ? null : <Loading />) : graphNodes.length === 0 ? (
-        <Empty>Nothing to map yet — add systems first.</Empty>
-      ) : (
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-normal">
-              <span className="font-semibold">Show:</span>
-              {GROUPS.map((g) => (
-                <label key={g.key} className="inline-flex items-center gap-1">
-                  <input type="checkbox" checked={!hidden.has(g.key)} onChange={() => toggle(g.key)} />
-                  {g.label} ({counts.get(g.key) ?? 0})
-                </label>
-              ))}
-              <span className="inline-flex gap-1">
-                <Button variant="secondary" disabled={hidden.size === 0} onClick={() => setHidden(new Set())}>Select all</Button>
-                <Button variant="secondary" disabled={allHidden} onClick={() => setHidden(new Set(GROUPS.map((g) => g.key)))}>Deselect all</Button>
-              </span>
-              {rendering && !allHidden && <span className="text-foreground/70">drawing…</span>}
-            </div>
-            <p className="mt-1 text-xs font-normal text-foreground/70">
-              Shapes: {LEGEND.map(([what, shape]) => `${what} = ${shape}`).join(" · ")}.
-              {" "}Click a record to highlight its links (Esc or click empty space clears); Ctrl+click (⌘+click) opens it.
-            </p>
-          </CardHeader>
-          <CardBody>
-            {renderErr && <ErrorBox>Could not draw the map: {renderErr}</ErrorBox>}
-            {allHidden && <Empty>All groups are hidden — tick a group or Select all.</Empty>}
-            <div ref={hostRef} tabIndex={0} aria-label="Relationship map (scrollable)"
-              className="relmap max-h-[75vh] w-full overflow-auto rounded-md border border-border"
-              onClick={() => { selectedKey.current = null; reapply.current(); }}
-              onKeyDown={(e) => { if (e.key === "Escape") { selectedKey.current = null; reapply.current(); } }} />
-          </CardBody>
-        </Card>
-      )}
-      {data && reqs.length > 0 && (
-        <Card>
-          <CardHeader>Requirements and rules (not linked to other records)</CardHeader>
-          <CardBody>
-            <ul className="flex flex-wrap gap-2 text-sm">
-              {reqs.map((n) => (
-                <li key={n.key}>
-                  <Link to={`/projects/${projectId}/${n.tab}`} title={n.label}
-                    className="inline-flex items-center gap-1 rounded-md border border-border bg-elevated px-2 py-1 text-foreground hover:bg-surface">
-                    <Pill>{n.stableId}</Pill><span className="max-w-[24ch] truncate">{n.label}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </CardBody>
-        </Card>
+      {data == null ? (err ? null : <Loading />) : (
+        // keepMounted: the map svg is drawn into hostRef imperatively and must survive a tab switch.
+        <Tabs ariaLabel="Map sections" keepMounted tabs={[
+          { key: "map", label: "Map", content: graphNodes.length === 0 ? (
+              <Empty>Nothing to map yet — add systems first.</Empty>
+            ) : (
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-normal">
+                    <span className="font-semibold">Show:</span>
+                    {GROUPS.map((g) => (
+                      <label key={g.key} className="inline-flex items-center gap-1">
+                        <input type="checkbox" checked={!hidden.has(g.key)} onChange={() => toggle(g.key)} />
+                        {g.label} ({counts.get(g.key) ?? 0})
+                      </label>
+                    ))}
+                    <span className="inline-flex gap-1">
+                      <Button variant="secondary" disabled={hidden.size === 0} onClick={() => setHidden(new Set())}>Select all</Button>
+                      <Button variant="secondary" disabled={allHidden} onClick={() => setHidden(new Set(GROUPS.map((g) => g.key)))}>Deselect all</Button>
+                    </span>
+                    {rendering && !allHidden && <span className="text-foreground/70">drawing…</span>}
+                  </div>
+                  <p className="mt-1 text-xs font-normal text-foreground/70">
+                    Shapes: {LEGEND.map(([what, shape]) => `${what} = ${shape}`).join(" · ")}.
+                    {" "}Click a record to highlight its links (Esc or click empty space clears); Ctrl+click (⌘+click) opens it.
+                  </p>
+                </CardHeader>
+                <CardBody>
+                  {renderErr && <ErrorBox>Could not draw the map: {renderErr}</ErrorBox>}
+                  {allHidden && <Empty>All groups are hidden — tick a group or Select all.</Empty>}
+                  <div ref={hostRef} tabIndex={0} aria-label="Relationship map (scrollable)"
+                    className="relmap max-h-[75vh] w-full overflow-auto rounded-md border border-border"
+                    onClick={() => { selectedKey.current = null; reapply.current(); }}
+                    onKeyDown={(e) => { if (e.key === "Escape") { selectedKey.current = null; reapply.current(); } }} />
+                </CardBody>
+              </Card>
+            ) },
+          { key: "unlinked", label: "Unlinked", badge: reqs.length, hidden: reqs.length === 0, content: (
+            <Card>
+              <CardHeader>Requirements and rules (not linked to other records)</CardHeader>
+              <CardBody>
+                <ul className="flex flex-wrap gap-2 text-sm">
+                  {reqs.map((n) => (
+                    <li key={n.key}>
+                      <Link to={`/projects/${projectId}/${n.tab}`} title={n.label}
+                        className="inline-flex items-center gap-1 rounded-md border border-accent bg-accent/10 px-2 py-1 text-foreground hover:bg-accent/25">
+                        <Pill>{n.stableId}</Pill><span className="max-w-[24ch] truncate">{n.label}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </CardBody>
+            </Card>
+          ) },
+        ]} />
       )}
     </div>
   );

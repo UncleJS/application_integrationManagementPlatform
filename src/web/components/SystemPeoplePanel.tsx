@@ -13,10 +13,9 @@ import { Link } from "react-router-dom";
 import { SummaryLinks } from "./SummaryLinks.tsx";
 
 // Opens the person's record on the People tab.
-const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people?open=${personId}`;
+const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people/${personId}`;
 
 const ALL = 1000; // API max page size.
-const SUMMARY_LIMIT = 3;
 
 export const ROLE_LABEL: Record<SystemPersonRole, string> = {
   manager: "Manager",
@@ -78,7 +77,7 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
     roleRank(a.responsibility) - roleRank(b.responsibility) || a.full_name.localeCompare(b.full_name)), [links]);
 
   const summary = (
-    <SummaryLinks title="People" limit={SUMMARY_LIMIT} emptyText="none yet"
+    <SummaryLinks title="People" emptyText="none yet"
       items={links == null ? null : sorted.map((l) => ({
         key: l.id,
         label: `${l.full_name} (${roleLabel(l.responsibility)})`,
@@ -88,12 +87,12 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
 
   return (
     <div className="flex items-center justify-between gap-2 text-sm text-foreground">
-      <div className="flex items-baseline gap-2">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <span aria-hidden="true" className="text-foreground/80">└─</span>
-        <span className="text-foreground">{summary}</span>
+        <span className="min-w-0 text-foreground">{summary}</span>
         {err && !open && <span className="text-danger">— {err}</span>}
       </div>
-      <Button variant="secondary" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
+      <Button variant="secondary" className="shrink-0" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
         {canWrite ? "Manage people" : "View people"}
       </Button>
       <Modal
@@ -174,9 +173,9 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
       {!loaded ? <Loading /> : links.length === 0 ? (
         <Empty>No people linked to this system yet.</Empty>
       ) : (
-        <ul className="space-y-1">
+        <ul className="zebra space-y-1">
           {links.map((l) => (
-            <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1">
+            <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border px-2 py-1">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-foreground">
                   <Link className="underline" to={personUrl(projectId, l.person_id)}>{l.full_name}</Link>

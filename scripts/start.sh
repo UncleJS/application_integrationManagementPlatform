@@ -28,4 +28,8 @@ done
 
 log "IMP is starting (migrations run in imp-dev on start; follow with ./scripts/logs.sh)"
 log "Web: ${WEB_URL}"
+for ip in $(hostname -I 2>/dev/null); do
+  [[ "${ip}" == *:* ]] && continue   # skip IPv6
+  log "Web (network): http://${ip}:${WEB_PORT}  (add it to IMP_CORS_ORIGINS in .env)"
+done
 log "API: ${API_URL}  (docs: ${API_URL}/docs)"

@@ -103,7 +103,7 @@ export function DeadLetter(): JSX.Element {
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title="Dead-letter" subtitle="Records that failed in a run. Reprocessing reuses the original idempotency key; a record already loaded successfully is skipped via its record_sync_log claim."
+      <ScreenHeader title="Dead-letter" description="Records that failed in a run, ready to inspect and reprocess (already-loaded records are skipped)."
         actions={<Button onClick={reprocessAll} disabled={!rows?.length || bulkBusy}>{bulkBusy ? "Working…" : "Reprocess all on this page"}</Button>} />
       {err && <ErrorBox>{err}</ErrorBox>}
       {notice && <Notice>{notice}</Notice>}

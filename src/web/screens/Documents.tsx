@@ -60,7 +60,7 @@ export function UserGuide(): JSX.Element {
 
   return (
     <div>
-      <ScreenHeader title="User guide" />
+      <ScreenHeader title="User guide" description="How to use IMP to design and document integrations." />
       <Card>
         <CardBody className="p-6">
           <article ref={ref} className="doc" onClick={onClick} dangerouslySetInnerHTML={{ __html: guideHtml }} />

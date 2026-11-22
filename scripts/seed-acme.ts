@@ -136,6 +136,14 @@ async function main(): Promise<void> {
     await c.post(`/api/v1/clients/${client.id}/roles`, { principalType: "group", groupId: group.id, role: "viewer" });
   }
 
+  // A client-wide person role option (inherited by every ACME project).
+  const clientRoleOptions = await c.get<Created[]>(`/api/v1/clients/${client.id}/person-role-options`);
+  if (!clientRoleOptions.some((o) => o.code === "change_manager" && o.archived_at_UTC == null)) {
+    const archived = clientRoleOptions.find((o) => o.code === "change_manager");
+    if (archived) await c.post(`/api/v1/clients/${client.id}/person-role-options/${archived.id}/restore`);
+    else await c.post(`/api/v1/clients/${client.id}/person-role-options`, { code: "change_manager", label: "Change manager" });
+  }
+
   const project = await c.post<Created>("/api/v1/projects", {
     clientId: client.id,
     name: `ACME Sync ${Date.now()}`,
@@ -166,10 +174,18 @@ async function main(): Promise<void> {
   }
   console.log(`[seed] created ${people.length} people`);
 
-  // Project-level role bindings (free-text role label)
+  // A role option of this project only, next to the built-ins and the
+  // client's change_manager.
+  await c.post(`/api/v1/projects/${projId}/person-role-options`, { code: "cutover_lead", label: "Cutover lead" });
+
+  // Project-level role bindings. The role must be in the project's allowed
+  // list: built-ins + client options + project options.
   for (const p of people) {
     await c.post(`/api/v1/projects/${projId}/project-people`, { personId: p.id, role: p.role });
   }
+  const byName = (n: string) => people.find((p) => p.fullName === n)!.id;
+  await c.post(`/api/v1/projects/${projId}/project-people`, { personId: byName("Bob Lead"), role: "cutover_lead" });
+  await c.post(`/api/v1/projects/${projId}/project-people`, { personId: byName("Frank Sec"), role: "change_manager" });
 
   // Systems
   const sysCRM = await c.post<Created>(`/api/v1/projects/${projId}/systems`, {
@@ -433,6 +449,49 @@ async function main(): Promise<void> {
     workItemType: "flow", workItemId: flow01.id, role: "C",
     personId: people.find((p) => p.fullName.includes("Frank"))!.id,
   });
+
+  // Central people: a global contact and an ACME client contact, shared by
+  // this project and "ACME Data Platform" through memberships (no copies).
+  const findOrCreate = async (listPath: string, fullName: string, body: Record<string, string>): Promise<number> => {
+    const rows = await c.get<Created[]>(`${listPath}?includeArchived=true&q=${encodeURIComponent(fullName)}`);
+    const hit = rows.find((r) => r.full_name === fullName);
+    if (hit) {
+      if (hit.archived_at_UTC != null) await c.post(`${listPath}/${hit.id}/restore`);
+      return hit.id as number;
+    }
+    return (await c.post<Created>(listPath, { fullName, ...body })).id as number;
+  };
+  const vendorId = await findOrCreate("/api/v1/people", "Vera Vendor", {
+    email: "vera@billing-vendor.example", org: "Billing Vendor Ltd", department: "Support",
+  });
+  const procurementId = await findOrCreate(`/api/v1/clients/${client.id}/people`, "Paul Procurement", {
+    email: "paul.procurement@acme.example", org: "ACME Corp", department: "Procurement",
+  });
+  const projects = await c.get<Created[]>("/api/v1/projects?limit=1000");
+  let platform = projects.find((p) => p.name === "ACME Data Platform" && p.client_id === client!.id);
+  if (!platform) {
+    platform = await c.post<Created>("/api/v1/projects", {
+      clientId: client.id, name: "ACME Data Platform", status: "draft",
+      problemStatement: "ACME reporting pulls from CRM and Billing by hand.",
+    });
+    console.log(`[seed] created project #${platform.id} (ACME Data Platform)`);
+  }
+  for (const pid of [projId, platform.id as number]) {
+    for (const personId of [vendorId, procurementId]) {
+      try {
+        await c.post(`/api/v1/projects/${pid}/people/members`, { personId });
+      } catch (e) {
+        if (!String((e as Error).message).includes("→ 409")) throw e;   // already a member, or locked
+      }
+    }
+  }
+  await c.post(`/api/v1/projects/${projId}/raci`, {
+    workItemType: "flow", workItemId: flow01.id, role: "I", personId: vendorId, notes: "Billing vendor support.",
+  });
+  await c.post(`/api/v1/systems/${sysNOTIFY.id}/people`, {
+    personId: procurementId, responsibility: "manager", notes: "Owns the Notifier vendor contract.",
+  });
+  console.log(`[seed] central people: global #${vendorId}, client #${procurementId}, shared with #${platform.id}`);
 
   // Validate
   const validateReport = await c.post<{ status: string; counts: { errors: number; warnings: number } }>(`/api/v1/projects/${projId}/validate`);

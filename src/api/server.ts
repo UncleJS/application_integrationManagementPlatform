@@ -12,10 +12,13 @@ import { authRoutes } from "./routes/auth.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { memberRoutes } from "./routes/members.ts";
 import { adminUserRoutes } from "./routes/admin-users.ts";
+import { settingsRoutes } from "./routes/settings.ts";
 import { groupRoutes } from "./routes/groups.ts";
 import { clientRoutes } from "./routes/clients.ts";
 import { roleRoutes } from "./routes/roles.ts";
 import { entityRoutes } from "./routes/entities.ts";
+import { projectPeopleRoutes } from "./routes/project-people.ts";
+import { peopleDirectoryRoutes } from "./routes/people-directory.ts";
 import { systemRoutes } from "./routes/systems.ts";
 import { endpointRoutes } from "./routes/endpoints.ts";
 import { connectionRoutes } from "./routes/connections.ts";
@@ -23,6 +26,8 @@ import { mappingRoutes } from "./routes/mappings.ts";
 import { flowRoutes } from "./routes/flows.ts";
 import { firewallRoutes } from "./routes/firewall.ts";
 import { raciRoutes } from "./routes/raci.ts";
+import { personLinkRoutes } from "./routes/person-links.ts";
+import { personRoleOptionRoutes } from "./routes/person-role-options.ts";
 import { validateRoutes } from "./routes/validate.ts";
 import { runRoutes } from "./routes/run.ts";
 import { preflightRoutes } from "./routes/preflight.ts";
@@ -30,6 +35,7 @@ import { deadLetterRoutes } from "./routes/dead-letter.ts";
 import { reconcileRoutes } from "./routes/reconcile.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { relationshipMapRoutes } from "./routes/relationship-map.ts";
+import { designExportRoutes } from "./routes/design-export.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 
 const PORT = Number(process.env.IMP_API_PORT ?? 28601);
@@ -153,9 +159,13 @@ export const app = baseApp
       .use(projectRoutes)
       .use(memberRoutes)
       .use(adminUserRoutes)
+      .use(settingsRoutes)
       .use(groupRoutes)
       .use(clientRoutes)
       .use(roleRoutes)
+      // Static /people/directory and /people/members before /people/:id.
+      .use(peopleDirectoryRoutes)
+      .use(projectPeopleRoutes)
       .use(entityRoutes)
       .use(systemRoutes)
       .use(endpointRoutes)
@@ -164,13 +174,16 @@ export const app = baseApp
       .use(flowRoutes)
       .use(firewallRoutes)
       .use(raciRoutes)
+      .use(personLinkRoutes)
+      .use(personRoleOptionRoutes)
       .use(validateRoutes)
       .use(runRoutes)
       .use(preflightRoutes)
       .use(deadLetterRoutes)
       .use(reconcileRoutes)
       .use(auditRoutes)
-      .use(relationshipMapRoutes),
+      .use(relationshipMapRoutes)
+      .use(designExportRoutes),
   )
   .listen({ port: PORT, hostname: "0.0.0.0" });
 

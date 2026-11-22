@@ -19,6 +19,47 @@ export type SystemAuthMethod = (typeof SYSTEM_AUTH_METHOD)[number];
 export const SYSTEM_PERSON_ROLE = ["manager", "sme", "backup_sme"] as const;
 export type SystemPersonRole = (typeof SYSTEM_PERSON_ROLE)[number];
 
+// Built-in roles of a person on a project (project_person.role). The allowed
+// list for a project is these + the client's and the project's own options
+// (person_role_option); see src/repo/personRoles.ts. Built-ins can't be hidden.
+export const PROJECT_PERSON_ROLE = [
+  "sponsor", "delivery_manager", "project_manager", "business_analyst", "solution_architect", "lead_engineer",
+  "integration_developer", "system_sme", "firewall_engineer", "security_approver", "tester", "product_owner",
+] as const;
+export type ProjectPersonRole = (typeof PROJECT_PERSON_ROLE)[number];
+
+// Project person roles that may export the design as a PDF (issue 9). A user
+// may export when a person linked to their login holds one of these on the
+// project; platform admins always may. See src/repo/rbac.ts canExportPdf().
+export const PDF_EXPORT_ROLES = ["product_owner", "project_manager", "integration_developer"] as const satisfies readonly ProjectPersonRole[];
+
+export const PROJECT_PERSON_ROLE_LABEL: Record<ProjectPersonRole, string> = {
+  sponsor: "Sponsor",
+  delivery_manager: "Delivery manager",
+  project_manager: "Project manager",
+  business_analyst: "Business analyst",
+  solution_architect: "Solution architect",
+  lead_engineer: "Lead engineer",
+  integration_developer: "Integration developer",
+  system_sme: "System SME",
+  firewall_engineer: "Firewall engineer",
+  security_approver: "Security approver",
+  tester: "Tester",
+  product_owner: "Product owner",
+};
+
+// RACI role on a work item (raci_assignment.role). At most one active
+// Accountable per work item (enforced by the DB unique key).
+export const RACI_ROLE = ["R", "A", "C", "I"] as const;
+export type RaciRole = (typeof RACI_ROLE)[number];
+
+export const RACI_ROLE_LABEL: Record<RaciRole, string> = {
+  R: "Responsible",
+  A: "Accountable",
+  C: "Consulted",
+  I: "Informed",
+};
+
 export const ENDPOINT_MECHANISM = ["rest", "soap", "graphql", "webhook", "file_sftp", "message_queue", "db"] as const;
 export type EndpointMechanism = (typeof ENDPOINT_MECHANISM)[number];
 
@@ -48,6 +89,12 @@ export type UnmappedPolicy = (typeof UNMAPPED_POLICY)[number];
 
 export const FLOW_DIRECTION = ["a_to_b", "b_to_a", "bidirectional"] as const;
 export type FlowDirection = (typeof FLOW_DIRECTION)[number];
+/** A and B are the flow's endpoint_a_id / endpoint_b_id. */
+export const FLOW_DIRECTION_LABEL: Record<FlowDirection, string> = {
+  a_to_b: "A → B",
+  b_to_a: "B → A",
+  bidirectional: "A ↔ B (both ways)",
+};
 
 export const FLOW_TRIGGER_TYPE = ["schedule", "webhook", "poll", "on_demand"] as const;
 export type FlowTriggerType = (typeof FLOW_TRIGGER_TYPE)[number];
@@ -57,6 +104,12 @@ export type ConflictPolicy = (typeof CONFLICT_POLICY)[number];
 
 export const FUNCTIONAL_REQ_PRIORITY = ["must", "should", "could", "wont"] as const;
 export type FunctionalReqPriority = (typeof FUNCTIONAL_REQ_PRIORITY)[number];
+
+export const OPEN_QUESTION_STATUS = ["open", "answered", "closed"] as const;
+export type OpenQuestionStatus = (typeof OPEN_QUESTION_STATUS)[number];
+
+export const RISK_LEVEL = ["low", "medium", "high"] as const;
+export type RiskLevel = (typeof RISK_LEVEL)[number];
 
 export const PROJECT_STATUS = ["draft", "in_review", "approved"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUS)[number];

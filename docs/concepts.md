@@ -129,7 +129,7 @@ A project can be **locked** against design edits. An approved project is always 
 
 ## Users, roles and project membership
 
-**Users** (`app_user`) are the people who sign in to IMP. They are separate from [persons](#person-and-raci), which are project data. A user has one **global role**:
+**Users** (`app_user`) are the people who sign in to IMP. They are separate from [persons](#person-and-raci), which are contact data. A user has one **global role**:
 
 | Global role | What it allows |
 |---|---|
@@ -170,7 +170,25 @@ Env-invariant fields (mapping rules, RACI, business rules, and so on) stay on th
 
 ## Person and RACI
 
-A **person** is somebody involved with the project: a sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact. People are project-scoped (a person row belongs to one project). They carry `full_name`, `email`, `phone`, `channel` (Slack/Teams/…), `org`, `department`, and `notes`. People are not IMP users; they do not sign in.
+A **person** is somebody involved with the project: a sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact. They carry `full_name`, `email`, `phone`, `channel` (Slack/Teams/…), `org`, `department`, and `notes`. People are contacts, not IMP users; they do not sign in (a person can be linked to a user, for example the integration manager).
+
+Every person has a **scope**:
+
+- **Project person**: belongs to one project only. This is what you get when you add somebody on a project's People tab, and every person created before central people existed.
+- **Client person**: kept once in the client's **People** directory. It can be added to any project of that client.
+- **Global person**: kept once in the platform-wide **People** directory (Admin). It can be added to any project. The platform's own users are global people. While the platform's **owning company** is set (Admin > Settings, [`platform_setting`](./data-model.md#platform_setting)), it is the `org` of every global person and can't be changed per person.
+
+Client and global people are *central*. A central person is put on a project by a **membership** (`project_person_member`), so the same human is not re-created on every project. A project's people are its own project people plus its central members; only those can be used in the project's roles, RACI, system and connection links. Removing a member from a project ends the membership, but the RACI, system, connection and role rows already made stay as history.
+
+```mermaid
+flowchart LR
+  G["Global directory<br/>(global people)"] -->|membership| P["Project people"]
+  C["Client directory<br/>(client people)"] -->|"membership<br/>(projects of that client)"| P
+  O["Own project people"] --> P
+  P --> L["project_person, RACI,<br/>system_person, connection_person"]
+```
+
+A central person is edited in its directory, not on the project, and a change (or a redaction) shows on every project it is on. An own project person can be **made central** (promoted to the client or global directory) once it turns out to be needed elsewhere. Who can edit: anyone signed in can read the global directory, platform admins edit it; client directory access follows the client role (client admins and platform admins edit). Adding and removing members needs project write access. See [`person`](./data-model.md#person) and [`project_person_member`](./data-model.md#project_person_member).
 
 The schema has a `redacted_at_UTC` column on `app_user` and `person` for in-place PII redaction (see [Archive-only lifecycle](#archive-only-lifecycle)). There is no redaction API route yet; see [operations.md](./operations.md#pii-redaction).
 
@@ -181,9 +199,21 @@ A **RACI assignment** ties one person to one work item with one role:
 - **C**: Consulted. Two-way conversation expected.
 - **I**: Informed. One-way notification expected.
 
-The `work_item_type` names what the work item is (`project`, `flow`, `system`, `connection`, `mapping`, …) and `work_item_id` points at it. This lets you say "Ada is Accountable on the program", "Bob is Accountable on FLOW-01", and "Cara is Responsible for FLOW-01", all as separate rows. The same person can hold a role on a work item only once while active. RACI is managed through `/api/v1/projects/:projectId/raci`; the web UI has no RACI screen yet.
+The `work_item_type` names what the work item is (`project`, `flow`, `system`, `connection`, `mapping`, …) and `work_item_id` points at it. This lets you say "Ada is Accountable on the program", "Bob is Accountable on FLOW-01", and "Cara is Responsible for FLOW-01", all as separate rows. The same person can hold a role on a work item only once while active. RACI is managed in the web UI (a RACI card on the project Overview and on each flow, **Manage RACI** on systems and connections, and a read-only matrix on the RACI tab; see the [user guide](./user-guide.md#411-raci-assignments)) and through `/api/v1/projects/:projectId/raci`.
 
 People can also be attached to specific entities through junction tables: `project_person` (a person's role in the project), `system_person` (per-system SME, API contact, data steward, …) and `connection_person` (firewall engineer, security approver, source/destination SME). Those say *who handles this thing*, while `raci_assignment` says *who is on the hook for this work item*. The preflight report lists the `connection_person` rows of every connection a flow uses.
+
+A person's role in the project (`project_person.role`) is not free text. It must come from the project's **People roles** list, which is built from three layers:
+
+```mermaid
+flowchart LR
+  B["Built-in roles<br/>(PROJECT_PERSON_ROLE)"] --> E["Effective People roles<br/>for the project"]
+  C["Client options<br/>(person_role_option, scope client)"] --> E
+  P["Project options<br/>(person_role_option, scope project)"] --> E
+  E --> R["project_person.role"]
+```
+
+The built-ins (sponsor, delivery manager, project manager, business analyst, solution architect, lead engineer, integration developer, system SME, firewall engineer, security approver, tester, product owner) are always there. A client admin can add options for every project of the client, and the integration manager can add options for one project. Layers only add: nobody can hide a built-in or an inherited option, and a project can't redefine a code it already inherits. Archiving an option takes it out of the picker but keeps the people who already hold it, and legacy values from before the list existed still display. The project's own options are design data, so they are frozen while the project is locked; client options are not tied to a project lock. See [`person_role_option`](./data-model.md#person_role_option) and the [API reference](./api-reference.md#people-and-raci).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -314,11 +344,13 @@ A **flow** is one integration pipeline. It bundles an ordered set of mappings (e
 
 The scheduler fires `schedule` and `poll` flows in **DEV only**. Any flow can also be run on demand, in any environment the caller may use.
 
-A flow also has a `direction` (`a_to_b`, `b_to_a`, `bidirectional`), `operation_types` (comma-separated: `create`, `read`, `update`, `delete`, `upsert`), `delete_propagation` (`none` / `soft` / `hard`), `expected_volume`, and `notes`. Stable IDs are `FLOW-01`, `FLOW-02`, … per project.
+A flow names its two sides with `endpoint_a_id` (**Endpoint A**) and `endpoint_b_id` (**Endpoint B**), both optional, in the same project and different from each other. Its `direction` (`a_to_b`, `b_to_a`, `bidirectional`, shown as `A → B`, `B → A`, `A ↔ B`) says which way data moves between them. A flow also has `operation_types` (comma-separated: `create`, `read`, `update`, `delete`, `upsert`), `delete_propagation` (`none` / `soft` / `hard`), `expected_volume`, and `notes`. Stable IDs are `FLOW-01`, `FLOW-02`, … per project.
 
 A flow can have **flow dependencies** (`flow_dependency` rows): "FLOW-02 should not start until FLOW-01 has succeeded". They are declarative only; the engine does not block on them.
 
 The readiness check (rule `flow.ready`) requires every active flow to have at least 1 mapping, at least 1 connection, and trigger settings that match the trigger type: `trigger_cron` for `schedule`, and for `webhook` a `trigger_endpoint_id` whose endpoint has `idempotency_key_jsonpath` set, so re-delivered webhooks deduplicate. The same check runs again before every run.
+
+Every active open question, assumption and risk needs an active Accountable RACI assignment (rules `raci.open_question.accountable.required`, `raci.assumption.accountable.required`, `raci.risk.accountable.required`). A missing one is an error that blocks the project status, in any project status, but it does not block flow runs.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -430,6 +462,7 @@ The worker's outbox loop claims unpublished `outbox_event` rows, writes each to 
 
 - **Accountable**: the single person on the hook for a work item; at most one active per work item, enforced by the database.
 - **Archive**: soft-delete by setting `archived_at_UTC`. There is no hard delete.
+- **Central person**: a client or global person, kept in a people directory and added to projects through a membership (`project_person_member`). The opposite is an own project person.
 - **Connection**: the network path between a source endpoint and a destination endpoint, with hosts, CIDRs, ports, protocol and direction.
 - **Connector**: the engine adapter that talks to a system through one mechanism. `rest` and `webhook` are implemented; `soap`, `graphql`, `file_sftp`, `message_queue` and `db` are stubs. The interface is in `src/engine/types.ts`.
 - **CONFIG**: the data layer (project, systems, endpoints, mappings, flows, RACI, …) that lives in MariaDB and is changed through the API and UI.
@@ -444,10 +477,11 @@ The worker's outbox loop claims unpublished `outbox_event` rows, writes each to 
 - **Idempotency key**: `v2:` plus a SHA-256 over flow, environment, mapping, target endpoint, source system, source PK and source version. Unique on `record_sync_log`.
 - **Job**: a queued unit of work. The worker claims it with `SELECT ... FOR UPDATE SKIP LOCKED`.
 - **Mapping**: how an entity (Customer, Order, …) moves between two endpoints. Owns an ordered list of field rules.
-- **Member**: a user with a project role (`editor` or `viewer`) in one project.
+- **Member**: a user with a project role (`editor` or `viewer`) in one project. Not the same as a person's *membership* (see Central person).
 - **Outbox**: the table the engine writes events to instead of publishing directly. The worker's outbox loop logs and marks them published.
 - **Overlay**: a row in an `*_env_overlay` table that overrides parent fields for one environment.
 - **Path intermediary**: a network component (egress proxy, gateway, bastion, …) between source and destination on the wire.
+- **People roles**: the list of roles a person can hold on a project (`project_person.role`): built-in roles, plus options added on the project's client, plus options added on the project. Not to be confused with access grants (client roles and project roles).
 - **Preflight**: a read-only check that an environment is ready to run a flow: probes each connector (`GET {baseUrl}/health` for REST), lists connections, firewall rules, path intermediaries and people, and checks that credential env vars are present.
 - **Project**: the top-level scope. Owns all entities. Stable ID `PROJ-NN`.
 - **RACI**: Responsible / Accountable / Consulted / Informed.

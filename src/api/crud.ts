@@ -45,7 +45,11 @@ export interface CrudOptions {
   // body key → table it must reference inside the same project
   fkChecks?: Record<string, ScopedTable>;
   // Extra semantic validation (throw ValidationError → 422). `partial` on PATCH.
-  validate?: (body: Record<string, unknown>, partial: boolean) => void;
+  // Runs before the write transaction; `ctx` gives read access to the DB and
+  // the parent id for checks against other rows. May be async.
+  validate?: (
+    body: Record<string, unknown>, partial: boolean, ctx: { conn: Pick<PoolConnection, "query">; parentId: number },
+  ) => void | Promise<void>;
   defaults?: (parentId: number) => Record<string, unknown>;
   beforeCreate?: (params: {
     actor: Actor; conn: PoolConnection; parentId: number; body: Record<string, unknown>;
@@ -146,7 +150,7 @@ export function crudRoutes(o: CrudOptions) {
         const { actor, params, body, requestId } = ctx as unknown as AuthedCtx<Record<string, number>>;
         const parentId = parentOf(params);
         await requireProjectWrite(actor, parentId);
-        o.validate?.(body, false);
+        await o.validate?.(body, false, { conn: rawPool, parentId });
         return withAudit({
           actor, entityType: o.entityType, action: "create", table: o.table, projectId: parentId, requestId,
           run: async (conn) => {
@@ -178,7 +182,7 @@ export function crudRoutes(o: CrudOptions) {
         const parentId = parentOf(params);
         const id = params.id!;
         await requireProjectWrite(actor, parentId);
-        o.validate?.(body, true);
+        await o.validate?.(body, true, { conn: rawPool, parentId });
         return withAudit({
           actor, entityType: o.entityType, entityId: id, action: "update", table: o.table, projectId: parentId, requestId,
           run: async (conn) => {

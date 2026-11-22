@@ -9,12 +9,17 @@ import { api } from "./api.ts";
 import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
 import { SystemSorList } from "./components/SystemSorList.tsx";
 import { SystemPeoplePanel } from "./components/SystemPeoplePanel.tsx";
+import { RaciPanel } from "./components/RaciPanel.tsx";
+import { PersonLinksRowPanel } from "./components/PersonLinksRowPanel.tsx";
+import { scopeColumn } from "./components/PeopleDirectory.tsx";
+import { AddFromDirectory, CentralRowActions, PersonDetailExtras } from "./components/ProjectPeopleExtras.tsx";
+import { isCentral, personFields } from "./personFields.ts";
 import {
   SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD,
   CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
   MAPPING_DIRECTION, UNIQUE_KEY_STRATEGY, UNMAPPED_POLICY,
   FW_PROTOCOL, FW_STATUS,
-  CONFLICT_POLICY, FUNCTIONAL_REQ_PRIORITY,
+  CONFLICT_POLICY, FUNCTIONAL_REQ_PRIORITY, OPEN_QUESTION_STATUS, RISK_LEVEL,
 } from "../shared/enums.ts";
 
 const opts = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
@@ -35,6 +40,7 @@ async function endpointSystemAddress(endpointId: unknown, side: "source" | "dest
 export interface EntityScreenSchema {
   path: string;                                   // route path under /projects/:projectId
   label: string;                                  // nav label
+  description: string;                            // one-line page description
   listUrl: (projectId: string) => string;         // GET list
   createUrl: (projectId: string) => string;       // POST create
   itemUrl?: (projectId: string, id: number) => string;
@@ -44,10 +50,33 @@ export interface EntityScreenSchema {
   columns: ColumnDef[];
   fields: FieldDef[];
   rowExtras?: (row: any, ctx: { projectId?: string }) => React.ReactNode;
+  /** Extra buttons in the list header, shown to project writers next to New. */
+  headerActions?: (ctx: { projectId: string; reload: () => void }) => React.ReactNode;
+  /** Replaces the default Edit / Archive row actions for this row when it returns something. */
+  rowActions?: (row: any, ctx: RowActionCtx) => React.ReactNode | undefined;
+  /** Rows that are not edited here (e.g. shared people): the record page shows no form. */
+  readOnlyRow?: (row: any) => boolean;
+  /** Extra content on the record page, after the form (or instead of it for read-only rows). */
+  detailExtras?: (row: any, ctx: DetailCtx) => React.ReactNode;
 }
+
+export interface RowActionCtx { projectId: string; open: () => void; reload: () => void; setErr: (msg: string | null) => void }
+export interface DetailCtx { projectId: string; canWrite: boolean; back: () => void; reload: () => void }
 
 const projScopedItem = (path: string) =>
   (p: string, id: number) => `/api/v1/${path}/${id}`;
+
+/** First line of a long text, cut to 60 characters, as a RACI panel label. */
+const shortLabel = (v: unknown): string => {
+  const line = String(v ?? "").split("\n")[0]!.trim();
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+};
+/** The RACI panel under a row; every open question, assumption and risk needs an Accountable. */
+const raciRow = (workItemType: string, labelKey: string) =>
+  (row: any, { projectId }: { projectId?: string }) =>
+    projectId
+      ? React.createElement(RaciPanel, { projectId, workItemType, workItemId: row.id, label: shortLabel(row[labelKey]), variant: "row" })
+      : null;
 
 const idCol = { key: "stable_id", label: "ID", className: "tabnum" };
 const createdCol = { key: "created_at_UTC", label: "Created" };
@@ -67,7 +96,7 @@ function FkCell({ kind, id }: { kind: FkKind; id: number | null | undefined }) {
   return React.createElement(React.Fragment, null, label);
 }
 
-const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
+export const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
   key, label,
   render: (r: any) => React.createElement(FkCell, { kind, id: r[key] }),
 });
@@ -75,28 +104,34 @@ const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
 export const entityScreens: EntityScreenSchema[] = [
   {
     path: "people", label: "People",
+    description: "Contacts and owners involved in this project: its own, and shared client / global contacts.",
     listUrl: (p) => `/api/v1/projects/${p}/people`,
     createUrl: (p) => `/api/v1/projects/${p}/people`,
     columns: [
       { key: "id", label: "#", className: "tabnum" },
       { key: "full_name", label: "Name" },
+      scopeColumn,
       { key: "email", label: "Email" },
       { key: "org", label: "Org" },
       { key: "notes", label: "Notes" },
       createdCol,
     ],
-    fields: [
-      { key: "fullName", label: "Full name", kind: "text", required: true },
-      { key: "email", label: "Email", kind: "text" },
-      { key: "phone", label: "Phone", kind: "text" },
-      { key: "channel", label: "Channel (slack/teams/…)", kind: "text" },
-      { key: "org", label: "Organisation", kind: "text" },
-      { key: "department", label: "Department", kind: "text" },
-      { key: "notes", label: "Notes / area of ownership", kind: "textarea" },
-    ],
+    fields: personFields,
+    // Everything the person is linked to: project roles, systems, connections, RACI.
+    rowExtras: (row, { projectId }) =>
+      projectId ? React.createElement(PersonLinksRowPanel, { person: row, projectId }) : null,
+    // Shared (client / global) contacts are picked from the directory and
+    // edited there; on the project they can only be removed.
+    headerActions: ({ projectId, reload }) => React.createElement(AddFromDirectory, { projectId, onAdded: reload }),
+    rowActions: (row, { projectId, open, reload, setErr }) => isCentral(row)
+      ? React.createElement(CentralRowActions, { row, projectId, onOpen: open, onDone: reload, onError: setErr })
+      : undefined,
+    readOnlyRow: isCentral,
+    detailExtras: (row, ctx) => React.createElement(PersonDetailExtras, { row, ...ctx }),
   },
   {
     path: "systems", label: "Systems",
+    description: "Applications and platforms that take part in this project's integrations.",
     listUrl: (p) => `/api/v1/projects/${p}/systems`,
     createUrl: (p) => `/api/v1/projects/${p}/systems`,
     itemUrl: projScopedItem("systems"),
@@ -137,11 +172,13 @@ export const entityScreens: EntityScreenSchema[] = [
       projectId
         ? React.createElement("div", { className: "space-y-1" },
             React.createElement(EndpointsRowPanel, { system: row, projectId }),
-            React.createElement(SystemPeoplePanel, { system: row, projectId }))
+            React.createElement(SystemPeoplePanel, { system: row, projectId }),
+            React.createElement(RaciPanel, { projectId, workItemType: "system", workItemId: row.id, label: row.name ?? row.stable_id, variant: "row" }))
         : null,
   },
   {
     path: "connections", label: "Connections",
+    description: "Network links between system hosts: ports, protocol and direction.",
     listUrl: (p) => `/api/v1/projects/${p}/connections`,
     createUrl: (p) => `/api/v1/projects/${p}/connections`,
     itemUrl: projScopedItem("connections"),
@@ -174,9 +211,14 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "destCidr", label: "Dest CIDR", kind: "text" },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
+    rowExtras: (row, { projectId }) =>
+      projectId
+        ? React.createElement(RaciPanel, { projectId, workItemType: "connection", workItemId: row.id, label: row.name ?? row.stable_id, variant: "row" })
+        : null,
   },
   {
     path: "mappings", label: "Mappings",
+    description: "How entities map between source and target endpoints, and how records are matched.",
     listUrl: (p) => `/api/v1/projects/${p}/mappings`,
     createUrl: (p) => `/api/v1/projects/${p}/mappings`,
     itemUrl: projScopedItem("mappings"),
@@ -204,6 +246,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "firewall-rules", label: "Firewall",
+    description: "Firewall rules needed between source and destination hosts, with their status.",
     listUrl: (p) => `/api/v1/projects/${p}/firewall-rules`,
     createUrl: (p) => `/api/v1/projects/${p}/firewall-rules`,
     itemUrl: projScopedItem("firewall-rules"),
@@ -231,6 +274,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "credential-locations", label: "Credentials",
+    description: "Where each secret is stored and how often it rotates (never the secret itself).",
     listUrl: (p) => `/api/v1/projects/${p}/credential-locations`,
     createUrl: (p) => `/api/v1/projects/${p}/credential-locations`,
     columns: [
@@ -254,6 +298,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "sor-entries", label: "SoR",
+    description: "Which system is the system of record for each entity, and how conflicts are resolved.",
     listUrl: (p) => `/api/v1/projects/${p}/sor-entries`,
     createUrl: (p) => `/api/v1/projects/${p}/sor-entries`,
     columns: [
@@ -272,6 +317,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "path-intermediaries", label: "Path",
+    description: "Components on the network path between systems, such as proxies and gateways.",
     listUrl: (p) => `/api/v1/projects/${p}/path-intermediaries`,
     createUrl: (p) => `/api/v1/projects/${p}/path-intermediaries`,
     columns: [
@@ -290,6 +336,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "functional-reqs", label: "Functional reqs",
+    description: "What the integration must do, as numbered functional requirements.",
     listUrl: (p) => `/api/v1/projects/${p}/functional-reqs`,
     createUrl: (p) => `/api/v1/projects/${p}/functional-reqs`,
     columns: [
@@ -307,6 +354,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "non-functional-reqs", label: "Non-functional",
+    description: "Quality targets such as performance, availability and security.",
     listUrl: (p) => `/api/v1/projects/${p}/non-functional-reqs`,
     createUrl: (p) => `/api/v1/projects/${p}/non-functional-reqs`,
     columns: [idCol, { key: "category", label: "Category" }, { key: "target", label: "Target" }, createdCol],
@@ -318,6 +366,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "business-rules", label: "Business rules",
+    description: "Business rules the integration has to enforce.",
     listUrl: (p) => `/api/v1/projects/${p}/business-rules`,
     createUrl: (p) => `/api/v1/projects/${p}/business-rules`,
     columns: [idCol, { key: "rule", label: "Rule" }, { key: "applies_to", label: "Applies to" }, { key: "conflict_policy", label: "Conflict policy" }, createdCol],
@@ -326,6 +375,58 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "rule", label: "Rule", kind: "textarea", required: true },
       { key: "appliesTo", label: "Applies to entity", kind: "text" },
       { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: opts(CONFLICT_POLICY) },
+    ],
+  },
+  {
+    path: "risks", label: "Risks",
+    description: "What could go wrong, how likely and how bad it is, and how it is mitigated. Each risk needs an Accountable person.",
+    listUrl: (p) => `/api/v1/projects/${p}/risks`,
+    createUrl: (p) => `/api/v1/projects/${p}/risks`,
+    columns: [
+      { key: "description", label: "Description" },
+      { key: "likelihood", label: "Likelihood" },
+      { key: "impact", label: "Impact" },
+      createdCol,
+    ],
+    fields: [
+      { key: "description", label: "Description", kind: "textarea", required: true },
+      { key: "likelihood", label: "Likelihood", kind: "select", options: opts(RISK_LEVEL) },
+      { key: "impact", label: "Impact", kind: "select", options: opts(RISK_LEVEL) },
+      { key: "mitigation", label: "Mitigation", kind: "textarea" },
+    ],
+    rowExtras: raciRow("risk", "description"),
+  },
+  {
+    path: "assumptions", label: "Assumptions",
+    description: "What the design takes for granted without proof. Each assumption needs an Accountable person.",
+    listUrl: (p) => `/api/v1/projects/${p}/assumptions`,
+    createUrl: (p) => `/api/v1/projects/${p}/assumptions`,
+    columns: [{ key: "statement", label: "Statement" }, createdCol],
+    fields: [{ key: "statement", label: "Statement", kind: "textarea", required: true }],
+    rowExtras: raciRow("assumption", "statement"),
+  },
+  {
+    path: "open-questions", label: "Open questions",
+    description: "Questions still to be answered, and their answers. Each question needs an Accountable person.",
+    listUrl: (p) => `/api/v1/projects/${p}/open-questions`,
+    createUrl: (p) => `/api/v1/projects/${p}/open-questions`,
+    columns: [{ key: "question", label: "Question" }, { key: "status", label: "Status" }, createdCol],
+    fields: [
+      { key: "question", label: "Question", kind: "textarea", required: true },
+      { key: "status", label: "Status", kind: "select", options: opts(OPEN_QUESTION_STATUS) },
+      { key: "answer", label: "Answer", kind: "textarea" },
+    ],
+    rowExtras: raciRow("open_question", "question"),
+  },
+  {
+    path: "glossary", label: "Glossary",
+    description: "Terms and abbreviations used in this project, and what they mean.",
+    listUrl: (p) => `/api/v1/projects/${p}/glossary`,
+    createUrl: (p) => `/api/v1/projects/${p}/glossary`,
+    columns: [{ key: "term", label: "Term" }, { key: "definition", label: "Definition" }],
+    fields: [
+      { key: "term", label: "Term", kind: "text", required: true },
+      { key: "definition", label: "Definition", kind: "textarea", required: true },
     ],
   },
 ];

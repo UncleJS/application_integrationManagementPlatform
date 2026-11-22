@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "./api.ts";
-import { Button, ErrorBox } from "./components/ui.tsx";
+import { Button, ErrorBox, navItemCls } from "./components/ui.tsx";
 import { ThemeToggle } from "./components/ThemeToggle.tsx";
 import { Footer } from "./components/Footer.tsx";
 import { MeContext, ReloadMeContext, isAdmin, type Me } from "./access.ts";
@@ -13,8 +13,7 @@ export { MeContext, type Me };
 
 const PASSWORD_PATH = "/account/password";
 
-const navCls = ({ isActive }: { isActive: boolean }) =>
-  `rounded-md px-2 py-1 text-foreground ${isActive ? "bg-elevated underline" : "underline hover:bg-elevated"}`;
+const navCls = (state: { isActive: boolean }) => navItemCls(state, "underline");
 
 export function App(): JSX.Element {
   const nav = useNavigate();

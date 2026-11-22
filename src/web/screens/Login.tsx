@@ -3,7 +3,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, errorMessage, safeNext } from "../api.ts";
-import { Button, Card, CardBody, ErrorBox, Input } from "../components/ui.tsx";
+import { Button, Card, CardBody, ErrorBox, Input, PageDescription } from "../components/ui.tsx";
 import { ThemeToggle } from "../components/ThemeToggle.tsx";
 import { Footer } from "../components/Footer.tsx";
 
@@ -43,7 +43,10 @@ export function Login(): JSX.Element {
       <div className="flex flex-1 items-center justify-center p-6">
         <Card className="w-full max-w-md">
           <CardBody className="space-y-4">
-            <h1 className="text-lg font-semibold text-foreground">Sign in to IMP</h1>
+            <div>
+              <h1 className="text-lg font-semibold text-foreground">Sign in to IMP</h1>
+              <PageDescription>Sign in to the Integration Management Platform.</PageDescription>
+            </div>
             <form onSubmit={submit} className="space-y-3">
               <div className="flex flex-col gap-1">
                 <label htmlFor={emailId} className="text-sm text-foreground">Email</label>

@@ -3,6 +3,8 @@
 // Platform settings.
 //   GET   /settings   any signed-in user
 //   PATCH /settings   platform admin
+// executionAdapterEnabled switches the optional execution adapter (n8n) on or
+// off for the whole installation (off by default).
 // Setting the owning company's name also makes it the organisation of every
 // global person (person.org); clearing it leaves their org as it is.
 import { Elysia, t } from "elysia";
@@ -43,6 +45,9 @@ export const settingsRoutes = new Elysia({ name: "settings" })
         const args: unknown[] = [];
         if (name !== undefined) { set.push("owner_company_name = ?"); args.push(name); }
         if (code !== undefined) { set.push("owner_company_code = ?"); args.push(code); }
+        if (body.executionAdapterEnabled !== undefined) {
+          set.push("execution_adapter_enabled = ?"); args.push(body.executionAdapterEnabled);
+        }
         if (set.length) {
           await conn.exec(
             `UPDATE platform_setting SET ${set.join(", ")}, updated_by = ?, updated_at_UTC = now() WHERE id = 1`,
@@ -58,6 +63,7 @@ export const settingsRoutes = new Elysia({ name: "settings" })
     body: t.Object({
       ownerCompanyName: t.Optional(t.Union([t.String({ maxLength: 255 }), t.Null()])),
       ownerCompanyCode: t.Optional(t.Union([t.String({ maxLength: 32 }), t.Null()])),
+      executionAdapterEnabled: t.Optional(t.Boolean()),
     }),
     detail: { tags, summary: "Update platform settings (platform admin); the owner becomes every global person's organisation" },
   });

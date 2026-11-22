@@ -45,6 +45,9 @@ log "recreating database ${TEST_DB} (owner '${APP_USER}')"
 psql_su -d postgres <<'SQL'
 DROP DATABASE IF EXISTS :"testdb" WITH (FORCE);
 CREATE DATABASE :"testdb" OWNER :"appuser";
+-- Only the app role may connect (the optional n8n role shares this server).
+REVOKE CONNECT, TEMPORARY ON DATABASE :"testdb" FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE :"testdb" TO :"appuser";
 SQL
 psql_su -d "${TEST_DB}" <<'SQL'
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -64,6 +67,10 @@ TEST_ENV=(
   -e "IMP_DB_PORT=5432"
   -e "IMP_PUBLIC_API_BASE_URL=${TEST_API_URL}"
   -e "IMP_LOGIN_MAX_ATTEMPTS=${TEST_LOGIN_MAX_ATTEMPTS}"
+  # Execution adapter tests: API key of the mock n8n served by the test
+  # process (tests/execution-adapter.test.ts); no background sync.
+  -e "IMP_SECRET_N8N_TEST=imp-test-n8n-key"
+  -e "IMP_EXECUTION_SYNC_MINUTES=0"
 )
 stop_pidfile() {
   podman exec "${CTR_DEV}" sh -c "[ -f $1 ] && kill \$(cat $1) 2>/dev/null; rm -f $1" >/dev/null 2>&1 || true

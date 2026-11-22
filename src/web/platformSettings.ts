@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Platform settings (Admin > Settings): the company that owns the platform.
+// Platform settings (Admin > Settings): the company that owns the platform and
+// whether the optional execution adapter (n8n) is switched on.
 import { useEffect, useState } from "react";
 import { api, isAbortError } from "./api.ts";
 
 export interface PlatformSettings {
   ownerCompanyName: string | null;
   ownerCompanyCode: string | null;
+  executionAdapterEnabled: boolean;
   updatedAtUTC: string | null;
 }
 

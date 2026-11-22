@@ -23,15 +23,19 @@ POD_UNIT="${POD_NAME}-pod.service"           # quadlet names .pod services <name
 
 CTR_POSTGRES="${PROJECT_NAME}-postgres"
 CTR_DEV="${PROJECT_NAME}-dev"
-PROJECT_CONTAINERS=("${CTR_POSTGRES}" "${CTR_DEV}")
+CTR_N8N="${PROJECT_NAME}-n8n"                # optional (install.sh --with-n8n)
+PROJECT_CONTAINERS=("${CTR_POSTGRES}" "${CTR_DEV}" "${CTR_N8N}")
 
-# Start order (stop order is the reverse).
+# Start order (stop order is the reverse). imp-n8n is appended further down
+# only when its unit is installed (see n8n_installed).
 START_UNITS=(
   "${POD_UNIT}"
   "${CTR_POSTGRES}.service"
   "${CTR_DEV}.service"
 )
+# Always lists imp-n8n: stop.sh skips units that are not active.
 STOP_UNITS=(
+  "${CTR_N8N}.service"
   "${CTR_DEV}.service"
   "${CTR_POSTGRES}.service"
   "${POD_UNIT}"
@@ -52,7 +56,8 @@ LEGACY_VOLUMES=("${PROJECT_NAME}-mariadb-data" "systemd-${PROJECT_NAME}-mariadb-
 LEGACY_IMAGES=("docker.io/library/mariadb:12.3" docker.io/library/postgres:18)
 
 # Volume units that quadlet generates (<name>-volume.service).
-VOLUME_UNITS=("${PROJECT_NAME}-postgres-data-volume.service" "${PROJECT_NAME}-workspace-volume.service")
+VOLUME_UNITS=("${PROJECT_NAME}-postgres-data-volume.service" "${PROJECT_NAME}-workspace-volume.service"
+              "${PROJECT_NAME}-n8n-data-volume.service")
 
 # ── Images ──────────────────────────────────────────────────────────────────
 IMAGE_DEV="localhost/${PROJECT_NAME}-dev:latest"
@@ -66,12 +71,20 @@ IMAGE_POSTGRES_BASE="${IMAGE_POSTGRES_BASE:-docker.io/library/postgres:18.7}"
 IMAGE_BASE="$(sed -n 's/^ARG UBI_IMAGE=//p' "${CONTAINERFILE}" 2>/dev/null | head -n1)"
 BASE_IMAGES=("${IMAGE_POSTGRES_BASE}")
 [[ -n "${IMAGE_BASE}" ]] && BASE_IMAGES+=("${IMAGE_BASE}")
+# Optional n8n: pinned exact version, read from its Quadlet unit (single source
+# of truth). Pulled only when n8n is installed/requested; uninstall.sh removes
+# it unless another container still uses it.
+IMAGE_N8N="$(sed -n 's|^Image=||p' "${REPO_DIR}/quadlet/${CTR_N8N}.container" 2>/dev/null | head -n1)"
+IMAGE_N8N="${IMAGE_N8N:-docker.io/n8nio/n8n:2.46.5}"
+BASE_IMAGES+=("${IMAGE_N8N}")
 
 # ── Volumes / networks / secrets ────────────────────────────────────────────
 VOL_POSTGRES="${PROJECT_NAME}-postgres-data"
 VOL_WORKSPACE="${PROJECT_NAME}-workspace"
+VOL_N8N="${PROJECT_NAME}-n8n-data"   # optional n8n (removed only with --purge)
 # Include systemd- prefixed variants in case a unit ever omits VolumeName=.
-PROJECT_VOLUMES=("${VOL_POSTGRES}" "${VOL_WORKSPACE}" "systemd-${VOL_POSTGRES}" "systemd-${VOL_WORKSPACE}")
+PROJECT_VOLUMES=("${VOL_POSTGRES}" "${VOL_WORKSPACE}" "${VOL_N8N}"
+                 "systemd-${VOL_POSTGRES}" "systemd-${VOL_WORKSPACE}" "systemd-${VOL_N8N}")
 PROJECT_NETWORKS=()   # the pod uses the default network; nothing repo-specific
 PROJECT_SECRETS=()    # credentials come from the repo-local .env (gitignored)
 
@@ -79,23 +92,48 @@ PROJECT_SECRETS=()    # credentials come from the repo-local .env (gitignored)
 WEB_PORT=28600
 API_PORT=28601
 TEST_API_PORT=28611   # pod-internal only, used by scripts/test.sh
+N8N_PORT=28604        # optional n8n, published on 127.0.0.1 only
 WEB_URL="http://localhost:${WEB_PORT}"
 API_URL="http://localhost:${API_PORT}"
+N8N_URL="http://127.0.0.1:${N8N_PORT}"
 
 # ── Quadlet ─────────────────────────────────────────────────────────────────
 QUADLET_SRC="${REPO_DIR}/quadlet"
 QUADLET_DST="${HOME}/.config/containers/systemd"
 ENV_FILE="${REPO_DIR}/.env"                     # imp-dev (app)
 ENV_FILE_POSTGRES="${REPO_DIR}/.env.postgres"   # imp-postgres only
+ENV_FILE_N8N="${REPO_DIR}/.env.n8n"             # optional imp-n8n only
 
-# Names of the unit files this repo installs (basename only).
+# Optional n8n units (paths relative to quadlet/ and to QUADLET_DST). They are
+# installed only by install.sh --with-n8n, so quadlet_files leaves them out.
+# The pod drop-in adds PublishPort=127.0.0.1:28604 to imp-pod.pod.
+N8N_DROPIN_DIR="${POD_NAME}.pod.d"
+N8N_QUADLET_FILES=("${CTR_N8N}.container" "${VOL_N8N}.volume" "${N8N_DROPIN_DIR}/50-${CTR_N8N}.conf")
+
+# Names of the core unit files this repo always installs (basename only).
 quadlet_files() {
-  local f
+  local f b n skip
   for f in "${QUADLET_SRC}"/*.pod "${QUADLET_SRC}"/*.container "${QUADLET_SRC}"/*.volume \
            "${QUADLET_SRC}"/*.network "${QUADLET_SRC}"/*.build "${QUADLET_SRC}"/*.image; do
-    [[ -e "$f" ]] && basename "$f"
+    [[ -e "$f" ]] || continue
+    b="$(basename "$f")"; skip=0
+    for n in "${N8N_QUADLET_FILES[@]}"; do [[ "$b" == "$n" ]] && skip=1; done
+    (( skip )) || echo "$b"
   done
   return 0
+}
+
+# n8n counts as enabled when its container unit is installed.
+n8n_installed() { [[ -f "${QUADLET_DST}/${CTR_N8N}.container" ]]; }
+if n8n_installed; then
+  START_UNITS+=("${CTR_N8N}.service")
+fi
+
+# Is the n8n port published on the running pod? (Pod ports change only when
+# the pod is recreated, i.e. after restart.sh.)
+pod_publishes_n8n() {
+  podman pod inspect "${POD_NAME}" --format '{{json .InfraConfig.PortBindings}}' 2>/dev/null \
+    | grep -q "\"${N8N_PORT}/tcp\""
 }
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
@@ -159,4 +197,34 @@ guard_env() {
     [[ "$(env_get "${ENV_FILE}" "$k")" == "$(env_get "${ENV_FILE_POSTGRES}" "$k")" ]] \
       || die "$k differs between ${ENV_FILE} and ${ENV_FILE_POSTGRES} — set the same value in both"
   done
+  # n8n secrets stay in .env.n8n.
+  for k in N8N_ENCRYPTION_KEY DB_POSTGRESDB_PASSWORD; do
+    ! env_has "${ENV_FILE}" "$k" || die "${ENV_FILE} contains $k — n8n secrets belong in ${ENV_FILE_N8N} only"
+    ! env_has "${ENV_FILE_POSTGRES}" "$k" || die "${ENV_FILE_POSTGRES} contains $k — n8n secrets belong in ${ENV_FILE_N8N} only"
+  done
+}
+
+# Checks for the optional n8n env file (only when n8n is installed/requested).
+guard_env_n8n() {
+  [[ -f "${ENV_FILE_N8N}" ]] || die "missing ${ENV_FILE_N8N} — create it first: cp .env.n8n.example .env.n8n (then edit the secrets)"
+  local k
+  for k in POSTGRES_PASSWORD IMP_DB_PASSWORD IMP_SESSION_SECRET IMP_BOOTSTRAP_ADMIN_PASSWORD; do
+    ! env_has "${ENV_FILE_N8N}" "$k" || die "${ENV_FILE_N8N} contains $k — n8n must not see IMP or PostgreSQL superuser secrets"
+  done
+  for k in N8N_ENCRYPTION_KEY DB_POSTGRESDB_DATABASE DB_POSTGRESDB_USER DB_POSTGRESDB_PASSWORD; do
+    [[ -n "$(env_get "${ENV_FILE_N8N}" "$k")" ]] || die "$k is empty in ${ENV_FILE_N8N}"
+  done
+  local key
+  key="$(env_get "${ENV_FILE_N8N}" N8N_ENCRYPTION_KEY)"
+  (( ${#key} >= 32 )) || die "N8N_ENCRYPTION_KEY in ${ENV_FILE_N8N} must be at least 32 characters"
+  local db user
+  db="$(env_get "${ENV_FILE_N8N}" DB_POSTGRESDB_DATABASE)"
+  user="$(env_get "${ENV_FILE_N8N}" DB_POSTGRESDB_USER)"
+  [[ "${db}" != "$(env_get "${ENV_FILE}" IMP_DB_NAME)" && "${user}" != "$(env_get "${ENV_FILE}" IMP_DB_USER)" ]] \
+    || die "DB_POSTGRESDB_DATABASE/USER in ${ENV_FILE_N8N} must differ from IMP_DB_NAME/IMP_DB_USER"
+  [[ "${user}" != "postgres" ]] || die "DB_POSTGRESDB_USER in ${ENV_FILE_N8N} must not be the postgres superuser"
+  if grep -q '^[^#]*change-me' "${ENV_FILE_N8N}"; then
+    warn "${ENV_FILE_N8N} still contains change-me placeholder values"
+  fi
+  return 0
 }

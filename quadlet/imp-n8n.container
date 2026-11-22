@@ -1,0 +1,58 @@
+# Optional n8n (execution engine for the Phase 1 adapter), for dev and
+# self-hosting only. Installed only with ./scripts/install.sh --with-n8n.
+# License: n8n is under the Sustainable Use License (fair-code), not AGPL;
+# check it before shipping n8n to others (docs/integration-adapters-design.md).
+[Unit]
+Description=IMP n8n (optional, dev/self-hosting)
+After=imp-pod-pod.service imp-postgres.service
+Requires=imp-pod-pod.service imp-postgres.service
+
+[Container]
+# Pinned exact version; keep in sync with IMAGE_N8N in scripts/common.sh.
+Image=docker.io/n8nio/n8n:2.46.5
+ContainerName=imp-n8n
+Pod=imp-pod.pod
+Label=io.imp.project=imp
+Volume=imp-n8n-data.volume:/home/node/.n8n:Z
+# Secrets (N8N_ENCRYPTION_KEY, DB_POSTGRESDB_*) only; never the IMP or
+# PostgreSQL superuser secrets.
+EnvironmentFile=@REPO_DIR@/.env.n8n
+# Own database and role on the shared imp-postgres; 5432 stays pod-internal.
+Environment=DB_TYPE=postgresdb
+Environment=DB_POSTGRESDB_HOST=127.0.0.1
+Environment=DB_POSTGRESDB_PORT=5432
+Environment=DB_POSTGRESDB_SCHEMA=public
+Environment=GENERIC_TIMEZONE=UTC
+Environment=TZ=UTC
+# Published on 127.0.0.1:28604 only (imp-pod.pod.d/50-imp-n8n.conf).
+Environment=N8N_PORT=28604
+Environment=N8N_HOST=localhost
+Environment=N8N_PROTOCOL=http
+Environment=N8N_EDITOR_BASE_URL=http://localhost:28604/
+Environment=WEBHOOK_URL=http://localhost:28604/
+# Plain http on localhost in dev only; set to true behind https.
+Environment=N8N_SECURE_COOKIE=false
+# Public REST API (/api/v1) used by the IMP execution adapter.
+Environment=N8N_PUBLIC_API_DISABLED=false
+Environment=N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+Environment=N8N_DIAGNOSTICS_ENABLED=false
+Environment=N8N_VERSION_NOTIFICATIONS_ENABLED=false
+HealthCmd=node -e "fetch('http://127.0.0.1:28604/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HealthInterval=15s
+HealthRetries=10
+HealthStartPeriod=60s
+StopTimeout=30
+
+[Service]
+# Same file as above, loaded into the unit so ExecStartPre can hand
+# DB_POSTGRESDB_* to imp-postgres via `podman exec -e NAME` (value taken from
+# the environment, never on a command line).
+EnvironmentFile=@REPO_DIR@/.env.n8n
+# Idempotent: create/update the n8n role and database on every start, so it
+# works on a fresh and on an existing imp-postgres-data volume.
+ExecStartPre=/usr/bin/podman exec --user postgres -e DB_POSTGRESDB_DATABASE -e DB_POSTGRESDB_USER -e DB_POSTGRESDB_PASSWORD imp-postgres /usr/local/bin/imp-ensure-n8n-db
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

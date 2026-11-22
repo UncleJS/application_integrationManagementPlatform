@@ -2,9 +2,13 @@
 // Copyright (C) 2026 UncleJS
 // Platform admin: platform-wide settings. The owning company is the
 // organisation of every global person (the platform's own users and contacts).
+// The execution adapter switch turns the optional n8n link-and-observe
+// features on for the whole installation (off by default).
 import React, { useState } from "react";
 import { api } from "../../api.ts";
-import { Card, CardBody, CardHeader, Loading, Notice, ScreenHeader } from "../../components/ui.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../../components/ui.tsx";
+import { errorMessage } from "../../api.ts";
+import { Link } from "react-router-dom";
 import { EntityForm, type FieldDef } from "../../components/EntityForm.tsx";
 import { formatUTCToLocal } from "../../components/DateTimeInput.tsx";
 import { usePlatformSettings } from "../../platformSettings.ts";
@@ -19,8 +23,20 @@ const fields: FieldDef[] = [
 export function Settings(): JSX.Element {
   const [tick, setTick] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const s = usePlatformSettings(tick);
   if (!s) return <Loading />;
+  const toggleAdapter = async () => {
+    setBusy(true); setErr(null); setNotice(null);
+    try {
+      await api.patch("/api/v1/settings", { executionAdapterEnabled: !s.executionAdapterEnabled });
+      setNotice(s.executionAdapterEnabled
+        ? "Execution adapter switched off. Linked workflows are kept but hidden."
+        : "Execution adapter switched on. Integration managers can now link flows to workflows.");
+      setTick((t) => t + 1);
+    } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  };
   return (
     <div className="space-y-3">
       <ScreenHeader title="Settings" description="Platform-wide settings."
@@ -40,6 +56,26 @@ export function Settings(): JSX.Element {
               setNotice("Saved. Global people now show the owning company as their organisation.");
               setTick((t) => t + 1);
             }} />
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <span>Execution adapter (n8n)</span>
+            <Pill tone={s.executionAdapterEnabled ? "success" : "neutral"}>{s.executionAdapterEnabled ? "on" : "off"}</Pill>
+          </div>
+        </CardHeader>
+        <CardBody className="space-y-2">
+          <p className="text-sm text-foreground">
+            Optional. When on, integration managers can link each flow to the workflow that implements it in an
+            execution engine, per environment, and everyone on the project sees the runs the engine reports
+            (observed, read-only). IMP never runs anything. Engines are configured
+            under <Link className="underline" to="/admin/execution-targets">Execution targets</Link>.
+          </p>
+          {err && <ErrorBox>{err}</ErrorBox>}
+          <Button variant={s.executionAdapterEnabled ? "danger" : "primary"} disabled={busy} onClick={toggleAdapter}>
+            {s.executionAdapterEnabled ? "Switch off" : "Switch on"}
+          </Button>
         </CardBody>
       </Card>
     </div>

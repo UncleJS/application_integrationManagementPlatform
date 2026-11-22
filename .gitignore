@@ -1,6 +1,7 @@
 planning
 .env
 .env.postgres
+.env.n8n
 node_modules
 dist
 build

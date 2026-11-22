@@ -59,6 +59,7 @@ export const PROJECT_SCOPE = {
   connection_env_overlay: via("connection_env_overlay", "connection_id", "connection"),
   flow_connection: via("flow_connection", "flow_id", "flow"),
   flow_mapping: via("flow_mapping", "flow_id", "flow"),
+  flow_implementation: via("flow_implementation", "flow_id", "flow"),
   firewall_rule_connection: via("firewall_rule_connection", "firewall_rule_id", "firewall_rule"),
   firewall_rule_flow: via("firewall_rule_flow", "firewall_rule_id", "firewall_rule"),
 } satisfies Record<string, ScopeDef>;

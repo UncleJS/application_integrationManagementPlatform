@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 UncleJS
-# Restart IMP: stop.sh, then start.sh. All units (pod, PostgreSQL, imp-dev) are
-# restarted.
+# Restart IMP: stop.sh, then start.sh. All units (pod, PostgreSQL, imp-dev and,
+# when installed, imp-n8n) are restarted; the pod is recreated, so published
+# port changes (enabling/disabling n8n) take effect.
 #
 # Usage: ./scripts/restart.sh [--build]
 #
 # Options:
-#   --build      Rebuild the image (build.sh) before starting — the dev loop,
+#   --build      Rebuild the images (build.sh) before starting — the dev loop,
 #                since source is baked into the image at build time.
 #   -h, --help   Show this help.
 set -euo pipefail

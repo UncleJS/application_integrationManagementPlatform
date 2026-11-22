@@ -9,7 +9,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-The schema is defined only by the SQL migration in `src/db/migrations/`. This document walks through it: what each table is for, its key columns and constraints, and the patterns used everywhere (archive-only lifecycle, partial unique indexes, environment overlays, stable IDs). IMP is a design and documentation platform, so every table holds design data, access data or the audit log; there are no runtime tables. The app talks to PostgreSQL 18 with plain SQL through Bun's built-in SQL client (`src/db/client.ts`); there is no ORM layer and no TypeScript copy of the schema.
+The schema is defined only by the SQL migrations in `src/db/migrations/`. This document walks through it: what each table is for, its key columns and constraints, and the patterns used everywhere (archive-only lifecycle, partial unique indexes, environment overlays, stable IDs). IMP is a design and documentation platform, so every table holds design data, access data or the audit log; there are no runtime tables. The one exception is the optional execution adapter's cache of runs observed in n8n ([`execution_observation`](#execution_observation)): IMP still runs nothing. The app talks to PostgreSQL 18 with plain SQL through Bun's built-in SQL client (`src/db/client.ts`); there is no ORM layer and no TypeScript copy of the schema.
 
 ## Table of Contents
 
@@ -75,6 +75,10 @@ The schema is defined only by the SQL migration in `src/db/migrations/`. This do
   - [`functional_req`, `non_functional_req`, `business_rule`](#functional_req-non_functional_req-business_rule)
   - [`error_handling_policy`](#error_handling_policy)
   - [`open_question`, `assumption`, `risk`, `glossary_term`](#open_question-assumption-risk-glossary_term)
+- [Execution adapter (optional)](#execution-adapter-optional)
+  - [`execution_target`](#execution_target)
+  - [`flow_implementation`](#flow_implementation)
+  - [`execution_observation`](#execution_observation)
 - [Audit](#audit)
   - [`audit_entry`](#audit_entry)
 - [Quick-reference: which tables have what](#quick-reference-which-tables-have-what)
@@ -82,7 +86,12 @@ The schema is defined only by the SQL migration in `src/db/migrations/`. This do
 
 ## Schema source and migrations
 
-The schema is a **single baseline migration**, `0001_initial.sql`. It replaces the earlier MariaDB migration history (0001 to 0011) and holds the final design-data schema (48 tables) without any runtime tables. It runs as one multi-statement query inside a transaction.
+The schema starts from a **single baseline migration**, `0001_initial.sql`. It replaces the earlier MariaDB migration history (0001 to 0011) and holds the final design-data schema (48 tables) without any runtime tables. It runs as one multi-statement query inside a transaction.
+
+| File | Adds |
+|---|---|
+| `0001_initial.sql` | the baseline design, access and audit schema |
+| `0002_execution_adapter.sql` | the optional execution adapter (Phase 1, link and observe): `platform_setting.execution_adapter_enabled` and the tables `execution_target`, `flow_implementation` and `execution_observation`. The core design tables do not change shape |
 
 `scripts/migrate.ts` creates `schema_migrations` itself if it is missing (there is no `CREATE TABLE schema_migrations` in `0001`), applies the files in name order, runs each file in a transaction and records it by name. It runs inside the `imp-dev` container:
 
@@ -330,6 +339,7 @@ Platform-wide settings, exactly one row (`id = 1`, enforced by the check `chk_pl
 | `id` | smallint PK | always `1` |
 | `owner_company_name` | varchar(255) NULL | the company that owns the platform; while set, it is `person.org` of every global person |
 | `owner_company_code` | varchar(32) NULL | optional short code (letters, digits, `-`, `_`) |
+| `execution_adapter_enabled` | boolean NOT NULL, default `false` | switches the optional [execution adapter](#execution-adapter-optional) on for the whole installation |
 | `updated_by` | FK → app_user NULL | last admin to change it |
 | `created_at_UTC`, `updated_at_UTC` | timestamptz | UTC |
 
@@ -877,7 +887,7 @@ One designed integration pipeline.
 | `expected_volume` | integer | |
 | `ordering_notes` | text | |
 | `end_to_end_path_json` | jsonb | stored ordered path |
-| `verified_working_at_UTC`, `verified_working_by` | timestamptz / FK | manual sign-off |
+| `verified_working_at_UTC`, `verified_working_by` | timestamptz / FK | manual sign-off. With the execution adapter on, a sync sets `verified_working_at_UTC` to the finish time of the newest successful observed run (only when newer) and clears `verified_working_by`; audited as an `update` of the flow |
 | `notes` | text | |
 
 **Unique among active**: `(project_id, stable_id)`.
@@ -982,6 +992,111 @@ Open questions, assumptions and risks each need an active Accountable in [`raci_
 
 [↑ Back to TOC](#table-of-contents)
 
+## Execution adapter (optional)
+
+Added by `0002_execution_adapter.sql` for Phase 1 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-1-link-and-observe). The tables stay empty and unused until a platform admin sets [`platform_setting`](#platform_setting)`.execution_adapter_enabled`. IMP never executes anything: these tables record which engine workflow implements a flow, per environment, and cache what the engine reports about its runs.
+
+```mermaid
+erDiagram
+  client |o--o{ execution_target : "may restrict"
+  execution_target ||--o{ flow_implementation : hosts
+  flow ||--o{ flow_implementation : "implemented by"
+  environment ||--o{ flow_implementation : "linked in"
+  app_user |o--o{ flow_implementation : "linked by"
+  flow_implementation ||--o{ execution_observation : observed
+
+  execution_target {
+    integer id PK
+    text engine_kind "n8n"
+    varchar base_url
+    varchar api_key_secret_name "IMP_SECRET_..."
+    integer client_id FK "NULL = every client"
+    timestamptz archived_at_UTC
+  }
+  flow_implementation {
+    integer id PK
+    integer flow_id FK
+    integer environment_id FK
+    integer execution_target_id FK
+    varchar external_workflow_id
+    boolean workflow_active
+    timestamptz last_sync_at_UTC
+    timestamptz archived_at_UTC
+  }
+  execution_observation {
+    integer id PK
+    integer flow_implementation_id FK
+    varchar external_execution_id
+    varchar status
+    timestamptz started_at_UTC
+    timestamptz finished_at_UTC
+  }
+```
+
+[↑ Back to TOC](#table-of-contents)
+
+### `execution_target`
+
+One engine instance, such as the DEV n8n. Managed by platform admins (Admin › Execution targets). The usual setup is one target per environment, but the table does not tie a target to an environment: the environment is chosen per link.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `name` | varchar(255) | e.g. `n8n DEV` |
+| `engine_kind` | text, default `'n8n'` | CHECK: only `n8n` for now |
+| `base_url` | varchar(500) | normalised: `http`/`https` only, no user name, password, query or fragment, no trailing `/` |
+| `api_key_secret_name` | varchar(128) | the **name** of an environment variable in the app's `.env` that holds the API key; CHECK `^IMP_SECRET_[A-Z0-9_]{1,100}$`. The key itself is never stored |
+| `client_id` | FK → client NULL | restricts the target to one client's projects; NULL = every client |
+| `notes` | text NULL | |
+| `last_test_at_UTC`, `last_test_ok`, `last_test_message` | timestamptz / boolean / varchar(500), NULL | result of the last **Test connection** (a cache, not audited) |
+| `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | timestamptz | archive-only lifecycle |
+
+**Unique among active**: `lower(name)` (`uk_execution_target_name_active`). Create, update, archive and restore are audited with `project_id` NULL.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `flow_implementation`
+
+"Flow F in environment E is implemented by workflow W on target T." Linking and unlinking need the project's integration manager and are allowed on locked and approved projects, because a link is implementation metadata, not design.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `flow_id` | FK → flow | |
+| `environment_id` | FK → environment | an environment of the same project |
+| `execution_target_id` | FK → execution_target | an active target allowed for the project's client |
+| `external_workflow_id` | varchar(128) | the workflow ID in the engine |
+| `external_url` | varchar(1000) NULL | link to the workflow in the engine's UI |
+| `workflow_name`, `workflow_active`, `workflow_updated_at_UTC` | varchar(255) / boolean / timestamptz, NULL | last values observed in the engine (a cache, refreshed by every sync) |
+| `linked_UTC`, `linked_by` | timestamptz / FK → app_user NULL | when and by whom the link was made |
+| `last_sync_at_UTC`, `last_sync_ok`, `last_sync_message` | timestamptz / boolean / varchar(500), NULL | result of the last sync |
+| `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | timestamptz | archiving a link is "Unlink" |
+
+**Unique among active**: `(flow_id, environment_id)` (`uk_flow_implementation_env_active`): at most one linked workflow per flow and environment. Create and archive are audited on the flow's project; the cache columns are not.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `execution_observation`
+
+Runs observed in the engine, cached because engines prune their execution data. This is engine-owned data, not design data: it has no `archived_at_UTC` and is **not audited**.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `flow_implementation_id` | FK → flow_implementation | |
+| `external_execution_id` | varchar(128) | the run ID in the engine |
+| `status` | varchar(32) | normalised: `success`, `error`, `running`, `waiting`, `canceled`, `unknown` |
+| `mode` | varchar(32) NULL | how the run started, as the engine reports it (e.g. `trigger`, `manual`) |
+| `started_at_UTC`, `finished_at_UTC` | timestamptz NULL | |
+| `error_summary` | varchar(1000) NULL | short error message of a failed run |
+| `observed_at_UTC` | timestamptz | when IMP last read this run |
+
+**Unique**: `(flow_implementation_id, external_execution_id)`; index on `(flow_implementation_id, started_at_UTC DESC)`.
+
+Retention (`src/adapters/sync.ts`): each sync reads its new runs (100 per page, at most 5 pages, plus up to 10 cached runs still in progress), fetches the error message for up to 5 new failed runs, upserts them, and keeps only the newest 500 rows per link.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## Audit
 
 [↑ Back to TOC](#table-of-contents)
@@ -1011,12 +1126,12 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 
 | Pattern | Tables |
 |---|---|
-| Archive-only (`archived_at_UTC`) | every table except `app_session`, `id_sequence`, `audit_entry` and `platform_setting` |
+| Archive-only (`archived_at_UTC`) | every table except `app_session`, `id_sequence`, `audit_entry`, `platform_setting` and `execution_observation` |
 | Stable ID (unique among active) | `project`, `system`, `connection`, `data_mapping`, `flow`, `firewall_rule`, `functional_req`, `non_functional_req`, `business_rule` |
 | Generated column | `endpoint.stable_id_dotted` |
 | Env overlay | `endpoint_env_overlay`, `connection_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay` |
 | PII redaction (`redacted_at_UTC`) | `app_user`, `person` |
-| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `person_role_option` (code), `user_group` (name) |
+| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `person_role_option` (code), `user_group` (name), `execution_target` (name) |
 | One per project | `error_handling_policy` |
 | One active grant per principal and scope | `role_assignment` (`uk_role_assignment_active`) |
 | One integration manager per project | `role_assignment` (`uk_role_assignment_im_active`) |
@@ -1026,6 +1141,8 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 | One membership per (project, person) | `project_person_member` |
 | One per (project, entity) | `system_of_record` |
 | One Accountable per work item | `raci_assignment` (`uk_raci_accountable_one`) |
+| One active link per (flow, environment) | `flow_implementation` (`uk_flow_implementation_env_active`) |
+| Cache, not audited | `execution_observation`; the `last_test_*`, `workflow_*` and `last_sync_*` columns of `execution_target` and `flow_implementation` |
 | No foreign keys | `audit_entry` |
 
 [↑ Back to TOC](#table-of-contents)

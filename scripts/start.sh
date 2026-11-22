@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 UncleJS
 # Start the IMP pod and its services via systemctl --user, then print the URLs.
+# Also starts the optional imp-n8n when it is installed (install.sh --with-n8n).
 #
 # Usage: ./scripts/start.sh
 #
@@ -22,6 +23,14 @@ for img in "${PROJECT_IMAGES[@]}"; do
   podman image exists "${img}" \
     || die "image ${img} not found — run ./scripts/build.sh (or install.sh)"
 done
+if n8n_installed; then
+  guard_env_n8n
+  podman image exists "${IMAGE_N8N}" \
+    || die "image ${IMAGE_N8N} not found — run ./scripts/build.sh --with-n8n"
+  if systemctl --user is-active --quiet "${POD_UNIT}" 2>/dev/null && ! pod_publishes_n8n; then
+    warn "the running pod does not publish ${N8N_PORT} yet (n8n was enabled after it started) — run ./scripts/restart.sh"
+  fi
+fi
 
 for u in "${START_UNITS[@]}"; do
   log "starting ${u}"
@@ -35,3 +44,6 @@ for ip in $(hostname -I 2>/dev/null); do
   log "Web (network): http://${ip}:${WEB_PORT}  (add it to IMP_CORS_ORIGINS in .env)"
 done
 log "API: ${API_URL}  (docs: ${API_URL}/docs)"
+if n8n_installed; then
+  log "n8n: ${N8N_URL}  (loopback only; first start creates the owner account in the UI)"
+fi

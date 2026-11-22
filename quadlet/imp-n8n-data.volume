@@ -1,0 +1,6 @@
+# Optional n8n data (settings, binary data, nodes). Installed only with
+# ./scripts/install.sh --with-n8n; removed only by ./scripts/uninstall.sh --purge.
+# Workflows, credentials and executions live in the n8n database on imp-postgres.
+[Volume]
+VolumeName=imp-n8n-data
+Label=io.imp.project=imp

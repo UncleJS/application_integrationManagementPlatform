@@ -132,7 +132,7 @@ It does not start anything; run `./scripts/start.sh` next.
 After start, the pod publishes only:
 
 - `127.0.0.1:28601` — API + webhook receiver
-- `127.0.0.1:28600` — Vite dev server (web UI)
+- `0.0.0.0:28600` — Vite dev server (web UI), reachable from the network; list each address in `IMP_CORS_ORIGINS`
 
 MariaDB (3306) and the stubs (28602, 28603) are reachable only inside the pod.
 
@@ -236,7 +236,7 @@ MariaDB keeps its data in the `imp-mariadb-data` volume across restarts. The stu
 The unit files live in the repo at `quadlet/`:
 
 ```
-imp-pod.pod                  # pod; publishes 127.0.0.1:28600 and 127.0.0.1:28601 only
+imp-pod.pod                  # pod; publishes 0.0.0.0:28600 (web) and 127.0.0.1:28601 (API) only
 imp-mariadb.container        # docker.io/library/mariadb:12.3, --default-time-zone=+00:00, health check
 imp-dev.container            # localhost/imp-dev:latest; api + worker + web + migrate + bootstrap
 imp-stub-crm.container       # same image, Exec=bun run src/stubs/crm/index.ts (port 28602)

@@ -67,7 +67,7 @@ graph TB
     mariadbVol[("imp-mariadb-data<br/>named volume")]
     envFile[".env (repo-local)"]
   end
-  browser["Browser at 127.0.0.1:28600"] --> dev
+  browser["Browser at <host>:28600"] --> dev
   apiClient["API client at 127.0.0.1:28601"] --> dev
   dev --> mariadb
   dev --> stubCrm
@@ -80,9 +80,9 @@ graph TB
   stubBilling -. EnvironmentFile .-> envFile
 ```
 
-The pod publishes two ports, both bound to loopback only:
+The pod publishes two ports. The web UI is reachable from the network; the API stays on loopback (the web UI proxies `/api` and `/docs` to it):
 
-- `127.0.0.1:28600`: the Vite dev server (web UI)
+- `0.0.0.0:28600`: the Vite dev server (web UI). Every address people use must be listed in `IMP_CORS_ORIGINS`
 - `127.0.0.1:28601`: the API, including the webhook receiver
 
 Everything else stays **inside the pod** and is never published: MariaDB on 3306, the CRM stub on 28602 and the Billing stub on 28603. Containers in the pod reach each other over `127.0.0.1`.
@@ -95,7 +95,7 @@ The unit files live in `quadlet/` in the repo. `./scripts/install.sh` copies the
 
 | File | Type | What it defines |
 |---|---|---|
-| `imp-pod.pod` | Pod | The pod. Publishes `127.0.0.1:28600` and `127.0.0.1:28601`, labelled `io.imp.project=imp` |
+| `imp-pod.pod` | Pod | The pod. Publishes `0.0.0.0:28600` and `127.0.0.1:28601`, labelled `io.imp.project=imp` |
 | `imp-mariadb.container` | Container | MariaDB 12.3 (LTS) started with `--default-time-zone=+00:00`. Data volume at `/var/lib/mysql`. Health check: `healthcheck.sh --connect --innodb_initialized` |
 | `imp-dev.container` | Container | The application container (API, worker, Vite) from `localhost/imp-dev:latest`. Starts after MariaDB and both stubs |
 | `imp-stub-crm.container` | Container | Same image, `Exec=bun run src/stubs/crm/index.ts` (port 28602) |

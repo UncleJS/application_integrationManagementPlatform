@@ -345,7 +345,7 @@ This replaces the MariaDB default for this repository. Decision: **PostgreSQL fo
 ```mermaid
 flowchart TB
   subgraph pod["imp-pod (rootless Podman, Quadlet)"]
-    app["imp-app<br/>API + web<br/>127.0.0.1:28600 / 28601"]
+    app["imp-app<br/>API + web<br/>0.0.0.0:28600 / 127.0.0.1:28601"]
     pg[("imp-postgres<br/>:5432 pod-internal only<br/>db: imp · n8n · forgejo")]
     n8n["imp-n8n (optional)<br/>127.0.0.1:28604"]
     fj["imp-forgejo (optional)<br/>127.0.0.1:28605"]

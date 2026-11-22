@@ -6,6 +6,8 @@ import { api, errorMessage, isAbortError } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { FlowLinksPanel } from "../components/FlowLinksPanel.tsx";
 import { RaciPanel } from "../components/RaciPanel.tsx";
+import { ImplementationPanel } from "../components/ImplementationPanel.tsx";
+import { usePlatformSettings } from "../platformSettings.ts";
 import { Tabs } from "../components/Tabs.tsx";
 import { EntityForm } from "../components/EntityForm.tsx";
 import { rowToFormValues } from "../rowMap.ts";
@@ -32,6 +34,8 @@ export function FlowDetail(): JSX.Element {
   const projectId = routeProjectId ?? (flow?.project_id != null ? String(flow.project_id) : undefined);
   const canWrite = useCanWriteProject(projectId);
   const backToList = useBackToList(projectId ? `/projects/${projectId}/flows` : "/");
+  // The Implementation tab exists only while the optional execution adapter is on.
+  const adapterOn = usePlatformSettings()?.executionAdapterEnabled === true;
 
   useEffect(() => {
     const ac = new AbortController();
@@ -85,6 +89,9 @@ export function FlowDetail(): JSX.Element {
         { key: "raci", label: "RACI", hidden: !(flowId && flow.project_id != null), content: flowId && flow.project_id != null && (
           <RaciPanel variant="card" projectId={String(flow.project_id)} workItemType="flow" workItemId={Number(flowId)}
             label={flow.name} />
+        ) },
+        { key: "implementation", label: "Implementation", hidden: !(adapterOn && flowId && flow.project_id != null), content: adapterOn && flowId && flow.project_id != null && (
+          <ImplementationPanel flowId={Number(flowId)} projectId={Number(flow.project_id)} />
         ) },
       ]} />
     </div>

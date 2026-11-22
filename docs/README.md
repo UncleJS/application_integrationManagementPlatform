@@ -9,7 +9,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-The **Integration Management Platform (IMP)** is a standalone **design and documentation platform**: a team uses it to **define, document, validate and review many integration projects**. Each project is captured as data (systems, endpoints, mappings, flows, RACI, firewall rules, credentials, environments) and can be checked for completeness and exported (PDF, JSON, YAML). IMP does not execute integrations; n8n and Git are optional future adapters. Adding a new system or endpoint or flow happens through the UI or API — never through code.
+The **Integration Management Platform (IMP)** is a standalone **design and documentation platform**: a team uses it to **define, document, validate and review many integration projects**. Each project is captured as data (systems, endpoints, mappings, flows, RACI, firewall rules, credentials, environments) and can be checked for completeness and exported (PDF, JSON, YAML). IMP does not execute integrations. An optional n8n execution adapter (off by default) links flows to the workflows that implement them and shows their observed runs; a Git adapter is a planned later phase. Adding a new system or endpoint or flow happens through the UI or API — never through code.
 
 The repository's top-level [`README.md`](../README.md) is the short front door. The files in `docs/` are the long-form references and walkthroughs.
 
@@ -51,7 +51,7 @@ After seeding, open the ACME Sync project, browse its tabs (**Systems**, **Mappi
 |---|---|---|
 | A **project manager** scoping or signing off an integration | [`concepts.md`](concepts.md) for the mental model | [`user-guide.md`](user-guide.md) (project setup, people, RACI, validate, sign-off) |
 | An **integration designer** defining systems, mappings, flows | [`user-guide.md`](user-guide.md) (top to bottom) | [`concepts.md`](concepts.md) |
-| A **platform operator** running the pod | [`operations.md`](operations.md) | [`architecture.md`](architecture.md) for the container topology |
+| A **platform operator** running the pod | [`operations.md`](operations.md) | [`architecture.md`](architecture.md) for the container topology; [`operations.md` → Execution adapter (n8n)](operations.md#execution-adapter-n8n) to connect n8n |
 | A **developer** extending IMP | [`development.md`](development.md) | [`architecture.md`](architecture.md), [`data-model.md`](data-model.md), [`api-reference.md`](api-reference.md) |
 | A **reviewer or end-user** reading and exporting designs | [`user-guide.md`](user-guide.md) (completeness, map, export) | [`api-reference.md`](api-reference.md) for the export endpoints |
 
@@ -62,10 +62,10 @@ After seeding, open the ACME Sync project, browse its tabs (**Systems**, **Mappi
 - [`concepts.md`](concepts.md) — the domain model and glossary. Every entity in IMP, what it represents, how it relates to the others, and the cross-cutting rules (archive-only lifecycle, stable IDs, environment overlays, UTC convention, secrets-by-name, idempotency, project membership).
 - [`user-guide.md`](user-guide.md) — in-depth UI walkthrough using the seeded ACME sample as the worked example. Tab by tab, screen by screen.
 - [`architecture.md`](architecture.md) — system architecture: container topology, the layered design, where atomicity lives, production split.
-- [`data-model.md`](data-model.md) — reference for every table created by the SQL migrations in `src/db/migrations/` (`0001_initial.sql`), grouped by domain. Includes the generated-column patterns that enforce active-uniqueness and the exactly-one-Accountable rule.
-- [`api-reference.md`](api-reference.md) — REST API by OpenAPI tag. Conventions (cookie session, roles, pagination, error shape), the auth flow, the design export endpoints.
-- [`operations.md`](operations.md) — lifecycle scripts, Quadlet unit layout, secrets and rotation, PostgreSQL backup and restore, troubleshooting.
-- [`integration-adapters-design.md`](integration-adapters-design.md) — IMP as a standalone design platform (engine removed, PostgreSQL), with an optional n8n execution adapter and Git (Forgejo) target as later phases.
+- [`data-model.md`](data-model.md) — reference for every table created by the SQL migrations in `src/db/migrations/` (`0001_initial.sql`, `0002_execution_adapter.sql`), grouped by domain, including the optional execution adapter tables. Includes the generated-column patterns that enforce active-uniqueness and the exactly-one-Accountable rule.
+- [`api-reference.md`](api-reference.md) — REST API by OpenAPI tag. Conventions (cookie session, roles, pagination, error shape), the auth flow, the design export endpoints, the optional `execution` endpoints.
+- [`operations.md`](operations.md) — lifecycle scripts, Quadlet unit layout, secrets and rotation, the optional execution adapter and bundled n8n container, PostgreSQL backup and restore, troubleshooting.
+- [`integration-adapters-design.md`](integration-adapters-design.md) — IMP as a standalone design platform (engine removed, PostgreSQL), with an optional n8n execution adapter (Phase 1, link and observe, shipped 2026-11-22) and a Git (Forgejo) target as later phases.
 - [`development.md`](development.md) — repo layout, the container-only workflow, how to add a new entity / transform operator, the test suite, UI conventions.
 
 [↑ Back to TOC](#table-of-contents)
@@ -75,7 +75,7 @@ After seeding, open the ACME Sync project, browse its tabs (**Systems**, **Mappi
 - **Archive-only**: configuration is never hard-deleted. "Archive" sets `archived_at_UTC`; "restore" sets it back to `NULL`. PII on person rows is redacted in place via `redacted_at_UTC`.
 - **UTC**: every datetime column ends in `_UTC`, and the database session runs at UTC. The API sends and receives ISO 8601 with a trailing `Z`. The UI shows the viewer's local time as `yyyy-MM-dd HH:mm:ss`.
 - **Stable IDs**: human-friendly identifiers (`PROJ-01`, `SYS-A`, `CONN-01`, `MAP-01`, `FLOW-01`, `FW-01`, `FR-01`, `NFR-01`, `BR-01`) are issued by the server (`src/repo/ids.ts`) and used throughout the UI, API, audit log, and seeded fixtures.
-- **Secrets-by-name**: the database stores only the *name* of the env var that holds a secret (e.g. `env:IMP_SYS_A_API_KEY`; names must match `^IMP_SYS_[A-Z0-9_]+$`). The value lives in the repo-local `.env`. The API never returns a value, and IMP never reads the value.
+- **Secrets-by-name**: the database stores only the *name* of the env var that holds a secret (e.g. `env:IMP_SYS_A_API_KEY`; names must match `^IMP_SYS_[A-Z0-9_]+$`). The value lives in the repo-local `.env`. The API never returns a value, and IMP never reads the value. The one exception is the optional execution adapter's n8n API key (`IMP_SECRET_…`), which IMP reads from `.env` to call n8n but still never stores or returns.
 - **Containers only**: everything builds and runs inside rootless Podman containers managed by Quadlet and `systemctl --user`; commands in these docs are `./scripts/*.sh`, `podman` or `systemctl --user`. Nothing is installed on the host.
 - **Local-only**: code, configs, logs, and screenshots stay on the local box. Only the web UI (`0.0.0.0:28600`, reachable on the LAN) and the API on loopback (`127.0.0.1:28601`) are published; no tunnels, no hosted deploys, no image pushes.
 

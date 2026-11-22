@@ -47,6 +47,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [`flows`](#flows)
   - [`completeness`](#completeness)
   - [`audit`](#audit)
+  - [`execution`](#execution)
 - [API-only by design](#api-only-by-design)
 - [API examples with `curl`](#api-examples-with-curl)
   - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
@@ -55,6 +56,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [Create a system in an existing project](#create-a-system-in-an-existing-project)
   - [Preview a mapping](#preview-a-mapping)
   - [Run the completeness check](#run-the-completeness-check)
+  - [Link a flow to an n8n workflow](#link-a-flow-to-an-n8n-workflow)
 - [License](#license)
 
 ## Conventions
@@ -139,6 +141,7 @@ Every error is JSON with this shape:
 | `413` | Request body over the limit | `payload_too_large` |
 | `422` | Schema validation failed (wrong type, missing field, non-numeric path id), or a business rule rejected the value | `validation_failed` (with `details: [{path, message}]`), specific message |
 | `429` | Too many failed logins | `too many login attempts; try again later` |
+| `502` | The optional execution adapter could not reach the engine (n8n), or the engine refused the API key or answered unexpectedly | `engine_unavailable` (with `details.message`) |
 | `500` | Unhandled error. Only logged on the server; no internals are returned | `internal_server_error` |
 
 Errors are thrown as `HttpError` subclasses from `src/shared/errors.ts`. Raw SQL or driver messages are never sent to the client.
@@ -379,8 +382,8 @@ A second active Accountable on the same work item returns `409`.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/settings` | Any signed-in user | Platform settings: `{ownerCompanyName, ownerCompanyCode, updatedAtUTC}` (each `null` when unset) |
-| `PATCH` | `/settings` | Global `admin` | Body `{ownerCompanyName?, ownerCompanyCode?}`; `""` or `null` clears a value. Setting a name also sets `org` on every global person (archived ones too). `422` if the code has characters other than letters, digits, `-` and `_`. Audited as `update` of `platform_setting` #1 |
+| `GET` | `/settings` | Any signed-in user | Platform settings: `{ownerCompanyName, ownerCompanyCode, executionAdapterEnabled, updatedAtUTC}` (the strings `null` when unset; `executionAdapterEnabled` is a boolean, `false` by default) |
+| `PATCH` | `/settings` | Global `admin` | Body `{ownerCompanyName?, ownerCompanyCode?, executionAdapterEnabled?}`; `""` or `null` clears a name or code. `executionAdapterEnabled: true` switches on the optional execution adapter (see [`execution`](#execution)). Setting a name also sets `org` on every global person (archived ones too). `422` if the code has characters other than letters, digits, `-` and `_`. Audited as `update` of `platform_setting` #1 |
 
 A change to a central person shows on every project it is on. Directory edits are audited with `project_id` NULL; adding, removing and promoting on a project are audited on that project.
 
@@ -616,6 +619,40 @@ Each row has `entity_type`, `entity_id`, `action` (including `lock` and `unlock`
 
 [↑ Back to TOC](#table-of-contents)
 
+### `execution`
+
+The optional execution adapter (Phase 1 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-1-link-and-observe), `src/api/routes/execution.ts`). IMP runs nothing: it links a flow to the workflow that implements it in an engine (n8n is the only `engineKind`) and caches the runs the engine reports. It is off until a platform admin sends `PATCH /settings` with `executionAdapterEnabled: true`.
+
+While it is off, the project and flow routes below return `409 {"error":"execution_adapter_disabled"}`, except `GET /flows/:id/implementations`, which returns `{ "enabled": false, "items": [] }`. The admin target routes work either way, so targets can be prepared first.
+
+**Execution targets** (engine instances, platform-wide):
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/admin/execution-targets[?includeArchived=true]` | Global `admin` | List targets. Each row carries `api_key_secret_name`, `secret_configured` (whether that variable is set in the app's `.env`; the value is never returned), `client_id`/`client_name`, `link_count` and the last test result (`last_test_at_UTC`, `last_test_ok`, `last_test_message`) |
+| `POST` | `/admin/execution-targets` | Global `admin` | Body `{name, baseUrl, apiKeySecretName, engineKind?: "n8n", clientId?, notes?}`. `422` if `baseUrl` isn't an absolute `http`/`https` URL or contains a user name, password, query or fragment (a trailing `/` is dropped), or if `apiKeySecretName` doesn't match `IMP_SECRET_[A-Z0-9_]+`. `clientId` (optional) restricts the target to that client's projects; `null` means every client. Audited |
+| `PATCH` | `/admin/execution-targets/:id` | Global `admin` | Same fields, all optional. `409` on an archived target. Audited |
+| `POST` | `/admin/execution-targets/:id/archive`, `/restore` | Global `admin` | Lifecycle. Links on an archived target stay but stop syncing. Audited |
+| `POST` | `/admin/execution-targets/:id/test` | Global `admin` | Check the URL and API key against the engine. Returns `{ok, message, target}`; the result is stored on the target (not audited) |
+
+**Links and observed runs:**
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/projects/:projectId/execution-targets` | Integration manager | Active targets this project may use (no client restriction, or the project's own client) |
+| `GET` | `/projects/:projectId/execution-targets/:targetId/workflows[?search&cursor]` | Integration manager | Workflows on that target, for picking one: `{items: [{id, name, active, updatedAtUTC, url}], nextCursor}`. `search` matches the exact workflow id or part of the name, reading up to 4 pages of 250 workflows; pass the returned `nextCursor` as `cursor` to search further |
+| `GET` | `/flows/:id/implementations` | Read | `{enabled, items}`: the flow's active links, one per environment, each with the workflow state (`workflow_name`, `workflow_active`, `workflow_updated_at_UTC`, `external_url`), the last observed run (`last_execution_*`, `last_execution_url`), `success_count_7d`, `error_count_7d`, the last sync result (`last_sync_at_UTC`, `last_sync_ok`, `last_sync_message`) and `observed_in` (`"n8n"`) |
+| `POST` | `/flows/:id/implementations` | Integration manager | Body `{environmentId, executionTargetId, externalWorkflowId}`. Checks the workflow exists in the engine (`422 workflow_not_found` if not), stores the link and syncs it once. Returns the link plus `sync` (see Refresh). `409` if the flow already has an active link in that environment, or the project or flow is archived. Allowed on locked and approved projects. Audited as `create` of `flow_implementation` |
+| `GET` | `/flow-implementations/:id/executions[?limit&offset]` | Read | Cached observed runs, newest first: `external_execution_id`, `status` (`success`, `error`, `running`, `waiting`, `canceled`, `unknown`), `mode`, `started_at_UTC`, `finished_at_UTC`, `error_summary`, `observed_at_UTC`, `url` |
+| `POST` | `/flow-implementations/:id/refresh` | Editor | Re-read the workflow and its runs from the engine now. Returns the link plus `sync: {ok, message, observed, verifiedWorkingAtUTC}`. A failed sync isn't an HTTP error: it returns `ok: false` and is stored in `last_sync_*`. `409` on an unlinked (archived) link or when the flow or its project is archived. Allowed on a locked project |
+| `POST` | `/flow-implementations/:id/archive` | Integration manager | Unlink. Nothing changes in the engine. Allowed on locked and approved projects. Audited as `archive` of `flow_implementation` |
+
+Engine calls made while serving a request (workflow list, link) return `502 engine_unavailable` with a safe message when n8n can't be reached, refuses the key or answers unexpectedly, or when the target's `IMP_SECRET_…` variable isn't set. Each call times out after `IMP_ADAPTER_TIMEOUT_MS` (default 10000), reads at most 5 MB and follows no redirects.
+
+**What a sync writes.** The workflow's name, active state and last change go onto the link; its new runs (100 per page, at most 5 pages, plus up to 10 cached runs still in progress) are stored in `execution_observation`, with the error message fetched for up to 5 new failed runs; only the newest 500 runs per link are kept. None of this is audited: it is the engine's data. When a newer successful run is observed, `flow.verified_working_at_UTC` is set to its finish time (with `verified_working_by` NULL), audited as an `update` of the flow. A background sync runs every `IMP_EXECUTION_SYNC_MINUTES` (default 15, `0` = off) while the adapter is on.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## API-only by design
 
 Almost every route has a screen in the web UI. These routes intentionally have none:
@@ -689,6 +726,27 @@ curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/mappings/$MID/prev
 ```sh
 curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/projects/$PID/completeness" \
   | jq '{status, counts, findings: [.findings[] | {rule, severity, entityRef}]}'
+```
+
+[↑ Back to TOC](#table-of-contents)
+
+### Link a flow to an n8n workflow
+
+Needs the execution adapter on, a target set up by an admin, and the integration manager role on the project.
+
+```sh
+# Targets this project may use
+curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/projects/$PID/execution-targets" | jq '.[] | {id, name}'
+
+# Find the workflow on target 1
+curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/projects/$PID/execution-targets/1/workflows?search=customer" \
+  | jq '.items[] | {id, name, active}'
+
+# Link it for environment 3 of flow 4
+curl -s -b cookies.txt -H 'Content-Type: application/json' \
+  -X POST "http://127.0.0.1:28601/api/v1/flows/4/implementations" \
+  -d '{"environmentId":3,"executionTargetId":1,"externalWorkflowId":"aB3dE5fG7hI9"}' \
+  | jq '{id, workflow_name, last_execution_status, sync}'
 ```
 
 [↑ Back to TOC](#table-of-contents)

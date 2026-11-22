@@ -9,7 +9,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-A standalone **integration design and documentation platform**: a team uses it to **define, document, validate and review many integration projects**. Each project is captured as data (systems, endpoints, connections, mappings, flows, RACI, firewall rules, credential locations, requirements, risks, …) through the UI or API — never through code. IMP does **not execute** integrations: there is no engine, worker, job queue, webhook receiver or run history. The design can be checked for completeness, exported (PDF, JSON, YAML) and handed to whatever runs the integration. n8n and Git are optional future adapters (see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md)).
+A standalone **integration design and documentation platform**: a team uses it to **define, document, validate and review many integration projects**. Each project is captured as data (systems, endpoints, connections, mappings, flows, RACI, firewall rules, credential locations, requirements, risks, …) through the UI or API — never through code. IMP does **not execute** integrations: there is no engine, worker, job queue, webhook receiver or run history. The design can be checked for completeness, exported (PDF, JSON, YAML) and handed to whatever runs the integration. An optional **n8n execution adapter** (off by default) links each flow, per environment, to the n8n workflow that implements it and shows the runs n8n reports; IMP only reads from n8n. A Git adapter is a planned later phase (see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md)).
 
 Detailed documentation lives in [`docs/`](docs/README.md).
 
@@ -29,6 +29,7 @@ Detailed documentation lives in [`docs/`](docs/README.md).
 - [How automated tests work](#how-automated-tests-work)
 - [How secrets work](#how-secrets-work)
 - [Multi-environment](#multi-environment)
+- [Execution adapter (n8n, optional)](#execution-adapter-n8n-optional)
 - [Where things live](#where-things-live)
 - [Common operations](#common-operations)
 - [Security & reliability changes (2026-11-21)](#security--reliability-changes-2026-11-21)
@@ -71,7 +72,7 @@ The units live in [`quadlet/`](quadlet/) and carry the label `io.imp.project=imp
 - **Auth:** local email + password (argon2id via `Bun.password`), HttpOnly session cookie `imp_session` (12 h), global roles `admin | editor | viewer`, client roles `client_admin | editor | viewer` and project roles `integration_manager | editor | viewer`, granted to users or groups; temporary passwords force a change at first sign-in
 - **Containers:** rootless Podman + systemd user services via Quadlet
 
-IMP only describes integrations; it never calls the systems it documents.
+IMP only describes integrations; it never calls the systems it documents. The only outbound calls are the optional execution adapter's read-only calls to the configured n8n targets.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -110,14 +111,14 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 
 | Script | Does |
 |---|---|
-| `install.sh [--no-build]` | Check prerequisites, build both images, install the Quadlet units (removing stale legacy MariaDB/stub units), `daemon-reload`. |
-| `build.sh [podman build args]` | Build `localhost/imp-dev:latest` and `localhost/imp-postgres:latest` and prune dangling labelled images. |
-| `start.sh` | `systemctl --user start` the pod and print the URLs. |
+| `install.sh [--no-build] [--with-n8n \| --without-n8n]` | Check prerequisites, build both images, install the Quadlet units (removing stale legacy MariaDB/stub units), `daemon-reload`. `--with-n8n` also installs the optional `imp-n8n` container (needs `.env.n8n`); `--without-n8n` removes its units and keeps its data; without either flag n8n is left as it is. |
+| `build.sh [--with-n8n] [podman build args]` | Build `localhost/imp-dev:latest` and `localhost/imp-postgres:latest` and prune dangling labelled images. `--with-n8n` also pulls the pinned n8n image. |
+| `start.sh` | `systemctl --user start` the pod (and `imp-n8n` when installed) and print the URLs. |
 | `stop.sh` | Stop the units (containers are removed; images and volumes are kept). |
 | `restart.sh [--build]` | Stop, then start; `--build` rebuilds the images first. |
-| `uninstall.sh [--purge] [--remove-quadlets]` | Remove containers, pod, images (base images unless still used), networks, secrets and files under `$HOME`, including legacy MariaDB/stub leftovers. Volumes (and the legacy `imp-mariadb-data`) and units are kept unless the flags are given. Ends with a leftover check and exits non-zero if anything remains. |
+| `uninstall.sh [--purge] [--remove-quadlets]` | Remove containers, pod, images (base images unless still used), networks, secrets and files under `$HOME`, including legacy MariaDB/stub leftovers. The optional `imp-n8n` container and n8n image are removed too. Volumes (and the legacy `imp-mariadb-data`), the n8n database and units are kept unless the flags are given (`--purge` also drops `imp-n8n-data` and the `n8n` database). Ends with a leftover check and exits non-zero if anything remains. |
 | `test.sh [bun test args]` | Run the test suite against the `imp_test` database with a second API on pod-internal port 28611. |
-| `logs.sh [unit\|all] [--no-follow] [journalctl args]` | `journalctl --user -o short-iso` for a unit (default `imp-dev`; also `imp-postgres`). |
+| `logs.sh [unit\|all] [--no-follow] [journalctl args]` | `journalctl --user -o short-iso` for a unit (default `imp-dev`; also `imp-postgres`, and `imp-n8n` when installed). |
 | `exec.sh [cmd]` | Run a command inside `imp-dev` (default `bash`), e.g. `./scripts/exec.sh bun run typecheck`. |
 | `migrate.sh` | Apply DB migrations (they also run automatically when `imp-dev` starts). |
 | `seed.sh` | Seed the ACME Sync sample project through the API. `--backfill` fills demo hostnames/IPs into ACME projects seeded before 0007. |
@@ -230,12 +231,13 @@ The suite has pure unit tests (mapping transforms, pagination, rendering) and in
 - **RACI:** a second Accountable on the same work item is rejected (409)
 - **audit:** every mutation has a paired `audit_entry` row
 - **genericness:** builds a brand-new project end-to-end through REST, **with zero project-specific code**
+- **execution adapter:** links, sync, access rules and the on/off switch against a mock n8n served by the test process (key passed as `IMP_SECRET_N8N_TEST`)
 
 [↑ Back to TOC](#table-of-contents)
 
 ## How secrets work
 
-The DB stores only **where** a secret lives, not the value. For each connection / endpoint, `credential_location.store_location` is something like `env:IMP_SYS_A_API_KEY` and `env_var_name = IMP_SYS_A_API_KEY`. Names must match `^IMP_SYS_[A-Z0-9_]+$`; the API rejects anything else with 422. IMP never reads or uses the value: the record documents where the owner of the integration keeps it, and no secret value is persisted or returned by any API response. IMP's own secrets (`POSTGRES_PASSWORD`, `IMP_DB_PASSWORD`, `IMP_SESSION_SECRET`, the bootstrap admin password) live in the repo-local `.env` (gitignored).
+The DB stores only **where** a secret lives, not the value. For each connection / endpoint, `credential_location.store_location` is something like `env:IMP_SYS_A_API_KEY` and `env_var_name = IMP_SYS_A_API_KEY`. Names must match `^IMP_SYS_[A-Z0-9_]+$`; the API rejects anything else with 422. IMP never reads or uses the value: the record documents where the owner of the integration keeps it, and no secret value is persisted or returned by any API response. IMP's own secrets (`POSTGRES_PASSWORD`, `IMP_DB_PASSWORD`, `IMP_SESSION_SECRET`, the bootstrap admin password) live in the repo-local `.env` (gitignored). The one value IMP does read is an n8n API key for the optional execution adapter: the target stores only its variable name (`^IMP_SECRET_[A-Z0-9_]+$`), the value lives in `.env`, and it is never stored or returned.
 
 To rotate an IMP secret: change the value in `.env` (or `.env.postgres`), then `./scripts/restart.sh` (a changed `IMP_DB_PASSWORD` also needs an `ALTER ROLE` or a fresh volume).
 
@@ -244,6 +246,22 @@ To rotate an IMP secret: change the value in `.env` (or `.env.postgres`), then `
 ## Multi-environment
 
 Each project has DEV / TEST / STG / PROD environments created with the project. Env-varying fields live in overlay tables (`connection_env_overlay`, `endpoint_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay`). Env-invariant fields (mapping rules, RACI, business rules) stay on the parent. The design is documented per environment; nothing is executed in any of them.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Execution adapter (n8n, optional)
+
+Off by default. A platform admin switches it on under **Admin › Settings** and adds **execution targets** (one n8n instance each, ideally one per environment) under **Admin › Execution targets**. A target stores the base URL and only the *name* of the env var with the n8n API key (`IMP_SECRET_…`, in `.env`). Integration managers then link a flow to an n8n workflow per environment on the flow's **Implementation** tab; everyone who can see the flow sees the last runs, marked "observed in n8n". IMP reads the workflows and runs (every `IMP_EXECUTION_SYNC_MINUTES`, default 15, or on **Refresh**) and never changes anything in n8n. A newer successful run updates the flow's `verified_working_at_UTC`.
+
+For dev and self-hosting, IMP can also run n8n in its own pod:
+
+```sh
+cp .env.n8n.example .env.n8n      # set N8N_ENCRYPTION_KEY (e.g. openssl rand -hex 32) and DB_POSTGRESDB_PASSWORD
+./scripts/install.sh --with-n8n
+./scripts/restart.sh
+```
+
+n8n (`docker.io/n8nio/n8n:2.46.5`) then runs as `imp-n8n` at <http://127.0.0.1:28604> (loopback only), with its own `n8n` database and role on `imp-postgres` and files in the `imp-n8n-data` volume. Keep `N8N_ENCRYPTION_KEY` stable and backed up. n8n is under the Sustainable Use License (fair-code); check it before shipping n8n to others. Details in the [operations guide](docs/operations.md#execution-adapter-n8n).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -300,7 +318,7 @@ More in the [operations guide](docs/operations.md).
 ## Design decisions
 
 - The Vite dev server and the API run in the single `imp-dev` container during development (one fewer hop for iteration). A production split means separate API and web units in the same pod (see the [operations guide](docs/operations.md#production-split)).
-- IMP is a design platform, not an executor. Running integrations is left to optional adapters (n8n, Git); see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
+- IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), and Git is a later phase; see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
 - The database is PostgreSQL 18 for everything. There is no data copy from older MariaDB installs: purge and re-seed.
 - The v1 secret handling is name-only: the DB records which environment variable documents a secret, never the value.
 - The outbox/broker, scheduler and reconciliation of the former engine were removed together with it.

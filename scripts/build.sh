@@ -5,13 +5,17 @@
 #   localhost/imp-dev:latest       from ./Containerfile
 #   localhost/imp-postgres:latest  from ./db/Containerfile (PostgreSQL 18 + init script)
 #
-# Usage: ./scripts/build.sh [extra podman build args...]
+# and, when the optional n8n is installed (or --with-n8n is given), pulls the
+# pinned third-party image docker.io/n8nio/n8n:<version> (see IMAGE_N8N).
+#
+# Usage: ./scripts/build.sh [--with-n8n] [extra podman build args...]
 #   e.g. ./scripts/build.sh --no-cache   (extra args apply to both builds)
 #
 # The dev image bakes in the repo source (COPY at build time, no bind mounts), so
 # rebuild after code changes and restart the pod: ./scripts/restart.sh --build
 #
 # Options:
+#   --with-n8n   Pull the n8n image even if n8n is not installed yet.
 #   -h, --help   Show this help.
 set -euo pipefail
 # shellcheck source=scripts/common.sh
@@ -19,6 +23,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 if wants_help "$@"; then print_help "$0"; exit 0; fi
 require_podman
+with_n8n=0
+n8n_installed && with_n8n=1
+args=()
+for a in "$@"; do
+  if [[ "$a" == "--with-n8n" ]]; then with_n8n=1; else args+=("$a"); fi
+done
+set -- "${args[@]}"
 
 log "building ${IMAGE_DEV} from ${CONTAINERFILE}"
 podman build \
@@ -41,3 +52,12 @@ podman build \
 # Drop dangling layers left by previous builds of this repo's images only.
 podman image prune -f --filter "label=${PROJECT_LABEL}" >/dev/null 2>&1 || true
 log "built ${IMAGE_DEV} and ${IMAGE_POSTGRES}"
+
+if (( with_n8n )); then
+  if podman image exists "${IMAGE_N8N}"; then
+    log "n8n image ${IMAGE_N8N} already present"
+  else
+    log "pulling ${IMAGE_N8N}"
+    podman pull "${IMAGE_N8N}"
+  fi
+fi

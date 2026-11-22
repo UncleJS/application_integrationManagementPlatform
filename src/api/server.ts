@@ -32,6 +32,8 @@ import { completenessRoutes } from "./routes/completeness.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { relationshipMapRoutes } from "./routes/relationship-map.ts";
 import { designExportRoutes } from "./routes/design-export.ts";
+import { executionRoutes } from "./routes/execution.ts";
+import { startBackgroundSync } from "../adapters/sync.ts";
 
 const PORT = Number(process.env.IMP_API_PORT ?? 28601);
 const IS_PROD = process.env.IMP_NODE_ENV === "production";
@@ -123,7 +125,7 @@ const baseApp = new Elysia({ systemRouter: false }) // Bun-native route params a
         { name: "field-rules" }, { name: "flows" }, { name: "firewall" }, { name: "sor" },
         { name: "credentials" }, { name: "path" }, { name: "requirements" }, { name: "environments" },
         { name: "completeness" }, { name: "audit" },
-        { name: "admin" }, { name: "groups" }, { name: "clients" }, { name: "roles" },
+        { name: "admin" }, { name: "groups" }, { name: "clients" }, { name: "roles" }, { name: "execution" },
       ],
     },
   }))
@@ -170,8 +172,13 @@ export const app = baseApp
       .use(completenessRoutes)
       .use(auditRoutes)
       .use(relationshipMapRoutes)
-      .use(designExportRoutes),
+      .use(designExportRoutes)
+      .use(executionRoutes),
   )
   .listen({ port: PORT, hostname: "0.0.0.0" });
 
 log.info("imp-api listening", { port: PORT, prod: IS_PROD });
+
+// Optional execution adapter: periodic observation of linked workflows. Does
+// nothing while the adapter is switched off in the platform settings.
+startBackgroundSync();

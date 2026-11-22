@@ -28,6 +28,7 @@ import { Users } from "./screens/admin/Users.tsx";
 import { Groups } from "./screens/admin/Groups.tsx";
 import { GroupCreate, GroupDetail } from "./screens/admin/GroupDetail.tsx";
 import { Settings as AdminSettings } from "./screens/admin/Settings.tsx";
+import { ExecutionTargets } from "./screens/admin/ExecutionTargets.tsx";
 import { People as AdminPeople, PersonCreate as AdminPersonCreate, PersonDetail as AdminPersonDetail } from "./screens/admin/People.tsx";
 import { ClientPersonCreate, ClientPersonDetail } from "./screens/ClientPeople.tsx";
 import { Home } from "./screens/Home.tsx";
@@ -62,6 +63,7 @@ createRoot(root).render(
             <Route path="people" element={<AdminPeople />} />
             <Route path="people/new" element={<AdminPersonCreate />} />
             <Route path="people/:personId" element={<AdminPersonDetail />} />
+            <Route path="execution-targets" element={<ExecutionTargets />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>
           <Route path="documents" element={<Navigate to="/documents/user-guide" replace />} />

@@ -2,7 +2,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](../package.json)
-[![Status](https://img.shields.io/badge/status-phase_0_done-green.svg)](#summary)
+[![Status](https://img.shields.io/badge/status-phase_1_done-green.svg)](#summary)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![n8n](https://img.shields.io/badge/n8n-optional-EA4B71?logo=n8n&logoColor=white)](https://n8n.io)
 [![Forgejo](https://img.shields.io/badge/Forgejo-optional-FB923C?logo=forgejo&logoColor=white)](https://forgejo.org)
@@ -10,9 +10,9 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 done (2026-11-22). Phases 1 to 4 are proposals, for decision |
+| **Status** | Phase 0 and Phase 1 done (2026-11-22). Phases 2 to 4 are proposals, for decision |
 | **Date** | 2026-11-22 |
-| **Scope** | Product direction, architecture, database, adapters, phasing. Phase 0 is implemented; the adapters (Phases 1 to 4) are not. |
+| **Scope** | Product direction, architecture, database, adapters, phasing. Phase 0 and Phase 1 (execution adapter, link and observe) are implemented; Phases 2 to 4 are not. |
 
 ## Table of Contents
 
@@ -60,7 +60,7 @@ IMP does **not** execute integrations. Execution belongs to integration engines 
    - an **execution adapter**, with **n8n** as the first engine: link documented flows to the workflows that implement them, and show their observed run status;
    - a **Git target**, with **Forgejo** as the self-hosted reference (GitHub and GitLab also work): keep released design versions and exported workflows in Git, with review before deployment.
 
-Phase 0 is done. The decision asked of readers: agree on the principles, then decide which optional phases to fund and in what order.
+Phase 0 and Phase 1 are done. The decision asked of readers: agree on the principles, then decide which of the remaining optional phases (2 to 4) to fund and in what order.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -182,12 +182,12 @@ An engine-neutral interface. n8n is the first implementation; others (Azure Logi
 | `testConnection()` | 1 | Check URL and API key of an engine instance |
 | `listWorkflows()` | 1 | Pick the workflow that implements a flow |
 | `getWorkflow(id)` | 1 | Name, active state, URL, last updated |
-| `listExecutions(id, since)` | 1 | Observed runs: status, start/end, error summary |
+| `listExecutions(id, since)` | 1 | Observed runs: status, start/end, error summary (shipped as `listExecutions(id, { limit })` plus `executionError(executionId)` for the error message of one failed run) |
 | `exportWorkflow(id)` | 2 | Workflow definition without secrets, for Git |
 | `describeForDrift(id)` | 3 | Normalised facts: triggers, hosts called, credentials referenced |
 | `createDraft(spec)` | 4 | Create an inactive workflow skeleton |
 
-The n8n implementation uses n8n's public REST API (`/api/v1/workflows`, `/api/v1/executions`, `/api/v1/credentials`) with an API key per instance.
+The n8n implementation uses n8n's public REST API (`/api/v1/workflows`, `/api/v1/executions`, `/api/v1/credentials`) with an API key per instance. Since Phase 1 the interface lives in `src/adapters/types.ts` and `src/adapters/execution.ts`, the n8n implementation in `src/adapters/n8n.ts`. Every call has a timeout (`IMP_ADAPTER_TIMEOUT_MS`, default 10000), a 5 MB response cap and follows no redirects.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -203,7 +203,7 @@ The n8n implementation uses n8n's public REST API (`/api/v1/workflows`, `/api/v1
 | Enum lookups | Code or Switch node | OK |
 | Error-handling policy | Node retry settings + an Error Trigger workflow | Partial: n8n has no built-in dead-letter queue |
 | Credential location | n8n credential, referenced by name or ID | Good |
-| Environment | One n8n instance per environment (built-in environments are an Enterprise feature) | Decision needed |
+| Environment | One n8n instance per environment (built-in environments are an Enterprise feature) | Decided in Phase 1: one instance (execution target) per environment |
 | RACI, firewall rules, people, approvals, audit | None | IMP-only. This is IMP's value. |
 
 [↑ Back to TOC](#table-of-contents)
@@ -211,7 +211,7 @@ The n8n implementation uses n8n's public REST API (`/api/v1/workflows`, `/api/v1
 ### What IMP reads back
 
 - Per linked flow and environment: workflow active or not, last execution, status, error count over a period, link to the execution in n8n.
-- A successful observed execution can fill `flow.verified_working_at_UTC` (the column exists; nothing writes it today).
+- A successful observed execution fills `flow.verified_working_at_UTC` (since Phase 1: the finish time of the newest successful observed run across the flow's active links, audited as a flow update with `verified_working_by` NULL).
 - Observations are cached in IMP, because n8n prunes execution data. The UI labels them "observed in n8n".
 
 [↑ Back to TOC](#table-of-contents)
@@ -273,12 +273,15 @@ sequenceDiagram
 
 ## Proposed adapter data model
 
-New tables only; the core design tables do not change. Names are a starting point.
+New tables only; the core design tables do not change. The execution tables below are as built in Phase 1 (`src/db/migrations/0002_execution_adapter.sql`; full columns in [`data-model.md`](./data-model.md)). The Git tables are still a proposal and their names are a starting point.
+
+As built, an execution target is not tied to an environment: the environment is chosen per link (`flow_implementation.environment_id`), so one target per environment is a convention, not a constraint. A target may be restricted to one client.
 
 ```mermaid
 erDiagram
-  environment ||--o{ execution_target : "runs on"
+  client |o--o{ execution_target : "may restrict"
   execution_target ||--o{ flow_implementation : hosts
+  environment ||--o{ flow_implementation : "linked in"
   flow ||--o{ flow_implementation : "implemented by"
   flow_implementation ||--o{ execution_observation : observed
   client ||--o{ git_target : "versioned in"
@@ -286,25 +289,26 @@ erDiagram
   git_target ||--o{ design_release : stores
 
   execution_target {
-    bigint id
-    text engine_kind "n8n, …"
-    text base_url
-    text api_key_secret_name "secret name, never the value"
-    bigint environment_id
+    integer id
+    text engine_kind "n8n"
+    varchar base_url
+    varchar api_key_secret_name "IMP_SECRET_..., never the value"
+    integer client_id "NULL = every client"
   }
   flow_implementation {
-    bigint flow_id
-    bigint execution_target_id
-    text external_workflow_id
-    text external_url
-    timestamp linked_UTC
+    integer flow_id
+    integer environment_id
+    integer execution_target_id
+    varchar external_workflow_id
+    varchar external_url
+    timestamptz linked_UTC
   }
   execution_observation {
-    text external_execution_id
-    text status
-    timestamp started_UTC
-    timestamp finished_UTC
-    text error_summary
+    varchar external_execution_id
+    varchar status
+    timestamptz started_at_UTC
+    timestamptz finished_at_UTC
+    varchar error_summary
   }
   git_target {
     text remote_url
@@ -383,7 +387,7 @@ Around 30 source and SQL files contained MariaDB-specific SQL. Effort: large.
 
 ## Phases
 
-Phase 0 is required. Everything after it is optional. Git phases do not need n8n, and Phase 1 does not need Git.
+Phase 0 is required. Everything after it is optional. Git phases do not need n8n, and Phase 1 does not need Git. Phases 0 and 1 are done.
 
 ```mermaid
 flowchart LR
@@ -402,7 +406,7 @@ flowchart LR
 | Phase | Needs | Value | Effort |
 |---|---|---|---|
 | 0 Standalone IMP | — | Clear product, smaller attack surface, PostgreSQL base | L |
-| 1 Link and observe | n8n | Design linked to implementation, real run evidence | S–M |
+| 1 Link and observe (done) | n8n | Design linked to implementation, real run evidence | S–M |
 | 2 Version and snapshot | Git | Released, reviewable design history | M |
 | 3 Drift check | n8n + Git | Docs and implementation stay honest | M |
 | 4 Generate and deploy | n8n + Git | Faster delivery with review gates | L |
@@ -439,7 +443,26 @@ flowchart LR
 - Fill `verified_working_at_UTC` from a successful observed execution.
 - Optional bundled `imp-n8n` container on the shared PostgreSQL for dev and self-hosting.
 
-**Exit criteria:** with n8n disabled, nothing changes for users; with it enabled, a linked flow shows its last observed run.
+**Status: done, 2026-11-22.**
+
+**What shipped:**
+
+- **Switch.** Platform setting `executionAdapterEnabled` (Admin › Settings, `PATCH /api/v1/settings`), off by default. While off nothing visible changes: the project and flow adapter routes answer `409 execution_adapter_disabled` and `GET /flows/:id/implementations` returns `{ "enabled": false, "items": [] }`. Platform admins may prepare execution targets while it is off.
+- **Execution targets** (Admin › **Execution targets**, platform admin): name, engine `n8n`, base URL (http or https, no credentials, query or fragment), the *name* of the API key secret (`IMP_SECRET_[A-Z0-9_]+`), an optional client restriction, notes, and **Test connection**. Archive and restore; create, update, archive and restore are audited.
+- **Flow implementation links.** At most one active link per flow and environment. Linking and unlinking need the integration manager role and are allowed on locked and approved projects (not on archived ones), because a link is implementation metadata, not design. Refresh needs editor or higher; reading needs viewer. Link and unlink are audited.
+- **Observed runs.** Each sync reads the workflow state and its new runs (100 per page, at most 5 pages, plus up to 10 cached runs still in progress), fetches the error message for up to 5 new failed runs, and keeps the newest 500 runs per link in `execution_observation` (a cache, not audited). A successful run sets `flow.verified_working_at_UTC`.
+- **Background sync** every `IMP_EXECUTION_SYNC_MINUTES` (default 15, `0` = off), skipped while the adapter is off.
+- **UI.** Flow › **Implementation** tab (only when the adapter is on): per environment the workflow, its active state, the last observed run (local time `yyyy-MM-dd HH:mm:ss`), 7-day success and failure counts, **Open in n8n**, **Show runs**, **Refresh**, **Unlink**, and a **Link a workflow** form with workflow search. Runs are labelled "observed in n8n".
+- **Bundled n8n.** Optional `imp-n8n` container (`docker.io/n8nio/n8n:2.46.5`) in `imp-pod`, installed with `./scripts/install.sh --with-n8n`, removed with `--without-n8n`; own `n8n` database and role on `imp-postgres`; UI and API on `127.0.0.1:28604` only. See [`operations.md`](./operations.md).
+
+**Decisions taken:**
+
+- **One n8n instance per environment** is the assumed setup (answers open question 1). n8n's built-in environments are an Enterprise feature and are not used.
+- **Community edition** is the baseline (answers open question 6): Phase 1 only uses the public REST API with an API key.
+- **Secrets by environment variable name.** IMP stores only the name of an `IMP_SECRET_…` variable in the app's `.env`; the API key value never reaches the database, the API or the UI.
+- **Targets are not bound to an environment** in the schema; the environment is chosen per link.
+
+**Exit criteria (met):** with the adapter off, nothing changes for users; with it on, a linked flow shows its last observed run.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -496,7 +519,7 @@ All of this was done in Phase 0 (2026-11-22).
 ## Security
 
 - IMP stores no integration secrets. n8n and Git tokens live in the `.env` file, referenced by name.
-- An n8n API key can create workflows that run code: restrict who may configure execution targets (platform admin) and who may link or deploy (integration manager), and audit every adapter action.
+- An n8n API key can create workflows that run code: restrict who may configure execution targets (platform admin) and who may link or deploy (integration manager), and audit every adapter action. Phase 1 does this: targets are platform-admin only, links need the integration manager role, and target and link changes are audited (cached observations are not).
 - Deployment beyond DEV requires an approved or locked project.
 - Removing the engine removes IMP's outbound calls to customer systems, the inbound webhook endpoint and the SSRF surface around `safeFetch`.
 - Adapter calls go only to configured n8n and Git URLs.
@@ -520,9 +543,9 @@ IMP talking to a customer's own n8n over its API carries little risk. **Shipping
 ## Operations
 
 - **Production:** IMP connects to customer-owned n8n and Git hosts. The bundled containers are a convenience, not a requirement.
-- **Dev and self-hosted:** optional `imp-n8n` and `imp-forgejo` Quadlet units in `imp-pod`, enabled with flags on `scripts/install.sh` (e.g. `--with-n8n`, `--with-forgejo`). `uninstall.sh` removes them and their databases' data only with `--purge`.
+- **Dev and self-hosted:** optional `imp-n8n` and `imp-forgejo` Quadlet units in `imp-pod`, enabled with flags on `scripts/install.sh` (e.g. `--with-n8n`, `--with-forgejo`). `uninstall.sh` removes them and their databases' data only with `--purge`. `imp-n8n` and `--with-n8n` / `--without-n8n` exist since Phase 1 (see [`operations.md`](./operations.md)); `imp-forgejo` does not exist yet.
 - **Pinning:** pin the PostgreSQL major, an n8n version and a Forgejo LTS release. n8n node `typeVersion`s change between releases, which affects drift checks and generated workflows.
-- **n8n encryption key:** `N8N_ENCRYPTION_KEY` must be a stable value in the `.env` file; losing it makes stored n8n credentials unreadable.
+- **n8n encryption key:** `N8N_ENCRYPTION_KEY` must be a stable value in the n8n env file (`.env.n8n`, separate from the app's `.env`); losing it makes stored n8n credentials unreadable.
 - **Forgejo Actions** needs a separate runner (`forgejo-runner`) able to run jobs in containers; it is only needed for Phase 3 CI and Phase 4 deploys.
 - **Backup:** one `pg_dump` per database; Forgejo repositories also live in its data volume.
 
@@ -530,12 +553,12 @@ IMP talking to a customer's own n8n over its API carries little risk. **Shipping
 
 ## Open questions
 
-1. Environments in n8n: one instance per environment, or one instance with Enterprise environments?
+1. ~~Environments in n8n: one instance per environment, or one instance with Enterprise environments?~~ **Answered in Phase 1: one instance per environment.**
 2. Design release format: YAML or JSON, and how stable must it be for diffs?
 3. Who may create releases and trigger deployments: integration manager only, or also designers?
 4. Git repository granularity: one per client (proposed) or one per project?
 5. ~~Data migration: is an export/import from existing MariaDB installs needed, or can installs start fresh?~~ **Answered: start fresh.** There is no MariaDB to PostgreSQL data copy. Existing installs run `uninstall.sh --purge` and re-seed.
-6. Which n8n edition is the baseline: Community or Enterprise?
+6. ~~Which n8n edition is the baseline: Community or Enterprise?~~ **Answered in Phase 1: Community.**
 
 [↑ Back to TOC](#table-of-contents)
 

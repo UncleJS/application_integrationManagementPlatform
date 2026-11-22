@@ -9,7 +9,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-This document is for the person running IMP — bringing the pod up, tailing logs, rotating secrets, backing up the PostgreSQL database, and planning a production split. IMP is a design and documentation platform: it runs no integrations, so there is no worker, queue or scheduler to operate. Every command here is a `./scripts/*.sh` lifecycle script, a `podman` command or a `systemctl --user` command; the real work always happens inside containers.
+This document is for the person running IMP — bringing the pod up, tailing logs, rotating secrets, backing up the PostgreSQL database, and planning a production split. IMP is a design and documentation platform: it runs no integrations, so there is no worker, queue or scheduler to operate. The only background job is the optional execution adapter's periodic read of linked n8n workflows (see [Execution adapter (n8n)](#execution-adapter-n8n)). Every command here is a `./scripts/*.sh` lifecycle script, a `podman` command or a `systemctl --user` command; the real work always happens inside containers.
 
 Operating rule: **local-only**. No public tunnels, no hosted deploys, and no image pushes off this box unless the owner explicitly asks for one at that moment.
 
@@ -37,6 +37,11 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
   - [Rotating a secret](#rotating-a-secret)
   - [Production hardening](#production-hardening)
 - [Bootstrap admin](#bootstrap-admin)
+- [Execution adapter (n8n)](#execution-adapter-n8n)
+  - [Switching it on](#switching-it-on)
+  - [Execution targets and API keys](#execution-targets-and-api-keys)
+  - [Background sync and limits](#background-sync-and-limits)
+  - [Bundled n8n container (optional)](#bundled-n8n-container-optional)
 - [Backups](#backups)
   - [Logical backup (preferred)](#logical-backup-preferred)
   - [Volume snapshot (fast, version-locked)](#volume-snapshot-fast-version-locked)
@@ -98,13 +103,13 @@ To follow the logs while you work, use `./scripts/logs.sh`. To restart after cha
 
 ## Lifecycle scripts reference
 
-All scripts live in `scripts/`, work from any directory (they `cd` to the repo root), support `-h`/`--help`, and are idempotent. Shared names live in `scripts/common.sh`: pod `imp-pod` (unit `imp-pod-pod.service`), containers `imp-postgres` and `imp-dev`, images `localhost/imp-dev:latest` and `localhost/imp-postgres:latest`, volumes `imp-postgres-data` and `imp-workspace`, ports 28600 (web) and 28601 (API), test API port 28611. Everything carries the label `io.imp.project=imp`. Script log lines use `yyyy-MM-dd HH:mm:ss` in UTC. `common.sh` also lists the legacy names (`imp-mariadb`, `imp-stub-crm`, `imp-stub-billing`, volume `imp-mariadb-data`) so `install.sh` and `uninstall.sh` can clean up older installs.
+All scripts live in `scripts/`, work from any directory (they `cd` to the repo root), support `-h`/`--help`, and are idempotent. Shared names live in `scripts/common.sh`: pod `imp-pod` (unit `imp-pod-pod.service`), containers `imp-postgres` and `imp-dev`, images `localhost/imp-dev:latest` and `localhost/imp-postgres:latest`, volumes `imp-postgres-data` and `imp-workspace`, ports 28600 (web) and 28601 (API), test API port 28611. The optional bundled n8n adds container `imp-n8n` (image `docker.io/n8nio/n8n:2.46.5`, read from `quadlet/imp-n8n.container`), volume `imp-n8n-data` and port 28604 on loopback. Everything carries the label `io.imp.project=imp`. Script log lines use `yyyy-MM-dd HH:mm:ss` in UTC. `common.sh` also lists the legacy names (`imp-mariadb`, `imp-stub-crm`, `imp-stub-billing`, volume `imp-mariadb-data`) so `install.sh` and `uninstall.sh` can clean up older installs.
 
 [↑ Back to TOC](#table-of-contents)
 
 ### install.sh
 
-`./scripts/install.sh [--no-build]`
+`./scripts/install.sh [--no-build] [--with-n8n | --without-n8n]`
 
 1. Checks prerequisites: `podman` present and rootless, a working `systemctl --user` session, the repo-local `.env` and `.env.postgres` present (create them from the `.example` files), each holding only its own container's secrets, the same `IMP_DB_NAME`/`IMP_DB_USER`/`IMP_DB_PASSWORD` in both (compared, never printed), and no stale `~/.config/containers/systemd/imp.env`.
 2. Builds both images via `build.sh` (skip with `--no-build`); the PostgreSQL base image `docker.io/library/postgres:18.7` is pulled by that build.
@@ -112,17 +117,25 @@ All scripts live in `scripts/`, work from any directory (they `cd` to the repo r
 
 It does not start anything; run `./scripts/start.sh` next.
 
+The n8n flags (see [Bundled n8n container (optional)](#bundled-n8n-container-optional)):
+
+- `--with-n8n` also installs the optional bundled n8n: `imp-n8n.container`, `imp-n8n-data.volume` and the pod drop-in `imp-pod.pod.d/50-imp-n8n.conf`, which publishes `127.0.0.1:28604`. It needs `.env.n8n` (`cp .env.n8n.example .env.n8n`) and pulls the n8n image unless `--no-build` is given.
+- `--without-n8n` stops `imp-n8n` and removes its units. Its data (the `imp-n8n-data` volume and the `n8n` database) is kept.
+- Without either flag, an installed n8n stays installed (its units are refreshed) and a host without it stays without it.
+
+Turning n8n on or off changes the pod's published ports, which only takes effect when the pod is recreated: run `./scripts/restart.sh` afterwards.
+
 [↑ Back to TOC](#table-of-contents)
 
 ### build.sh
 
-`./scripts/build.sh [podman build args]` builds `localhost/imp-dev:latest` from the `Containerfile` and `localhost/imp-postgres:latest` from `db/Containerfile` (the official `postgres:18.7` image plus the first-init script `db/initdb/10-imp-role.sh`), and prunes dangling images carrying the project label. Extra arguments apply to both builds. The image is based on a pinned UBI 10.3 minimal image, installs Bun 1.4.4 from the release zip (verified against `SHASUMS256`), runs as user `bun` (uid 10001), installs dependencies with `bun install --frozen-lockfile`, then copies `tsconfig*`, `scripts/`, `tests/` and `src/`. Docs are not copied into the image.
+`./scripts/build.sh [--with-n8n] [podman build args]` builds `localhost/imp-dev:latest` from the `Containerfile` and `localhost/imp-postgres:latest` from `db/Containerfile` (the official `postgres:18.7` image plus the first-init script `db/initdb/10-imp-role.sh`), and prunes dangling images carrying the project label. Extra arguments apply to both builds. The image is based on a pinned UBI 10.3 minimal image, installs Bun 1.4.4 from the release zip (verified against `SHASUMS256`), runs as user `bun` (uid 10001), installs dependencies with `bun install --frozen-lockfile`, then copies `tsconfig*`, `scripts/`, `tests/` and `src/`. Docs are not copied into the image. When the optional n8n is installed, or with `--with-n8n`, it also pulls the pinned `docker.io/n8nio/n8n:2.46.5` image (nothing is built for n8n).
 
 [↑ Back to TOC](#table-of-contents)
 
 ### start.sh, stop.sh, restart.sh
 
-- `./scripts/start.sh` — `systemctl --user start` for the pod, `imp-postgres` and `imp-dev`, then prints the URLs.
+- `./scripts/start.sh` — `systemctl --user start` for the pod, `imp-postgres` and `imp-dev`, and `imp-n8n` when it is installed, then prints the URLs. It warns when n8n was enabled after the pod started and the pod does not publish 28604 yet (run `restart.sh`).
 - `./scripts/stop.sh` — stops the units. Quadlet removes the containers; images and named volumes are kept, so `start.sh` brings everything back with the same data.
 - `./scripts/restart.sh [--build]` — `stop.sh` then `start.sh`; `--build` rebuilds the images first.
 
@@ -130,6 +143,8 @@ After start, the pod publishes only:
 
 - `127.0.0.1:28601` — API (loopback only)
 - `0.0.0.0:28600` — Vite dev server (web UI), reachable from the network; it proxies `/api` and `/docs` to the API. List each address in `IMP_CORS_ORIGINS`
+
+- `127.0.0.1:28604` — n8n editor and public API, only when the optional n8n is installed (loopback only)
 
 PostgreSQL (5432) is never published; it is reachable only inside the pod, where the app connects on `127.0.0.1:5432`.
 
@@ -197,10 +212,10 @@ Runs `scripts/seed-acme.ts` inside `imp-dev`. It logs in as the bootstrap admin 
 
 `./scripts/uninstall.sh [--purge] [--remove-quadlets]`
 
-By default it stops the services, runs `systemctl --user reset-failed` for them, and removes the containers, the pod, the repo's images (and dangling layers and build cache), the pulled base images (PostgreSQL, UBI) unless another container still uses them, networks and secrets created by the repo, and any files the scripts wrote under `$HOME`. It also removes leftovers of older versions (the MariaDB and CRM/Billing stub units, containers and images). It keeps the volumes and the Quadlet units and says so.
+By default it stops the services, runs `systemctl --user reset-failed` for them, and removes the containers, the pod, the repo's images (and dangling layers and build cache), the pulled base images (PostgreSQL, UBI) unless another container still uses them, networks and secrets created by the repo, and any files the scripts wrote under `$HOME`. It also removes leftovers of older versions (the MariaDB and CRM/Billing stub units, containers and images). It keeps the volumes and the Quadlet units and says so. When the optional n8n is installed, the `imp-n8n` container and the n8n image (unless another container uses it) are removed too; its data is kept.
 
-- `--purge` also removes the volumes `imp-postgres-data` and `imp-workspace`, and the legacy `imp-mariadb-data` volume if it exists. **This drops the database.**
-- `--remove-quadlets` also removes the units from `~/.config/containers/systemd/` and runs `daemon-reload`.
+- `--purge` also removes the volumes `imp-postgres-data` and `imp-workspace`, the optional `imp-n8n-data`, and the legacy `imp-mariadb-data` volume if it exists. **This drops the database**, including the `n8n` database, which lives in `imp-postgres-data`.
+- `--remove-quadlets` also removes the units from `~/.config/containers/systemd/` (the n8n units and the `imp-pod.pod.d/` drop-in included) and runs `daemon-reload`.
 
 At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network ls`, `secret ls` and the unit directory for anything left with the repo's names, reports what it found, and exits non-zero if something remains. `--purge --remove-quadlets` leaves the host as if IMP had never been installed (apart from the checkout).
 
@@ -236,6 +251,9 @@ imp-postgres.container       # localhost/imp-postgres:latest (PostgreSQL 18), ti
 imp-dev.container            # localhost/imp-dev:latest; api + web + migrate + bootstrap
 imp-workspace.volume         # mounted at /workspace-state in imp-dev
 imp-postgres-data.volume     # mounted at /var/lib/postgresql in imp-postgres
+imp-n8n.container            # optional (install.sh --with-n8n): docker.io/n8nio/n8n:2.46.5, UTC, health check
+imp-n8n-data.volume          # optional: mounted at /home/node/.n8n in imp-n8n
+imp-pod.pod.d/50-imp-n8n.conf  # optional pod drop-in: publishes 127.0.0.1:28604 (n8n)
 ```
 
 ```mermaid
@@ -243,10 +261,14 @@ flowchart TB
   subgraph pod["imp-pod (0.0.0.0:28600 web, 127.0.0.1:28601 API)"]
     dev["imp-dev :28600 web, :28601 API"]
     db[("imp-postgres :5432 (pod-internal)")]
+    n8n["imp-n8n :28604 (optional, 127.0.0.1 only)"]
   end
   dev -->|"127.0.0.1:5432"| db
+  n8n -->|"127.0.0.1:5432, database n8n"| db
+  dev -.->|"execution adapter, 127.0.0.1:28604"| n8n
   db --- vol1[["imp-postgres-data"]]
   dev --- vol2[["imp-workspace"]]
+  n8n --- vol3[["imp-n8n-data"]]
 ```
 
 `./scripts/install.sh` renders them into `~/.config/containers/systemd/`, substituting `@REPO_DIR@`, and runs `systemctl --user daemon-reload`. After editing a unit, re-run `./scripts/install.sh --no-build` and then `./scripts/restart.sh`.
@@ -268,16 +290,19 @@ The DB stores **where** a secret lives, not the value:
 
 IMP only documents where a secret lives; it never reads, stores or returns the value.
 
+The optional execution adapter follows the same idea for the one secret IMP does use, the n8n API key: an execution target stores only the variable name (`api_key_secret_name`, matching `^IMP_SECRET_[A-Z0-9_]+$`), and the value lives in `.env`. IMP reads it from its environment when it calls n8n and never stores or returns it (see [Execution targets and API keys](#execution-targets-and-api-keys)).
+
 [↑ Back to TOC](#table-of-contents)
 
 ### Where the values live
 
-In two repo-local env files in the working copy, both gitignored, so each container gets only its own secrets:
+In repo-local env files in the working copy, all gitignored, so each container gets only its own secrets:
 
 | File | Read by | Template |
 |---|---|---|
 | `.env` | `imp-dev` (`EnvironmentFile=@REPO_DIR@/.env`) | `.env.example` |
 | `.env.postgres` | `imp-postgres` (`EnvironmentFile=@REPO_DIR@/.env.postgres`) | `.env.postgres.example` |
+| `.env.n8n` | optional `imp-n8n` only (`EnvironmentFile=@REPO_DIR@/.env.n8n`); its start step hands the `DB_POSTGRESDB_*` values to `imp-postgres` to create or update the n8n role | `.env.n8n.example` |
 
 The app never sees `POSTGRES_PASSWORD`, and the database container never sees the session secret or the bootstrap admin password. `install.sh` and `start.sh` enforce this. The important groups:
 
@@ -288,6 +313,8 @@ The app never sees `POSTGRES_PASSWORD`, and the database container never sees th
 | App | `IMP_API_PORT`, `IMP_WEB_PORT`, `IMP_SESSION_SECRET`, `IMP_LOG_LEVEL`, `IMP_NODE_ENV`, `IMP_PUBLIC_API_BASE_URL`, `IMP_CORS_ORIGINS=http://localhost:28600` |
 | Security | `IMP_LOGIN_MAX_ATTEMPTS=10` (failures per IP + email per 15 minutes) |
 | Bootstrap admin | `IMP_BOOTSTRAP_ADMIN_EMAIL=admin@example.com`, `IMP_BOOTSTRAP_ADMIN_PASSWORD` (at least 12 characters) |
+| Execution adapter (app, `.env`, optional) | `IMP_SECRET_<NAME>` (one per execution target, e.g. `IMP_SECRET_N8N_DEV`: the n8n API key), `IMP_EXECUTION_SYNC_MINUTES=15` (`0` = no background sync), `IMP_ADAPTER_TIMEOUT_MS=10000` |
+| n8n container (`.env.n8n`, optional) | `N8N_ENCRYPTION_KEY` (32+ random characters, keep it stable), `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_PASSWORD`. Must differ from `IMP_DB_NAME` / `IMP_DB_USER` |
 
 Replace every `change-me…` placeholder before real use. The database connection has no fallbacks: a missing `IMP_DB_*` variable stops the process at startup.
 
@@ -300,13 +327,16 @@ Replace every `change-me…` placeholder before real use. The database connectio
 
 The `credential_location` rows are unchanged. To rotate the *name* of the env var (rare), edit the `credential_location` row in the UI or via REST and add the new variable to `.env`.
 
+To rotate an n8n API key, create a new key in n8n, put it in the same `IMP_SECRET_…` variable in `.env`, run `./scripts/restart.sh`, press **Test connection** on the target, then delete the old key in n8n. The n8n role password (`DB_POSTGRESDB_PASSWORD` in `.env.n8n`) is re-applied on every `imp-n8n` start, so a restart is enough. Never rotate `N8N_ENCRYPTION_KEY`.
+
 [↑ Back to TOC](#table-of-contents)
 
 ### Production hardening
 
 - Set `IMP_NODE_ENV=production`: the session cookie becomes `Secure`, and `/docs` and `/openapi.json` return 404.
 - Set `IMP_CORS_ORIGINS` to every real web origin (the web port is published on all interfaces); unsafe requests from other origins get 403 `origin_not_allowed`.
-- IMP makes no outbound calls to the systems it documents, so it needs no outbound allow-list.
+- IMP makes no outbound calls to the systems it documents. The only outbound calls are the optional execution adapter's, and only to the base URLs of configured execution targets (n8n's `/api/v1`), with a timeout, a 5 MB response cap and no redirects followed. If you restrict egress, allow just those hosts.
+- Put a production n8n behind https and set its `N8N_SECURE_COOKIE=true`; the bundled unit uses plain http on loopback for dev only.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -327,9 +357,71 @@ The seed script logs in with the same two variables.
 
 [↑ Back to TOC](#table-of-contents)
 
+## Execution adapter (n8n)
+
+Phase 1 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-1-link-and-observe): an optional link from each flow to the n8n workflow that implements it, per environment, with the runs n8n reports shown as "observed in n8n". IMP never runs, schedules or changes anything in n8n; it only reads. It works with any reachable n8n (Community edition is enough, the public API must be on), with or without the bundled container below. Plan one n8n instance per environment.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Switching it on
+
+1. A platform admin opens **Admin › Settings** and presses **Switch on** under **Execution adapter (n8n)** (or `PATCH /api/v1/settings` with `{"executionAdapterEnabled": true}`). It is off by default; the change is audited.
+2. While it is off, users see nothing new, the flow adapter routes answer `409 execution_adapter_disabled` and the background sync does nothing. Links and cached runs are kept and reappear when it is switched on again.
+3. Admins may add execution targets under **Admin › Execution targets** before switching it on.
+
+The tables come from migration `0002_execution_adapter.sql`, applied like every other migration on start.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Execution targets and API keys
+
+An execution target is one n8n instance. For each one:
+
+1. In n8n, create an API key (**Settings → n8n API**).
+2. Put it in the app's `.env` under a name that starts with `IMP_SECRET_` and uses only `A–Z`, `0–9` and `_`, for example:
+
+   ```sh
+   IMP_SECRET_N8N_DEV=<the n8n API key>
+   ```
+
+3. Apply it with `./scripts/restart.sh` (the app reads `.env` only on start).
+4. In **Admin › Execution targets**, press **New target**: a name, the base URL (`http` or `https`, without `/api`, user name, query or fragment), the variable name (`IMP_SECRET_N8N_DEV`) and optionally a client to restrict it to. **Test connection** checks the URL and the key; the target shows **key set** once the variable is present.
+
+The database holds only the variable name; the key value never reaches the database, the API, the UI or the audit log. Treat an n8n API key as powerful: it can create workflows that run code, which is why only platform admins manage targets and only integration managers link workflows.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Background sync and limits
+
+| Variable (`.env`) | Default | Effect |
+|---|---|---|
+| `IMP_EXECUTION_SYNC_MINUTES` | `15` | Minutes between background syncs of every active link on an active target. `0` turns the background sync off; **Refresh** on a flow still works. The sync is skipped while the adapter is switched off |
+| `IMP_ADAPTER_TIMEOUT_MS` | `10000` | Timeout of each call to n8n. An invalid or non-positive value falls back to `10000` |
+
+Per sync and link, IMP reads the workflow (name, active state, last change) and its runs newest first, 100 per page, until it reaches runs it already has (at most 5 pages). It re-reads up to 10 cached runs that are still running or waiting but have dropped out of that window, fetches the error message of up to 5 new failed runs, and keeps the newest 500 runs per link in `execution_observation`. Responses over 5 MB are refused and redirects are not followed. Cached runs are not audited; a newer successful run updates `flow.verified_working_at_UTC`, which is. Links of archived flows or projects, of archived targets, and of targets since restricted to another client are not synced. Failures are recorded on the link (`last_sync_ok`, `last_sync_message`; the message never names the secret variable, which only admins see under **Test connection**) and logged as `execution sync failed`; follow them with `./scripts/logs.sh`.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Bundled n8n container (optional)
+
+For dev and self-hosting, IMP can run its own n8n in the pod. Production usually points at a customer-owned n8n instead.
+
+- **Enable:** `cp .env.n8n.example .env.n8n` and set `N8N_ENCRYPTION_KEY` to a stable random value of at least 32 characters (for example `openssl rand -hex 32`) and `DB_POSTGRESDB_PASSWORD`. Then run `./scripts/install.sh --with-n8n` and `./scripts/restart.sh`. n8n runs as `imp-n8n` in `imp-pod`, pinned to `docker.io/n8nio/n8n:2.46.5`.
+- **UI and public API:** `http://127.0.0.1:28604`, loopback only, published by the pod drop-in `quadlet/imp-pod.pod.d/50-imp-n8n.conf`. Create the owner account on the first visit, then an API key under **Settings → n8n API**. Put it in `.env` as, for example, `IMP_SECRET_N8N_DEV` and restart. In IMP the target's base URL is `http://127.0.0.1:28604` (same pod).
+- **Data:** its own database `n8n` and role `n8n` on the shared `imp-postgres` (no superuser, and it cannot connect to the `imp` database), created or updated idempotently on every `imp-n8n` start by `/usr/local/bin/imp-ensure-n8n-db` in the `imp-postgres` image. Files live in the `imp-n8n-data` volume. Everything runs in UTC.
+- **Encryption key:** keep `N8N_ENCRYPTION_KEY` stable and backed up; losing or changing it makes every credential stored in n8n unreadable.
+- **Backup:** `pg_dump` of the `n8n` database (see [Logical backup](#logical-backup-preferred)).
+- **Disable:** `./scripts/install.sh` without a flag leaves n8n as it is; `./scripts/install.sh --without-n8n` removes its units and keeps its data. Run `./scripts/restart.sh` after either change.
+- **Uninstall:** `./scripts/uninstall.sh` removes the `imp-n8n` container and the n8n image; only `--purge` deletes the `imp-n8n-data` volume and the `n8n` database.
+- **License:** n8n is under the Sustainable Use License (fair-code, not open source); check it before shipping n8n to others.
+
+Status: `systemctl --user status imp-n8n.service`, health check `podman healthcheck run imp-n8n` (`/healthz`).
+
+[↑ Back to TOC](#table-of-contents)
+
 ## Backups
 
-The only volume that needs to survive is `imp-postgres-data`. All examples run inside the `imp-postgres` container; the app role and database names come from `.env` (`IMP_DB_USER`, `IMP_DB_NAME`), which the container has in its environment.
+The only volume that needs to survive is `imp-postgres-data` (plus `imp-n8n-data` when the optional n8n is installed; it holds n8n's local files). All examples run inside the `imp-postgres` container; the app role and database names come from `.env` (`IMP_DB_USER`, `IMP_DB_NAME`), which the container has in its environment.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -355,6 +447,14 @@ podman exec imp-postgres rm /tmp/imp.dump
 
 `pg_dump` takes a consistent snapshot while writes continue, and the custom format can be restored into a newer PostgreSQL major version.
 
+With the optional bundled n8n, back up its database the same way, as the PostgreSQL superuser over the local socket (the n8n credentials are only in `.env.n8n`), and keep `N8N_ENCRYPTION_KEY` with it:
+
+```sh
+podman exec --user postgres imp-postgres pg_dump -d n8n -Fc -f /tmp/n8n.dump
+podman cp imp-postgres:/tmp/n8n.dump "n8n-backup-$(date -u +%Y-%m-%d_%H-%M-%S).dump"
+podman exec imp-postgres rm /tmp/n8n.dump
+```
+
 [↑ Back to TOC](#table-of-contents)
 
 ### Volume snapshot (fast, version-locked)
@@ -373,7 +473,8 @@ Restore into an empty volume with `podman volume import imp-postgres-data <tar>`
 
 - `imp-workspace` — only holds ephemeral state.
 - The dev image — `./scripts/build.sh` rebuilds it from the working copy.
-- `.env` and `.env.postgres` — gitignored; keep a copy in your offline secret store. Never put it under version control.
+- `.env`, `.env.postgres` and `.env.n8n` — gitignored; keep a copy in your offline secret store (for `.env.n8n` this is required: without `N8N_ENCRYPTION_KEY` an n8n backup's credentials are unreadable). Never put them under version control.
+- `execution_observation` rows — a cache of what n8n reports; the next sync refills it.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -458,7 +559,8 @@ In the dev setup the pod publishes the web UI (28600) on all interfaces and the 
 
 - API: `GET http://localhost:28601/health` → `{"ok":true}`. No auth required.
 - DB: `imp-postgres.container` has `HealthCmd=pg_isready -U postgres -h 127.0.0.1` every 10 s (10 retries, 30 s start period). Check with `podman healthcheck run imp-postgres`.
-- Units: `systemctl --user status imp-pod-pod.service imp-postgres.service imp-dev.service`.
+- Units: `systemctl --user status imp-pod-pod.service imp-postgres.service imp-dev.service` (plus `imp-n8n.service` when the optional n8n is installed).
+- Optional n8n: `imp-n8n.container` checks `http://127.0.0.1:28604/healthz` every 15 s. Check with `podman healthcheck run imp-n8n`.
 
 In production, point your monitor at the API `/health` endpoint behind the reverse proxy.
 
@@ -551,6 +653,7 @@ Before any action that could send data off the box, **stop and verify**:
 - `git push` → check the remote (`git remote -v`); it should be the private GitHub repository over SSH (`git@github.com:…`), and pushes go to the `development` branch only.
 - `podman push` of any image → **don't**, unless the owner explicitly asks. Images stay on the box.
 - Tunnels (ngrok, Cloudflare Tunnel, Tailscale Funnel) → **don't**.
+- Execution targets → IMP calls the base URL of every active target from inside the pod. Make sure each one is an n8n you mean to reach (the bundled one is `http://127.0.0.1:28604`).
 - Database dumps contain all design data → keep them off shared locations and out of git.
 
 [↑ Back to TOC](#table-of-contents)

@@ -42,6 +42,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [6.1 What the map shows](#61-what-the-map-shows)
   - [6.2 Using the map](#62-using-the-map)
 - [7. Flows — creating and configuring](#7-flows--creating-and-configuring)
+  - [7.1 Implementation: linked n8n workflows](#71-implementation-linked-n8n-workflows)
 - [8. Audit](#8-audit)
 - [9. Archiving and restoring entities](#9-archiving-and-restoring-entities)
 - [10. Project-manager checklist (sign-off)](#10-project-manager-checklist-sign-off)
@@ -54,6 +55,8 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [14.2 Groups](#142-groups)
   - [14.3 People directory](#143-people-directory)
   - [14.4 Settings: the owning company](#144-settings-the-owning-company)
+  - [14.5 Settings: the execution adapter](#145-settings-the-execution-adapter)
+  - [14.6 Execution targets](#146-execution-targets)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
 
@@ -568,9 +571,37 @@ The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Endpoint A, 
 
 A flow also needs its **mappings** and **connections** linked, in order. Open the flow and use its **Mappings & connections** tab: pick an item and click **Link**, reorder with **↑**/**↓** (mappings apply in that order), and **Unlink** to remove one (the link is archived; linking it again reactivates it). Click a linked item's name to open that mapping or connection. Until both lists have at least one item, Completeness lists the flow as incomplete.
 
-Click a flow's row to open it. The flow page shows its ID, name and trigger, and in-page tabs: **Details** (the flow's edit form with **Save changes**; read-only for viewers), **Mappings & connections** and **RACI** for the flow (see [4.13](#413-raci-assignments)). **Close** in the header returns to the Flows list. **Edit** on the Flows list opens the flow page on the **Details** tab (`flows/<id>?tab=details`).
+Click a flow's row to open it. The flow page shows its ID, name and trigger, and in-page tabs: **Details** (the flow's edit form with **Save changes**; read-only for viewers), **Mappings & connections**, **RACI** for the flow (see [4.13](#413-raci-assignments)) and, only while the optional execution adapter is switched on, **Implementation** (see [7.1](#71-implementation-linked-n8n-workflows)). **Close** in the header returns to the Flows list. **Edit** on the Flows list opens the flow page on the **Details** tab (`flows/<id>?tab=details`).
 
 ACME Sync has three flows: FLOW-01 Nightly Customer sync (schedule, `@daily`), FLOW-02 Order webhook (webhook), and FLOW-03 Notify customers (on demand).
+
+[↑ Back to TOC](#table-of-contents)
+
+### 7.1 Implementation: linked n8n workflows
+
+This tab exists only when a platform admin has switched on the optional execution adapter ([14.5](#145-settings-the-execution-adapter)); otherwise IMP looks exactly as described above. IMP still runs nothing: it records which n8n workflow implements the flow in each environment and shows the runs n8n reports, labelled **observed in n8n**.
+
+The **Implementation** tab on a flow's page shows one card per environment that has a linked workflow:
+
+- the environment code, the workflow name, and an **active** or **inactive** pill (whether the workflow is switched on in n8n); **target archived** when the admin archived its execution target;
+- the execution target, the workflow ID and when the workflow last changed in n8n;
+- **Last observed run**: its status, start time and a link to the run in n8n, then the counts for the last 7 days (`ok` and `failed`). For a failed run the error message is shown;
+- when IMP last checked n8n (with the error if that check failed), and when and by whom the workflow was linked.
+
+All times are your local time, `yyyy-MM-dd HH:mm:ss`. The buttons:
+
+- **Open in n8n** opens the workflow in n8n in a new tab.
+- **Show runs** / **Hide runs** lists the latest observed runs (Run, Status, Mode, Started, Finished, Error). IMP keeps the newest 500 runs per link, because n8n prunes its own history.
+- **Refresh** (editors and the integration manager) reads the workflow and its runs from n8n now. IMP also does this by itself every 15 minutes by default.
+- **Unlink** (integration manager) removes the link. Nothing changes in n8n.
+
+**Linking a workflow** (integration manager). Below the cards, **Link a workflow** offers every environment of the project that has no link yet. Pick the **Environment** and the **Execution target** (the n8n instances the admin made available to this project's client), type part of the workflow's name or its ID in **Find workflow (name or id)** and press **Search**, choose the **Workflow**, and press **Link workflow**. IMP checks the workflow in n8n, saves the link and reads its runs straight away. Each flow can have one linked workflow per environment; to switch to another, unlink first. If the project has no environments yet, add them on the **Environments** tab ([4.12](#412-environments)); if no target is listed, ask a platform admin ([14.6](#146-execution-targets)).
+
+Linking and unlinking also work on a locked or approved project: a link is a fact about the implementation, not part of the design. Each link and unlink is recorded on the **Audit** tab.
+
+**Verified working.** When IMP observes a successful run that is newer than the flow's "verified working" date, it sets that date to the run's finish time (recorded on the **Audit** tab as an update of the flow).
+
+Viewers see the tab read-only: the cards, **Open in n8n** and **Show runs**.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -628,7 +659,7 @@ IMP has roles at three levels. Your **global role** is set by a platform admin. 
 | Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it; manage the client's people directory. Acts as integration manager on every project in the client |
 | | editor | Editor on every project in the client |
 | | viewer | Viewer on every project in the client |
-| Project | integration manager | Editor rights, plus managing the project's **Project roles** list (on Overview) and locking or unlocking the project. Exactly one per project, always a user |
+| Project | integration manager | Editor rights, plus managing the project's **Project roles** list (on Overview), locking or unlocking the project, and linking or unlinking n8n workflows on flows when the execution adapter is on ([7.1](#71-implementation-linked-n8n-workflows)). Exactly one per project, always a user |
 | | editor | Change project data |
 | | viewer | Read-only |
 
@@ -683,7 +714,7 @@ A group cannot be the integration manager, and a project cannot have two.
 
 ### 13.1 Locking a project
 
-A **locked** project keeps its design fixed: nobody can change its description, systems, endpoints, connections, mappings, SoR, credentials, firewall rules, path intermediaries, flows, requirements, RACI, people, their project roles or the project's own People roles. The **New**, **Edit** and **Archive** buttons are hidden on every tab, and the server refuses such changes with a conflict error (409). Everything that only *reads* the design keeps working: the completeness check, mapping previews and exports. Managing **Project roles** (grants, roles and appointing the integration manager) also still works, and an admin can still archive or restore the project.
+A **locked** project keeps its design fixed: nobody can change its description, systems, endpoints, connections, mappings, SoR, credentials, firewall rules, path intermediaries, flows, requirements, RACI, people, their project roles or the project's own People roles. The **New**, **Edit** and **Archive** buttons are hidden on every tab, and the server refuses such changes with a conflict error (409). Everything that only *reads* the design keeps working: the completeness check, mapping previews and exports. Managing **Project roles** (grants, roles and appointing the integration manager) also still works, as does linking and unlinking n8n workflows on a flow's **Implementation** tab ([7.1](#71-implementation-linked-n8n-workflows)), and an admin can still archive or restore the project.
 
 A project is locked in one of three ways. The pill in the project header shows which:
 
@@ -718,7 +749,7 @@ stateDiagram-v2
 
 ## 14. Platform admin: users and groups
 
-Platform admins see **Admin** in the header. It has four tabs, **Users**, **Groups**, **People** and **Settings**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
+Platform admins see **Admin** in the header. It has five tabs, **Users**, **Groups**, **People**, **Execution targets** and **Settings**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -771,6 +802,32 @@ The **Settings** tab holds platform-wide settings. **Owning company** is the com
 - Clear **Owning company** and save to switch this off. Global people keep the value they had, and their Organisation can be edited again.
 
 Every signed-in user can read the settings; only platform admins can change them. Changes are recorded in the audit log.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 14.5 Settings: the execution adapter
+
+The **Execution adapter (n8n)** card on the **Settings** tab switches the optional link-and-observe features on or off for the whole installation. A pill shows **on** or **off**; it is **off** by default. Press **Switch on** or **Switch off**.
+
+- **On**: every flow page gets the **Implementation** tab ([7.1](#71-implementation-linked-n8n-workflows)), integration managers can link workflows, and IMP checks the linked workflows in n8n every 15 minutes by default.
+- **Off**: the **Implementation** tab disappears and the periodic check stops. Linked workflows and observed runs are kept, hidden, and come back when you switch it on again.
+
+The switch is recorded in the audit log. Set up at least one execution target ([14.6](#146-execution-targets)) before or after switching on.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 14.6 Execution targets
+
+The **Execution targets** tab lists the n8n instances IMP may read from, usually one per environment (for example `n8n DEV` and `n8n PROD`). You can prepare targets while the execution adapter is off; a notice says so, and nobody else sees them until it is on.
+
+Before adding a target, the n8n API key has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_N8N_DEV`), and the app restarted. IMP never stores the key itself, only that name. See [operations.md → Execution adapter (n8n)](./operations.md#execution-adapter-n8n).
+
+- **New target**: **Name** (e.g. `n8n DEV`), **Base URL** (the n8n address as browsers reach it, e.g. `https://n8n-dev.example.com`, without `/api`, a user name, a query or a fragment), **API key variable** (the `IMP_SECRET_…` name), **Client** (restrict the target to one client's projects, or **All clients**) and **Notes**. Press **Save**.
+- Each target shows its engine (`n8n`), the client it is restricted to, **key set** or **`IMP_SECRET_…` not set** (whether the variable exists in `.env`), the result of the last test, and how many workflows are linked to it.
+- **Test connection** checks the URL and the API key against n8n and shows the result and its time (local time).
+- **Edit** changes the fields. **Archive** hides the target from the **Link a workflow** form; its links stay but are no longer refreshed. Tick **Show archived** to see archived targets and **Restore** them.
+
+Creating, editing, archiving and restoring a target is recorded in the audit log.
 
 [↑ Back to TOC](#table-of-contents)
 

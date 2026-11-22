@@ -102,7 +102,7 @@ export function Groups(): JSX.Element {
           <CardHeader>
             <div className="flex items-center gap-2">
               <span>Edit group</span>
-              <Button variant="secondary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
+              <Button variant="primary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>
           <CardBody>

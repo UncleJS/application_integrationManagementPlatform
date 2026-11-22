@@ -7,7 +7,8 @@
 import React from "react";
 import { Link } from "react-router-dom";
 
-export interface SummaryItem { key: React.Key; label: string; to: string }
+// `to` is optional: an item without one is shown as plain text.
+export interface SummaryItem { key: React.Key; label: string; to?: string }
 
 export function SummaryLinks({ title, items, emptyText }: {
   title: string;
@@ -22,7 +23,9 @@ export function SummaryLinks({ title, items, emptyText }: {
       {items.map((it, i) => (
         <React.Fragment key={it.key}>
           {i > 0 && ", "}
-          <Link to={it.to} className="underline" onClick={(e) => e.stopPropagation()}>{it.label}</Link>
+          {it.to
+            ? <Link to={it.to} className="underline" onClick={(e) => e.stopPropagation()}>{it.label}</Link>
+            : <span>{it.label}</span>}
         </React.Fragment>
       ))}
     </>

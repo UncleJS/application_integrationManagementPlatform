@@ -10,6 +10,7 @@ import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
 import { SystemSorList } from "./components/SystemSorList.tsx";
 import { SystemPeoplePanel } from "./components/SystemPeoplePanel.tsx";
 import { RaciPanel } from "./components/RaciPanel.tsx";
+import { PersonLinksRowPanel } from "./components/PersonLinksRowPanel.tsx";
 import {
   SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD,
   CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
@@ -97,6 +98,9 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "department", label: "Department", kind: "text" },
       { key: "notes", label: "Notes / area of ownership", kind: "textarea" },
     ],
+    // Everything the person is linked to: project roles, systems, connections, RACI.
+    rowExtras: (row, { projectId }) =>
+      projectId ? React.createElement(PersonLinksRowPanel, { person: row, projectId }) : null,
   },
   {
     path: "systems", label: "Systems",

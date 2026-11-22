@@ -174,9 +174,9 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
       {!loaded ? <Loading /> : links.length === 0 ? (
         <Empty>No people linked to this system yet.</Empty>
       ) : (
-        <ul className="space-y-1">
+        <ul className="zebra space-y-1">
           {links.map((l) => (
-            <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1">
+            <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border px-2 py-1">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-foreground">
                   <Link className="underline" to={personUrl(projectId, l.person_id)}>{l.full_name}</Link>

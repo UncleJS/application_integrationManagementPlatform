@@ -64,18 +64,62 @@ export function Select({ children, ...rest }: React.SelectHTMLAttributes<HTMLSel
   );
 }
 
-export type PillTone = "neutral" | "success" | "warning" | "danger" | "archived";
+export type PillColor = "blue" | "violet" | "teal" | "pink" | "orange" | "lime" | "indigo" | "cyan";
+export type PillTone = "neutral" | "success" | "warning" | "danger" | "archived" | PillColor;
+// Class names are written out in full so Tailwind's scanner picks them up.
 const PILL_TONE: Record<PillTone, string> = {
   neutral: "bg-elevated text-foreground border border-border",
-  success: "bg-success/15 text-success border border-success/40",
-  warning: "bg-warning/15 text-warning border border-warning/40",
-  danger:  "bg-danger/15 text-danger border border-danger/40",
+  success: "bg-success/25 text-success border border-success/60",
+  warning: "bg-warning/25 text-warning border border-warning/60",
+  danger:  "bg-danger/25 text-danger border border-danger/60",
   archived:"bg-elevated text-archived border border-border italic",
+  blue:    "bg-pillBlue/25 text-pillBlue border border-pillBlue/60",
+  violet:  "bg-pillViolet/25 text-pillViolet border border-pillViolet/60",
+  teal:    "bg-pillTeal/25 text-pillTeal border border-pillTeal/60",
+  pink:    "bg-pillPink/25 text-pillPink border border-pillPink/60",
+  orange:  "bg-pillOrange/25 text-pillOrange border border-pillOrange/60",
+  lime:    "bg-pillLime/25 text-pillLime border border-pillLime/60",
+  indigo:  "bg-pillIndigo/25 text-pillIndigo border border-pillIndigo/60",
+  cyan:    "bg-pillCyan/25 text-pillCyan border border-pillCyan/60",
 };
 
-export function Pill({ tone = "neutral", children }: { tone?: PillTone; children: React.ReactNode }) {
-  return <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ${PILL_TONE[tone]}`}>{children}</span>;
+const PILL_COLORS: PillColor[] = ["blue", "violet", "teal", "pink", "orange", "lime", "indigo", "cyan"];
+
+// Stable-ID prefixes (src/repo/ids.ts): each entity type keeps one colour everywhere.
+const ID_PREFIX_TONE: Record<string, PillColor> = {
+  SYS: "blue", FLOW: "violet", CONN: "teal", MAP: "cyan", FW: "orange",
+  FR: "lime", NFR: "indigo", BR: "pink", PROJ: "indigo",
+};
+
+// Role labels (access.ts ROLE_LABEL, SystemPeoplePanel ROLE_LABEL) and principal types.
+const LABEL_TONE: Record<string, PillColor> = {
+  "admin": "pink", "client admin": "orange", "integration manager": "violet",
+  "editor": "teal", "viewer": "blue",
+  "manager": "violet", "sme": "cyan", "backup sme": "lime",
+  "user": "cyan", "group": "lime",
+};
+
+/** Colour for a pill without an explicit tone, derived from its text. */
+export function autoTone(text: string): PillColor {
+  const t = text.trim();
+  const m = /^([A-Z]+)-/.exec(t);
+  const byPrefix = m?.[1] ? ID_PREFIX_TONE[m[1]] : undefined;
+  if (byPrefix) return byPrefix;
+  const byLabel = LABEL_TONE[t.toLowerCase()];
+  if (byLabel) return byLabel;
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
+  return PILL_COLORS[h % PILL_COLORS.length] ?? "blue";
 }
+
+export function Pill({ tone, children }: { tone?: PillTone; children: React.ReactNode }) {
+  const resolved: PillTone = tone ?? (typeof children === "string" ? autoTone(children) : "neutral");
+  return <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ${PILL_TONE[resolved]}`}>{children}</span>;
+}
+
+/** NavLink className: the selected item is a solid accent chip (styles.css .nav-active). */
+export const navItemCls = ({ isActive }: { isActive: boolean }, extra = "") =>
+  `nav-item rounded-md px-2 py-1 ${isActive ? "nav-active font-semibold" : `text-foreground hover:bg-elevated ${extra}`}`;
 
 export function ScreenHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
   return (

@@ -140,8 +140,8 @@ function AuditDiff({ row, showUnchanged }: { row: AuditRow; showUnchanged: boole
               </tr>
             </thead>
             <tbody>
-              {shown.map((f) => (
-                <tr key={f.key} className="border-t border-border align-top">
+              {shown.map((f, i) => (
+                <tr key={f.key} className={`border-t border-border align-top ${i % 2 ? "bg-stripe" : "bg-surface"}`}>
                   <td className="px-3 py-1.5 font-mono text-xs">{f.key}</td>
                   <td className={`px-3 py-1.5 ${f.changed ? "bg-danger/10" : ""}`}>
                     {f.inBefore ? <Value k={f.key} v={f.before} /> : <Absent />}

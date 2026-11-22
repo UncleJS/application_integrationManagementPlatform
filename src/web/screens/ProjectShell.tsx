@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { NavLink, Outlet, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
-import { Button, ErrorBox, Input, Pill } from "../components/ui.tsx";
+import { Button, ErrorBox, Input, Pill, navItemCls } from "../components/ui.tsx";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import {
   LOCK_LABEL, ProjectLockContext, ProjectRoleContext, canLockProject, canUnlockProject, roleLabel, useMe, projectRoleOf,
@@ -90,9 +90,7 @@ export function ProjectShell(): JSX.Element {
       <nav aria-label="Project sections" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2 text-sm">
         {ORDERED_TABS.map((t) => (
           <NavLink end={t.end} key={t.to} to={t.to}
-            className={({ isActive }) =>
-              `rounded-md px-2 py-1 text-foreground ${isActive ? "bg-elevated underline" : "hover:bg-elevated"}`
-            }>{t.label}</NavLink>
+            className={navItemCls}>{t.label}</NavLink>
         ))}
       </nav>
       {/* Remount the tab after a lock change so it re-reads the project. */}

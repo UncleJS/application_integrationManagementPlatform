@@ -4,6 +4,7 @@
 import React from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { RequireAdmin } from "../../access.ts";
+import { navItemCls } from "../../components/ui.tsx";
 
 const TABS = [
   { to: "users", label: "Users" },
@@ -18,11 +19,11 @@ export function AdminShell(): JSX.Element {
         <nav aria-label="Admin sections" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2 text-sm">
           {TABS.map((t) => (
             <NavLink key={t.to} to={t.to}
-              className={({ isActive }) => `rounded-md px-2 py-1 text-foreground ${isActive ? "bg-elevated underline" : "hover:bg-elevated"}`}>
+              className={navItemCls}>
               {t.label}
             </NavLink>
           ))}
-          <NavLink to="/clients" className="rounded-md px-2 py-1 text-foreground hover:bg-elevated">Clients</NavLink>
+          <NavLink to="/clients" className={navItemCls}>Clients</NavLink>
         </nav>
         <Outlet />
       </div>

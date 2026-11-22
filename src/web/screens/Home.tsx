@@ -93,11 +93,11 @@ export function Home(): JSX.Element {
             {projects == null ? (err ? null : <Loading />) : projects.length === 0 ? (
               <Empty>No projects yet. <Link to="/projects" className="underline">Create a project</Link>.</Empty>
             ) : (
-              <ul className="space-y-1">
+              <ul className="zebra space-y-1">
                 {projects.map((p) => (
-                  <li key={p.id}>
+                  <li key={p.id} className="rounded-md">
                     <Link to={`/projects/${p.id}`}
-                      className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1.5 text-sm text-foreground hover:bg-surface">
+                      className="flex flex-wrap items-center gap-2 rounded-md border border-border px-2 py-1.5 text-sm text-foreground">
                       <Pill>{p.stable_id}</Pill>
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="font-medium">{p.name}</span>

@@ -137,12 +137,12 @@ export function LinkList({ kind, flowId, projectId, onChanged, canWrite }: {
       {links == null ? (err ? null : <Loading />) : links.length === 0 ? (
         <Empty>No {kind.noun}s linked — the flow is not ready until at least one is linked.</Empty>
       ) : (
-        <ol className="space-y-1">
+        <ol className="zebra space-y-1">
           {links.map((l, i) => {
             const childId = Number(l[kind.childKey]);
             const label = kind.label(l);
             return (
-              <li key={l.id} className="flex items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1 text-sm text-foreground">
+              <li key={l.id} className="flex items-center gap-2 rounded-md border border-border px-2 py-1 text-sm text-foreground">
                 <span className="tabnum w-6 text-foreground/70">{i + 1}.</span>
                 <span className="flex-1">
                   <Link className="underline" to={linkedRecordUrl(kind, projectId, childId)}>{label}</Link>

@@ -155,9 +155,9 @@ function GroupMembers({ group }: { group: GroupRow }): JSX.Element {
     <div className="space-y-3 text-sm">
       {err && <ErrorBox>{err}</ErrorBox>}
       {rows == null ? (err ? null : <Loading />) : rows.length === 0 ? <Empty>No members yet.</Empty> : (
-        <ul className="space-y-1">
+        <ul className="zebra space-y-1">
           {rows.map((m) => (
-            <li key={m.id} className="flex items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1">
+            <li key={m.id} className="flex items-center gap-2 rounded-md border border-border px-2 py-1">
               <span className="flex-1">{userLabel(m)}</span>
               <Button variant="secondary" disabled={busy} aria-label={`Remove ${m.email}`}
                 onClick={() => run(() => api.post(`${base}/${m.id}/archive`))}>Remove</Button>

@@ -44,9 +44,9 @@ export function Validate(): JSX.Element {
               {report.findings.length === 0 ? (
                 <div className="text-foreground">No findings — project looks good.</div>
               ) : (
-                <ul className="space-y-1">
+                <ul className="zebra space-y-1">
                   {report.findings.map((f: Finding, i: number) => (
-                    <li key={`${f.rule}:${f.entityId ?? "_"}:${i}`} className="flex items-start gap-2 text-sm">
+                    <li key={`${f.rule}:${f.entityId ?? "_"}:${i}`} className="flex items-start gap-2 rounded-md px-2 py-1 text-sm">
                       <Pill tone={f.severity === "error" ? "danger" : "warning"}>{f.severity}</Pill>
                       <span className="text-foreground">
                         <code className="text-foreground/90">{f.rule}</code> — {f.message}
@@ -60,9 +60,9 @@ export function Validate(): JSX.Element {
           <Card>
             <CardHeader>Per-flow readiness</CardHeader>
             <CardBody>
-              <ul className="space-y-1">
+              <ul className="zebra space-y-1">
                 {report.flows.map((f: FlowReadiness) => (
-                  <li key={f.flowId} className="flex items-center gap-2 text-sm">
+                  <li key={f.flowId} className="flex items-center gap-2 rounded-md px-2 py-1 text-sm">
                     <Pill tone={f.ready ? "success" : "danger"}>{f.ready ? "ready" : "blocked"}</Pill>
                     <span className="tabnum text-foreground">{f.flowStableId}</span>
                     {!f.ready && <span className="text-foreground">— {f.reasons.join("; ")}</span>}

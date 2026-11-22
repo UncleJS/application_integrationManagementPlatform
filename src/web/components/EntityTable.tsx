@@ -44,6 +44,7 @@ export function EntityTable<T extends Record<string, any>>({
             const totalCols = columns.length + (showArchived ? 1 : 0);
             const extras = rowExtras && !archived ? rowExtras(r) : null;
             const openable = !!onRow && (canOpen ? canOpen(r) : true);
+            const stripe = i % 2 ? "bg-stripe" : "bg-surface";
             return (
               <React.Fragment key={r.id ?? i}>
                 <tr
@@ -55,7 +56,7 @@ export function EntityTable<T extends Record<string, any>>({
                   } : undefined}
                   tabIndex={openable ? 0 : undefined}
                   title={openable && rowLabel ? rowLabel(r) : undefined}
-                  className={`border-t border-border ${openable ? "cursor-pointer hover:bg-elevated" : ""} ${archived ? "italic" : ""}`}>
+                  className={`border-t border-border ${stripe} ${openable ? "cursor-pointer hover:bg-rowHover" : ""} ${archived ? "italic" : ""}`}>
                   {columns.map((c) => (
                     <td key={c.key} className={`px-3 py-2 text-foreground ${c.className ?? ""}`}>
                       {c.render ? c.render(r) : pathAt(r, c.key)}
@@ -70,7 +71,7 @@ export function EntityTable<T extends Record<string, any>>({
                   )}
                 </tr>
                 {extras != null && (
-                  <tr className="border-t border-border/50 bg-background">
+                  <tr className={`border-t border-border/50 ${stripe}`}>
                     <td colSpan={totalCols} className="px-3 py-2 text-foreground">{extras}</td>
                   </tr>
                 )}

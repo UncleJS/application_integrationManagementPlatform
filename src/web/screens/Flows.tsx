@@ -10,6 +10,8 @@ import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
 import { rowToFormValues } from "../rowMap.ts";
 import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
+import { useCanWriteProject } from "../access.ts";
+import { FlowLinkRowPanel } from "../components/FlowLinkRowPanel.tsx";
 
 const opt = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
 
@@ -28,6 +30,8 @@ export function Flows(): JSX.Element {
   const { projectId } = useParams();
   const nav = useNavigate();
   const list = usePagedList<any>(projectId ? `/api/v1/projects/${projectId}/flows` : null);
+  // Viewers and locked projects get a read-only list; opening a flow still works.
+  const canWrite = useCanWriteProject(projectId);
   const { rows, err, setErr } = list;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
@@ -91,12 +95,12 @@ export function Flows(): JSX.Element {
               Show archived
               {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
             </label>
-            <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>{creating ? "Cancel" : "New flow"}</Button>
+            {canWrite && <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>{creating ? "Cancel" : "New flow"}</Button>}
           </div>
         } />
       {err && <ErrorBox>{err}</ErrorBox>}
 
-      {creating && (
+      {canWrite && creating && (
         <Card>
           <CardHeader>New flow</CardHeader>
           <CardBody>
@@ -113,7 +117,7 @@ export function Flows(): JSX.Element {
         </Card>
       )}
 
-      {editing && (
+      {canWrite && editing && (
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
@@ -145,6 +149,12 @@ export function Flows(): JSX.Element {
         onRow={(r) => nav(`${r.id}`)}
         canOpen={(r) => r.archived_at_UTC == null}
         rowLabel={() => "Open flow"}
+        rowExtras={projectId ? (r) => (
+          <div className="space-y-1">
+            <FlowLinkRowPanel flow={r} projectId={projectId} kind="mapping" />
+            <FlowLinkRowPanel flow={r} projectId={projectId} kind="connection" />
+          </div>
+        ) : undefined}
         columns={[
           { key: "stable_id", label: "ID", className: "tabnum" },
           { key: "name", label: "Name" },
@@ -153,9 +163,9 @@ export function Flows(): JSX.Element {
           { key: "direction", label: "Dir" },
           { key: "expected_volume", label: "Vol", className: "tabnum" },
           { key: "created_at_UTC", label: "Created" },
-          actionColumn,
+          ...(canWrite ? [actionColumn] : []),
         ]}
-        emptyText={showArchived ? "No flows." : "No active flows. Click ‘New flow’."}
+        emptyText={showArchived ? "No flows." : canWrite ? "No active flows. Click ‘New flow’." : "No active flows."}
       />
       )}
       <Pager offset={list.offset} limit={list.limit} count={rows?.length ?? 0} loading={list.loading}

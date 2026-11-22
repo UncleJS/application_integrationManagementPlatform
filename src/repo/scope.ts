@@ -109,16 +109,35 @@ export async function assertSameProject(
   }
 }
 
+// Why a project is locked for design edits, or null when it is not:
+// a manual lock (admin / integration_manager) wins over the approved status.
+export type ProjectLockState = "admin" | "integration_manager" | "approved" | null;
+export function projectLockState(row: Record<string, unknown>): ProjectLockState {
+  if (row.lock_level === "admin" || row.lock_level === "integration_manager") return row.lock_level;
+  if (row.status === "approved") return "approved";
+  return null;
+}
+export function lockedMessage(state: Exclude<ProjectLockState, null>): string {
+  if (state === "approved") return "project is approved and locked; move it back to draft or in_review to edit";
+  return state === "admin" ? "project is locked by an admin" : "project is locked by an integration manager";
+}
+
 // Writes into an archived project (or under an archived parent such as a
-// system) are rejected with 409.
-export async function assertProjectWritable(conn: Queryable, projectId: number): Promise<void> {
+// system) are rejected with 409. So are design edits in a locked or approved
+// project, unless `allowLocked` (runs, reprocessing, access management).
+export async function assertProjectWritable(
+  conn: Queryable, projectId: number, opts: { allowLocked?: boolean } = {},
+): Promise<void> {
   const [rows] = await (conn as Pool).query<RowDataPacket[]>(
-    "SELECT archived_at_UTC FROM project WHERE id = ?",
+    "SELECT archived_at_UTC, status, lock_level FROM project WHERE id = ?",
     [projectId],
   );
   const r = rows[0];
   if (!r) throw new NotFoundError(`project #${projectId} not found`);
   if (r.archived_at_UTC != null) throw new ConflictError("project is archived");
+  if (opts.allowLocked) return;
+  const lock = projectLockState(r);
+  if (lock) throw new ConflictError(lockedMessage(lock), { lockState: lock });
 }
 
 export async function assertParentWritable(conn: Queryable, table: ScopedTable, id: number): Promise<number> {

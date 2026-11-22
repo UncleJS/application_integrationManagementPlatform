@@ -18,7 +18,10 @@ import { type Actor, actorLabel } from "./context.ts";
 // If anything throws, the entire transaction rolls back — audit and the mutation
 // are atomic.
 
-export type Action = "create" | "update" | "archive" | "restore" | "redact" | "run" | "reprocess" | "login" | "logout";
+// Mirrors the audit_entry.action ENUM.
+export type Action =
+  | "create" | "update" | "archive" | "restore" | "redact" | "run" | "reprocess" | "login" | "logout"
+  | "password_reset" | "lock" | "unlock";
 
 export interface AuditedWrite<T> {
   actor: Actor;
@@ -48,8 +51,13 @@ async function loadRow(
     `SELECT * FROM \`${table}\` WHERE id = ?${forUpdate ? " FOR UPDATE" : ""}`,
     [id],
   );
-  return (rows[0] as Record<string, unknown>) ?? null;
+  const row = (rows[0] as Record<string, unknown>) ?? null;
+  // Secrets never reach the audit trail.
+  if (row) for (const col of SECRET_COLUMNS[table] ?? []) delete row[col];
+  return row;
 }
+
+const SECRET_COLUMNS: Record<string, string[]> = { app_user: ["password_hash"] };
 
 // Driver errors that mean "the input was not acceptable" → 422 with a generic
 // code (the raw sqlMessage is logged, never returned).
@@ -63,6 +71,7 @@ const DATA_ERRORS: Record<string, string> = {
   WARN_DATA_TRUNCATED: "invalid_value",
   ER_WARN_DATA_OUT_OF_RANGE: "value_out_of_range",
   ER_INVALID_JSON_TEXT: "invalid_json",
+  ER_CONSTRAINT_FAILED: "constraint_violation",
 };
 
 function truncRequestId(v: string | null | undefined): string | null {

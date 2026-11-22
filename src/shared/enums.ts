@@ -60,3 +60,20 @@ export type FunctionalReqPriority = (typeof FUNCTIONAL_REQ_PRIORITY)[number];
 
 export const PROJECT_STATUS = ["draft", "in_review", "approved"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUS)[number];
+
+// ── Access control ──────────────────────────────────────────────────────────
+// Platform role (app_user.role).
+export const GLOBAL_ROLE = ["admin", "editor", "viewer"] as const;
+export type GlobalRoleName = (typeof GLOBAL_ROLE)[number];
+
+// Roles grantable at client scope (role_assignment.scope_type = 'client').
+export const CLIENT_ROLE = ["client_admin", "editor", "viewer"] as const;
+export type ClientRole = (typeof CLIENT_ROLE)[number];
+
+// Roles grantable at project scope. integration_manager: exactly one per
+// project, always a user.
+export const PROJECT_ROLE = ["integration_manager", "editor", "viewer"] as const;
+export type ProjectRoleName = (typeof PROJECT_ROLE)[number];
+
+export const PRINCIPAL_TYPE = ["user", "group"] as const;
+export type PrincipalType = (typeof PRINCIPAL_TYPE)[number];

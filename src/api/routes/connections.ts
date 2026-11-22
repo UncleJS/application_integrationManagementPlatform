@@ -4,6 +4,7 @@ import { Elysia, type Static, t } from "elysia";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
+import { assertNetFields } from "../../shared/net.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { assertParentWritable, assertProjectWritable, assertSameProject } from "../../repo/scope.ts";
@@ -17,8 +18,10 @@ const connBody = t.Object({
   sourceEndpointId: t.Integer({ minimum: 1 }),
   destEndpointId: t.Integer({ minimum: 1 }),
   sourceHost: t.Optional(t.String({ maxLength: 255 })),
+  sourceIp: t.Optional(t.String({ maxLength: 45 })),
   sourceCidr: t.Optional(t.String({ maxLength: 64 })),
   destHost: t.Optional(t.String({ maxLength: 255 })),
+  destIp: t.Optional(t.String({ maxLength: 45 })),
   destCidr: t.Optional(t.String({ maxLength: 64 })),
   ports: t.Optional(t.String({ maxLength: 255 })),
   protocol: t.Optional(literalUnion(CONNECTION_PROTOCOL)),
@@ -30,8 +33,10 @@ type ConnBody = Static<typeof connBody>;
 const overlayBody = t.Object({
   environmentId: t.Integer({ minimum: 1 }),
   sourceHost: t.Optional(t.String({ maxLength: 255 })),
+  sourceIp: t.Optional(t.String({ maxLength: 45 })),
   sourceCidr: t.Optional(t.String({ maxLength: 64 })),
   destHost: t.Optional(t.String({ maxLength: 255 })),
+  destIp: t.Optional(t.String({ maxLength: 45 })),
   destCidr: t.Optional(t.String({ maxLength: 64 })),
   ports: t.Optional(t.String({ maxLength: 255 })),
   notes: t.Optional(t.String()),
@@ -46,9 +51,12 @@ const connectionPersonBody = t.Object({
 
 const CONN_COLS: Record<string, string> = {
   name: "name", sourceEndpointId: "source_endpoint_id", destEndpointId: "dest_endpoint_id",
-  sourceHost: "source_host", sourceCidr: "source_cidr", destHost: "dest_host", destCidr: "dest_cidr",
+  sourceHost: "source_host", sourceIp: "source_ip", sourceCidr: "source_cidr",
+  destHost: "dest_host", destIp: "dest_ip", destCidr: "dest_cidr",
   ports: "ports", protocol: "protocol", direction: "direction", notes: "notes",
 };
+
+const CONN_NET = { hostKeys: ["sourceHost", "destHost"], ipKeys: ["sourceIp", "destIp"] };
 
 export const connectionRoutes = new Elysia({ name: "connections" })
   .use(authPlugin())
@@ -70,6 +78,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
     const projectId = params.projectId;
     await requireProjectWrite(actor, projectId);
     const b = body as ConnBody;
+    assertNetFields(b, CONN_NET);
     return withAudit({
       actor, entityType: "connection", action: "create", table: "connection", projectId, requestId,
       run: async (conn) => {
@@ -78,11 +87,12 @@ export const connectionRoutes = new Elysia({ name: "connections" })
         await assertSameProject(conn, "endpoint", b.destEndpointId, projectId, { field: "destEndpointId" });
         const stableId = await issueProjectScopedStableId(conn, projectId, "connection");
         const [res] = await conn.query<ResultSetHeader>(
-          `INSERT INTO connection (project_id, stable_id, name, source_endpoint_id, dest_endpoint_id, source_host, source_cidr, dest_host, dest_cidr, ports, protocol, direction, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+          `INSERT INTO connection (project_id, stable_id, name, source_endpoint_id, dest_endpoint_id, source_host, source_ip, source_cidr, dest_host, dest_ip, dest_cidr, ports, protocol, direction, notes, created_at_UTC, updated_at_UTC)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [
             projectId, stableId, b.name, b.sourceEndpointId, b.destEndpointId,
-            b.sourceHost ?? null, b.sourceCidr ?? null, b.destHost ?? null, b.destCidr ?? null,
+            b.sourceHost ?? null, b.sourceIp ?? null, b.sourceCidr ?? null,
+            b.destHost ?? null, b.destIp ?? null, b.destCidr ?? null,
             b.ports ?? null, b.protocol ?? "https", b.direction, b.notes ?? null,
           ],
         );
@@ -94,6 +104,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
     const id = params.id;
     const projectId = await authorizeRow(actor, "connection", id, "write");
     const b = body as Partial<ConnBody>;
+    assertNetFields(b as Record<string, unknown>, CONN_NET);
     const set = pickCols(b as Record<string, unknown>, CONN_COLS);
     return updateRow({
       actor, requestId, table: "connection", entityType: "connection", id, projectId, set,
@@ -125,13 +136,14 @@ export const connectionRoutes = new Elysia({ name: "connections" })
     const connectionId = params.id;
     const projectId = await authorizeRow(actor, "connection", connectionId, "write");
     const b = body as Static<typeof overlayBody>;
+    assertNetFields(b, CONN_NET);
     return upsertOverlay({
       actor, requestId, table: "connection_env_overlay", entityType: "connection_env_overlay",
       parentCol: "connection_id", parentTable: "connection", parentId: connectionId, projectId,
       environmentId: b.environmentId,
       values: {
-        source_host: b.sourceHost ?? null, source_cidr: b.sourceCidr ?? null,
-        dest_host: b.destHost ?? null, dest_cidr: b.destCidr ?? null,
+        source_host: b.sourceHost ?? null, source_ip: b.sourceIp ?? null, source_cidr: b.sourceCidr ?? null,
+        dest_host: b.destHost ?? null, dest_ip: b.destIp ?? null, dest_cidr: b.destCidr ?? null,
         ports: b.ports ?? null, notes: b.notes ?? null,
       },
     });

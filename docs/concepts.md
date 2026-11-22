@@ -123,6 +123,8 @@ A project carries free-text scoping fields (`problem_statement`, `desired_outcom
 - A project cannot be *created* as `approved`; the API returns 422.
 - Changing a project to `approved` requires an active Accountable on the project itself (a `raci_assignment` with `role='A'` and `work_item_type='project'`). Without one, the update is refused. The readiness check also reports `raci.project.accountable.required` for an approved project that lost its Accountable.
 
+A project can be **locked** against design edits. An approved project is always locked; to change it, the integration manager or a platform admin moves its status back to `draft` or `in_review` (a status-only update; nothing else can change while it is approved). On top of that, the integration manager (or a client admin, who inherits the role) can set an `integration_manager` lock, and a platform admin can set an `admin` lock, which only an admin can remove. While locked, every create, update, link, unlink, archive or restore of the project's design data answers `409`. Runs, preflight, dead-letter reprocessing, webhooks, reconciliation and access management keep working, and an admin can still archive or restore the project. The lock is stored in `project.lock_level` / `locked_UTC` / `locked_by_user_id` / `lock_reason`, and the API reports the effective state as `lock_state` (`admin`, `integration_manager`, `approved` or `null`). See [Project locks](./api-reference.md#project-locks) in the API reference.
+
 [↑ Back to TOC](#table-of-contents)
 
 ## Users, roles and project membership
@@ -156,7 +158,7 @@ To keep CONFIG clean, env-varying fields live in dedicated **overlay tables** ra
 | Overlay table | Overrides | API | Used by the engine |
 |---|---|---|---|
 | `endpoint_env_overlay` | `base_url` | `/api/v1/endpoints/:id/overlays` | yes: base URL resolution |
-| `connection_env_overlay` | `source_host`, `source_cidr`, `dest_host`, `dest_cidr`, `ports` | `/api/v1/connections/:id/overlays` | yes: the preflight report shows the env's hosts and ports |
+| `connection_env_overlay` | `source_host`, `source_ip`, `source_cidr`, `dest_host`, `dest_ip`, `dest_cidr`, `ports` | `/api/v1/connections/:id/overlays` | yes: the preflight report shows the env's hosts and ports |
 | `credential_location_env_overlay` | `store_location`, `env_var_name` | none yet | yes: only `env_var_name` |
 | `firewall_rule_env_overlay` | `status`, `change_ref` | none yet | no |
 
@@ -218,7 +220,7 @@ The readiness check requires **each active system to have at least 1 active endp
 
 ## Connection
 
-A **connection** is the network reality between two endpoints: a source endpoint at one system reaches a destination endpoint at another. It captures `source_host` / `source_cidr`, `dest_host` / `dest_cidr`, `ports` (CSV), `protocol` (tcp / udp / http / https / grpc / amqp / sftp / custom), `direction` (outbound / inbound), and free-text `notes`. Per-environment hosts and ports live in `connection_env_overlay`.
+A **connection** is the network reality between two endpoints: a source endpoint at one system reaches a destination endpoint at another. It captures `source_host` / `source_ip` / `source_cidr`, `dest_host` / `dest_ip` / `dest_cidr`, `ports` (CSV), `protocol` (tcp / udp / http / https / grpc / amqp / sftp / custom), `direction` (outbound / inbound), and free-text `notes`. Per-environment hosts, IPs and ports live in `connection_env_overlay`. Each system also records its own `hostname` and `ip_address`; the connection form prefills empty host/IP fields from the systems of the chosen endpoints.
 
 A connection is what goes through firewalls, what egresses through a proxy, and what carries credentials. Firewall rules link to connections (and to flows that use them) via `firewall_rule_connection` and `firewall_rule_flow`. Credential locations link to a connection, to an endpoint, or to both, so the engine can resolve "which env var holds the API key for this endpoint on this connection".
 

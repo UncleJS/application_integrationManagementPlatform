@@ -4,6 +4,7 @@ import { Elysia, type Static, t } from "elysia";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
+import { assertNetFields } from "../../shared/net.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { assertParentWritable, assertProjectWritable, assertSameProject } from "../../repo/scope.ts";
@@ -21,6 +22,8 @@ const systemBody = t.Object({
   hosting: t.Optional(literalUnion(SYSTEM_HOSTING)),
   authMethod: t.Optional(literalUnion(SYSTEM_AUTH_METHOD)),
   baseUrl: t.Optional(t.String({ maxLength: 512 })),
+  hostname: t.Optional(t.String({ maxLength: 255 })),
+  ipAddress: t.Optional(t.String({ maxLength: 45 })),
   apiDocUrl: t.Optional(t.String({ maxLength: 512 })),
   rateLimitNotes: t.Optional(t.String()),
   sandboxAvailable: t.Optional(t.Boolean()),
@@ -44,9 +47,11 @@ const SYSTEM_PERSON_SCOPE = "system_id IN (SELECT id FROM `system` WHERE project
 
 const SYSTEM_COLS: Record<string, string> = {
   name: "name", role: "role", vendor: "vendor", product: "product", version: "version",
-  hosting: "hosting", authMethod: "auth_method", baseUrl: "base_url", apiDocUrl: "api_doc_url",
+  hosting: "hosting", authMethod: "auth_method", baseUrl: "base_url", hostname: "hostname", ipAddress: "ip_address", apiDocUrl: "api_doc_url",
   rateLimitNotes: "rate_limit_notes", sandboxAvailable: "sandbox_available", sorFor: "sor_for", notes: "notes",
 };
+
+const SYSTEM_NET = { hostKeys: ["hostname"], ipKeys: ["ipAddress"] };
 
 const systemIdParams = numericParams("systemId");
 const systemPersonParams = numericParams("systemId", "linkId");
@@ -84,17 +89,18 @@ export const systemRoutes = new Elysia({ name: "systems" })
     const projectId = params.projectId;
     await requireProjectWrite(actor, projectId);
     const b = body as SystemBody;
+    assertNetFields(b, SYSTEM_NET);
     return withAudit({
       actor, entityType: "system", action: "create", table: "system", projectId, requestId,
       run: async (conn) => {
         await assertProjectWritable(conn, projectId);
         const stableId = await issueProjectScopedStableId(conn, projectId, "system");
         const [res] = await conn.query<ResultSetHeader>(
-          `INSERT INTO \`system\` (project_id, stable_id, name, role, vendor, product, version, hosting, auth_method, base_url, api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+          `INSERT INTO \`system\` (project_id, stable_id, name, role, vendor, product, version, hosting, auth_method, base_url, hostname, ip_address, api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes, created_at_UTC, updated_at_UTC)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
           [
             projectId, stableId, b.name, b.role ?? "both", b.vendor ?? null, b.product ?? null, b.version ?? null,
-            b.hosting ?? null, b.authMethod ?? null, b.baseUrl ?? null, b.apiDocUrl ?? null,
+            b.hosting ?? null, b.authMethod ?? null, b.baseUrl ?? null, b.hostname ?? null, b.ipAddress ?? null, b.apiDocUrl ?? null,
             b.rateLimitNotes ?? null, !!b.sandboxAvailable, b.sorFor ?? null, b.notes ?? null,
           ],
         );
@@ -105,6 +111,7 @@ export const systemRoutes = new Elysia({ name: "systems" })
   .patch("/systems/:systemId", async ({ params, body, actor, requestId }) => {
     const id = params.systemId;
     const projectId = await authorizeRow(actor, "system", id, "write");
+    assertNetFields(body as Record<string, unknown>, SYSTEM_NET);
     const set = pickCols(body as Record<string, unknown>, SYSTEM_COLS);
     if (set.sandbox_available === null) set.sandbox_available = false;
     return updateRow({ actor, requestId, table: "system", entityType: "system", id, projectId, set });

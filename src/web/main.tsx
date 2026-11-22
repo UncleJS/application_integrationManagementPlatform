@@ -15,7 +15,13 @@ import { FlowDetail } from "./screens/FlowDetail.tsx";
 import { DeadLetter } from "./screens/DeadLetter.tsx";
 import { Audit } from "./screens/Audit.tsx";
 import { Validate } from "./screens/Validate.tsx";
-import { Members } from "./screens/Members.tsx";
+import { ProjectAccess } from "./screens/ProjectAccess.tsx";
+import { ClientList } from "./screens/ClientList.tsx";
+import { ClientDetail } from "./screens/ClientDetail.tsx";
+import { ChangePassword } from "./screens/ChangePassword.tsx";
+import { AdminShell } from "./screens/admin/AdminShell.tsx";
+import { Users } from "./screens/admin/Users.tsx";
+import { Groups } from "./screens/admin/Groups.tsx";
 import { Home } from "./screens/Home.tsx";
 import { UserGuide } from "./screens/Documents.tsx";
 import { RelationshipMap } from "./screens/RelationshipMap.tsx";
@@ -30,6 +36,14 @@ createRoot(root).render(
         <Route path="/" element={<App />}>
           <Route index element={<Home />} />
           <Route path="projects" element={<ProjectList />} />
+          <Route path="clients" element={<ClientList />} />
+          <Route path="clients/:clientId" element={<ClientDetail />} />
+          <Route path="account/password" element={<ChangePassword />} />
+          <Route path="admin" element={<AdminShell />}>
+            <Route index element={<Navigate to="users" replace />} />
+            <Route path="users" element={<Users />} />
+            <Route path="groups" element={<Groups />} />
+          </Route>
           <Route path="documents" element={<Navigate to="/documents/user-guide" replace />} />
           <Route path="documents/user-guide" element={<UserGuide />} />
           <Route path="projects/:projectId" element={<ProjectShell />}>
@@ -40,7 +54,8 @@ createRoot(root).render(
             <Route path="flows/:flowId" element={<FlowDetail />} />
             <Route path="dead-letter" element={<DeadLetter />} />
             <Route path="audit" element={<Audit />} />
-            <Route path="members" element={<Members />} />
+            <Route path="access" element={<ProjectAccess />} />
+            <Route path="members" element={<Navigate to="../access" replace />} />
             {entityScreens.map((es) => (
               <Route key={es.path} path={es.path} element={<EntityScreen key={es.path} schema={es} />} />
             ))}

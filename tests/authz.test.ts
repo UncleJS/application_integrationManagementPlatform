@@ -202,7 +202,12 @@ describe("members API", () => {
     expect((await member.call("GET", `/api/v1/projects/${p1.projId}`)).status).toBe(200);
     expect((await member.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=DEV&inline=true`)).status).toBe(403);
 
-    // A project editor (not admin) may manage members.
+    // A project editor may not manage members; the integration manager may.
+    expect((await projEditor.call("PATCH", `${base}/${m.id}`, { role: "editor" })).status).toBe(403);
+    expect((await projEditor.call("POST", base, { email: E.gEditor, role: "viewer" })).status).toBe(403);
+    expect((await projEditor.call("POST", `${base}/${m.id}/archive`, {})).status).toBe(403);
+    const projEditorId = (await q("SELECT id FROM app_user WHERE email = ?", [E.projEditor]))[0]!.id;
+    await admin.call("PUT", `/api/v1/projects/${p1.projId}/integration-manager`, { userId: projEditorId });
     const patched = await projEditor.patch(`${base}/${m.id}`, { role: "editor" });
     expect(patched.role).toBe("editor");
     expect((await member.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=DEV&inline=true`)).status).toBe(200);
@@ -222,7 +227,7 @@ describe("members API", () => {
     expect((await member.call("GET", `/api/v1/projects/${p1.projId}`)).status).toBe(200);
 
     const audit = await q(
-      "SELECT action FROM audit_entry WHERE entity_type = 'project_member' AND entity_id = ? ORDER BY id", [m.id],
+      "SELECT action FROM audit_entry WHERE entity_type = 'role_assignment' AND entity_id = ? ORDER BY id", [m.id],
     );
     expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(["update", "archive", "restore"]));
   });
@@ -235,7 +240,7 @@ describe("members API", () => {
     expect((await admin.call("POST", base, { email: E.gEditor, role: "viewer" })).status).toBe(409);
     expect((await admin.call("PATCH", `${base}/${m.id}`, { role: "editor" })).status).toBe(409);
     expect((await admin.call("POST", `${base}/${m.id}/archive`, {})).status).toBe(409);
-    const [row] = await q("SELECT role, archived_at_UTC FROM project_member WHERE id = ?", [m.id]);
+    const [row] = await q("SELECT role, archived_at_UTC FROM role_assignment WHERE id = ?", [m.id]);
     expect(row!.role).toBe("viewer");
     expect(row!.archived_at_UTC).toBeNull();
   });

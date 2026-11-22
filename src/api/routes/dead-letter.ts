@@ -49,7 +49,7 @@ export const deadLetterRoutes = new Elysia({ name: "dead-letter" })
     const out = await withAudit({
       actor, entityType: "dead_letter", entityId: id, action: "reprocess", table: "dead_letter", projectId, requestId,
       run: async (conn) => {
-        await assertProjectWritable(conn, projectId);
+        await assertProjectWritable(conn, projectId, { allowLocked: true }); // reprocessing is allowed while locked
         return enqueueDeadLetterReprocess(conn, id, { inline });
       },
     });

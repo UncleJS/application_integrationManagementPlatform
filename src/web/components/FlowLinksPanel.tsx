@@ -7,16 +7,19 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Select } from "./ui.tsx";
+import { useCanWriteProject } from "../access.ts";
+import { Link } from "react-router-dom";
 
 const ALL = 1000; // API max page size; a project never has more links than this in practice.
 
 interface LinkRow { id: number; ordinal: number; stable_id: string; [k: string]: unknown }
 interface Candidate { id: number; stable_id: string; archived_at_UTC?: string | null; [k: string]: unknown }
 
-interface KindConfig {
+export interface KindConfig {
   title: string;
   noun: string;
   childKey: "mapping_id" | "connection_id";
+  tab: "mappings" | "connections";       // project tab that opens one record via ?open=<id>
   linksUrl: (flowId: string) => string;
   candidatesUrl: (projectId: number) => string;
   unlinkUrl: (flowId: string, childId: number) => string;
@@ -24,11 +27,12 @@ interface KindConfig {
   hint: string;
 }
 
-const KINDS: Record<"mapping" | "connection", KindConfig> = {
+export const KINDS: Record<"mapping" | "connection", KindConfig> = {
   mapping: {
     title: "Mappings",
     noun: "mapping",
     childKey: "mapping_id",
+    tab: "mappings",
     linksUrl: (f) => `/api/v1/flows/${f}/mappings`,
     candidatesUrl: (p) => `/api/v1/projects/${p}/mappings`,
     unlinkUrl: (f, c) => `/api/v1/flows/${f}/mappings/${c}/archive`,
@@ -39,6 +43,7 @@ const KINDS: Record<"mapping" | "connection", KindConfig> = {
     title: "Connections",
     noun: "connection",
     childKey: "connection_id",
+    tab: "connections",
     linksUrl: (f) => `/api/v1/flows/${f}/connections`,
     candidatesUrl: (p) => `/api/v1/projects/${p}/connections`,
     unlinkUrl: (f, c) => `/api/v1/flows/${f}/connections/${c}/archive`,
@@ -47,8 +52,13 @@ const KINDS: Record<"mapping" | "connection", KindConfig> = {
   },
 };
 
-function LinkList({ kind, flowId, projectId, onChanged }: {
-  kind: KindConfig; flowId: string; projectId: number; onChanged?: () => void;
+// Opens the linked mapping/connection record on its own tab.
+export function linkedRecordUrl(kind: KindConfig, projectId: number | string, childId: number): string {
+  return `/projects/${projectId}/${kind.tab}?open=${childId}`;
+}
+
+export function LinkList({ kind, flowId, projectId, onChanged, canWrite }: {
+  kind: KindConfig; flowId: string; projectId: number; onChanged?: () => void; canWrite: boolean;
 }): JSX.Element {
   const selectId = useId();
   const [links, setLinks] = useState<LinkRow[] | null>(null);
@@ -134,18 +144,25 @@ function LinkList({ kind, flowId, projectId, onChanged }: {
             return (
               <li key={l.id} className="flex items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1 text-sm text-foreground">
                 <span className="tabnum w-6 text-foreground/70">{i + 1}.</span>
-                <span className="flex-1">{label}</span>
-                <Button variant="secondary" onClick={() => move(i, -1)} disabled={busy || i === 0}
-                  aria-label={`Move ${label} up`}>↑</Button>
-                <Button variant="secondary" onClick={() => move(i, 1)} disabled={busy || i === links.length - 1}
-                  aria-label={`Move ${label} down`}>↓</Button>
-                <Button variant="secondary" onClick={() => unlink(childId)} disabled={busy}
-                  aria-label={`Unlink ${label}`}>Unlink</Button>
+                <span className="flex-1">
+                  <Link className="underline" to={linkedRecordUrl(kind, projectId, childId)}>{label}</Link>
+                </span>
+                {canWrite && (
+                  <>
+                    <Button variant="secondary" onClick={() => move(i, -1)} disabled={busy || i === 0}
+                      aria-label={`Move ${label} up`}>↑</Button>
+                    <Button variant="secondary" onClick={() => move(i, 1)} disabled={busy || i === links.length - 1}
+                      aria-label={`Move ${label} down`}>↓</Button>
+                    <Button variant="secondary" onClick={() => unlink(childId)} disabled={busy}
+                      aria-label={`Unlink ${label}`}>Unlink</Button>
+                  </>
+                )}
               </li>
             );
           })}
         </ol>
       )}
+      {canWrite && (
       <div className="flex items-center gap-2">
         <label htmlFor={selectId} className="sr-only">Add {kind.noun}</label>
         <Select id={selectId} value={pick} onChange={(e) => setPick(e.target.value)} disabled={busy || available.length === 0}>
@@ -154,6 +171,7 @@ function LinkList({ kind, flowId, projectId, onChanged }: {
         </Select>
         <Button onClick={add} disabled={busy || !pick}>Link</Button>
       </div>
+      )}
     </div>
   );
 }
@@ -161,12 +179,14 @@ function LinkList({ kind, flowId, projectId, onChanged }: {
 export function FlowLinksPanel({ flowId, projectId, onChanged }: {
   flowId: string; projectId: number; onChanged?: () => void;
 }): JSX.Element {
+  // Viewers and locked projects see the links but cannot change them.
+  const canWrite = useCanWriteProject(String(projectId));
   return (
     <Card>
       <CardHeader>Mappings &amp; connections</CardHeader>
       <CardBody className="grid gap-4 md:grid-cols-2">
-        <LinkList kind={KINDS.mapping} flowId={flowId} projectId={projectId} onChanged={onChanged} />
-        <LinkList kind={KINDS.connection} flowId={flowId} projectId={projectId} onChanged={onChanged} />
+        <LinkList kind={KINDS.mapping} flowId={flowId} projectId={projectId} onChanged={onChanged} canWrite={canWrite} />
+        <LinkList kind={KINDS.connection} flowId={flowId} projectId={projectId} onChanged={onChanged} canWrite={canWrite} />
       </CardBody>
     </Card>
   );

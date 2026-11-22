@@ -5,7 +5,7 @@
 import React, { useContext, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
-import { MeContext } from "../App.tsx";
+import { LOCK_LABEL, MeContext } from "../access.ts";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 
@@ -16,6 +16,10 @@ interface ProjectRow {
   stable_id: string;
   name: string;
   status: string;
+  client_id?: number | null;
+  client_name?: string | null;
+  system_names?: string | null;
+  lock_state?: "admin" | "integration_manager" | "approved" | null;
   updated_at_UTC: string;
   archived_at_UTC?: string | null;
 }
@@ -95,8 +99,19 @@ export function Home(): JSX.Element {
                     <Link to={`/projects/${p.id}`}
                       className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1.5 text-sm text-foreground hover:bg-surface">
                       <Pill>{p.stable_id}</Pill>
-                      <span className="flex-1 font-medium">{p.name}</span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="font-medium">{p.name}</span>
+                        <span className="truncate text-xs text-foreground/70">
+                          Client: {p.client_id == null ? "Unassigned" : (p.client_name ?? `#${p.client_id}`)}
+                          {" · "}Systems: {p.system_names || "none yet"}
+                        </span>
+                      </span>
                       <span className="text-xs text-foreground/70">{p.status}</span>
+                      {p.lock_state && (
+                        <Pill tone={p.lock_state === "approved" ? "success" : "warning"}>
+                          {p.lock_state === "approved" ? "locked" : LOCK_LABEL[p.lock_state]}
+                        </Pill>
+                      )}
                       <span className="tabnum text-xs text-foreground/70">updated {formatUTCToLocal(p.updated_at_UTC)}</span>
                     </Link>
                   </li>

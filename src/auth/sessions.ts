@@ -44,6 +44,18 @@ export async function revokeSession(token: string, conn: Q = rawPool): Promise<b
   return res.affectedRows > 0;
 }
 
+// Revokes every live session of a user, optionally keeping the one whose
+// token is `exceptToken` (the caller's own session). Returns the count.
+export async function revokeUserSessions(conn: Q, userId: number, exceptToken?: string): Promise<number> {
+  const keep = exceptToken && TOKEN_RE.test(exceptToken) ? sessionKey(exceptToken) : null;
+  const [res] = await conn.query<ResultSetHeader>(
+    `UPDATE app_session SET revoked_at_UTC = UTC_TIMESTAMP(6)
+      WHERE user_id = ? AND revoked_at_UTC IS NULL${keep ? " AND id <> ?" : ""}`,
+    keep ? [userId, keep] : [userId],
+  );
+  return res.affectedRows;
+}
+
 export async function deleteStaleSessions(): Promise<number> {
   const [res] = await rawPool.query<ResultSetHeader>(
     `DELETE FROM app_session
@@ -58,13 +70,14 @@ interface SessionRow extends RowDataPacket {
   user_id: number;
   email: string;
   role: "admin" | "editor" | "viewer";
+  must_change_password: number;
   expires_at_UTC: Date;
 }
 
 export async function loadActor(token: string | undefined): Promise<Actor | null> {
   if (!token || !TOKEN_RE.test(token)) return null;
   const [rows] = await rawPool.query<SessionRow[]>(
-    `SELECT s.user_id, u.email, u.role, s.expires_at_UTC
+    `SELECT s.user_id, u.email, u.role, u.must_change_password, s.expires_at_UTC
        FROM app_session s
        JOIN app_user u ON u.id = s.user_id
       WHERE s.id = ? AND s.revoked_at_UTC IS NULL AND s.expires_at_UTC > UTC_TIMESTAMP(6)
@@ -73,5 +86,8 @@ export async function loadActor(token: string | undefined): Promise<Actor | null
   );
   const r = rows[0];
   if (!r) return null;
-  return { kind: "user", userId: r.user_id, email: r.email, role: r.role };
+  return {
+    kind: "user", userId: Number(r.user_id), email: r.email, role: r.role,
+    mustChangePassword: Number(r.must_change_password) === 1,
+  };
 }

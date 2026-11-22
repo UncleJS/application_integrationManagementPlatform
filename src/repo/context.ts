@@ -4,7 +4,7 @@
 // withAudit() must pass one — there is no anonymous-write path.
 
 export type Actor =
-  | { kind: "user"; userId: number; email: string; role: "admin" | "editor" | "viewer" }
+  | { kind: "user"; userId: number; email: string; role: "admin" | "editor" | "viewer"; mustChangePassword?: boolean }
   | { kind: "system"; label: string };
 
 export function actorLabel(a: Actor): string {

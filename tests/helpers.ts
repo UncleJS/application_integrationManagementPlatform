@@ -9,8 +9,9 @@ import { hashPassword } from "../src/auth/passwords.ts";
 //
 // Every integration test file calls resetDb() + resetStubs() in beforeAll and
 // then drives everything through the public REST API, so tests exercise the
-// same code paths users hit. Direct SQL is used only to create users (there is
-// no user-management API) and to assert on engine state.
+// same code paths users hit. Direct SQL is used only to create users quickly
+// (bypassing the forced password change of /admin/users) and to assert on
+// engine state.
 
 export const API_BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:28611";
 export const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:28602";
@@ -125,6 +126,7 @@ export class TestClient {
   get<T = any>(path: string): Promise<T> { return this.ok("GET", path); }
   post<T = any>(path: string, body?: unknown): Promise<T> { return this.ok("POST", path, body ?? {}); }
   patch<T = any>(path: string, body?: unknown): Promise<T> { return this.ok("PATCH", path, body ?? {}); }
+  put<T = any>(path: string, body?: unknown): Promise<T> { return this.ok("PUT", path, body ?? {}); }
 }
 
 export async function clientFor(email: string, password: string): Promise<TestClient> {
@@ -258,4 +260,26 @@ export async function setupIntegrationFile(): Promise<void> {
   await waitForApi();
   await resetDb();
   await resetStubs();
+}
+
+// Clients, groups and grants via the API (admin client expected).
+export async function createClient(admin: TestClient, code: string, name = code): Promise<any> {
+  return admin.post("/api/v1/clients", { code, name });
+}
+
+export async function createGroup(admin: TestClient, name: string, userIds: number[] = []): Promise<any> {
+  const g = await admin.post("/api/v1/admin/groups", { name });
+  for (const userId of userIds) await admin.post(`/api/v1/admin/groups/${g.id}/members`, { userId });
+  return g;
+}
+
+export async function grant(
+  c: TestClient, scope: { clientId: number } | { projectId: number },
+  principal: { userId: number } | { groupId: number }, role: string,
+): Promise<any> {
+  const path = "clientId" in scope ? `/api/v1/clients/${scope.clientId}/roles` : `/api/v1/projects/${scope.projectId}/roles`;
+  const body = "userId" in principal
+    ? { principalType: "user", userId: principal.userId, role }
+    : { principalType: "group", groupId: principal.groupId, role };
+  return c.post(path, body);
 }

@@ -1,28 +1,37 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
-import React, { useCallback, useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "./api.ts";
 import { Button, ErrorBox } from "./components/ui.tsx";
 import { ThemeToggle } from "./components/ThemeToggle.tsx";
 import { Footer } from "./components/Footer.tsx";
+import { MeContext, ReloadMeContext, isAdmin, type Me } from "./access.ts";
 
-export interface Me { kind: "user"; userId: number; email: string; role: "admin" | "editor" | "viewer" }
+// Re-exported for older imports; the definitions live in access.ts.
+export { MeContext, type Me };
 
-export const MeContext = React.createContext<Me | null>(null);
+const PASSWORD_PATH = "/account/password";
+
+const navCls = ({ isActive }: { isActive: boolean }) =>
+  `rounded-md px-2 py-1 text-foreground ${isActive ? "bg-elevated underline" : "underline hover:bg-elevated"}`;
 
 export function App(): JSX.Element {
   const nav = useNavigate();
   const loc = useLocation();
   const [me, setMe] = useState<Me | null>(null);
+  const meRef = useRef<Me | null>(null);
+  meRef.current = me;
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const retry = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
+    // A reload with a session already loaded refreshes quietly (no loading screen).
     const ac = new AbortController();
-    setLoading(true); setErr(null);
+    if (!meRef.current) setLoading(true);
+    setErr(null);
     api.get<Me>("/api/v1/auth/me", { signal: ac.signal })
       .then((m) => { setMe(m); setErr(null); setLoading(false); })
       .catch((e) => {
@@ -60,16 +69,31 @@ export function App(): JSX.Element {
   }
   if (!me) return <></>;
 
+  // A temporary password must be replaced before anything else works.
+  if (me.mustChangePassword && loc.pathname !== PASSWORD_PATH) {
+    return <Navigate to={PASSWORD_PATH} replace />;
+  }
+
   return (
+    <ReloadMeContext.Provider value={retry}>
     <MeContext.Provider value={me}>
       <div className="flex h-screen w-screen">
         <main className="flex flex-1 flex-col bg-background">
           <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-2">
             <Link to="/" className="text-base font-semibold text-foreground">IMP — Integration Management Platform</Link>
             <div className="flex items-center gap-2 text-sm text-foreground">
-              <span>{me.email} <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-xs text-foreground">{me.role}</span></span>
-              <Link className="text-foreground underline" to="/documents/user-guide">Documents</Link>
+              {!me.mustChangePassword && (
+                <nav aria-label="Main" className="flex items-center gap-1">
+                  <NavLink className={navCls} to="/projects">Projects</NavLink>
+                  <NavLink className={navCls} to="/clients">Clients</NavLink>
+                  {isAdmin(me) && <NavLink className={navCls} to="/admin">Admin</NavLink>}
+                  <NavLink className={navCls} to="/documents/user-guide">Documents</NavLink>
+                </nav>
+              )}
               <a className="text-foreground underline" href="/docs" target="_blank" rel="noreferrer">API docs</a>
+              <Link to={PASSWORD_PATH} className="text-foreground" title="Change password">
+                {me.displayName || me.email} <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-xs text-foreground">{me.role}</span>
+              </Link>
               <ThemeToggle />
               <Button variant="ghost" onClick={logout}>Logout</Button>
             </div>
@@ -81,5 +105,6 @@ export function App(): JSX.Element {
         </main>
       </div>
     </MeContext.Provider>
+    </ReloadMeContext.Provider>
   );
 }

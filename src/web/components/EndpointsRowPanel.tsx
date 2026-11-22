@@ -10,6 +10,8 @@ import { Button, Card, CardBody, CardHeader, ErrorBox, Pill } from "./ui.tsx";
 import { EntityTable, type ColumnDef } from "./EntityTable.tsx";
 import { EntityForm } from "./EntityForm.tsx";
 import { Modal } from "./Modal.tsx";
+import { useCanWriteProject } from "../access.ts";
+import { SummaryLinks } from "./SummaryLinks.tsx";
 
 interface SystemRow {
   id: number;
@@ -45,6 +47,8 @@ export function EndpointsRowPanel({
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [params, setParams] = useSearchParams();
+  // Viewers and locked projects can browse endpoints but not change them.
+  const canWrite = useCanWriteProject(projectId);
 
   // Deep link from the Map tab: ?system=<id>&endpoint=<id> opens this system's
   // endpoints window with that endpoint in the editor.
@@ -86,13 +90,16 @@ export function EndpointsRowPanel({
     return load();
   }
 
-  const summary = (() => {
-    if (rows == null) return "Endpoints: loading…";
-    const shown = active.slice(0, SUMMARY_LIMIT).map(endpointLabel).join(", ");
-    const more = active.length > SUMMARY_LIMIT ? `, … (+${active.length - SUMMARY_LIMIT} more)` : "";
-    if (active.length === 0) return "Endpoints (0): none yet";
-    return `Endpoints (${active.length}): ${shown}${more}`;
-  })();
+  // Each endpoint links to this page's own deep link (handled above), which
+  // opens this window with that endpoint in the editor.
+  const summary = (
+    <SummaryLinks title="Endpoints" limit={SUMMARY_LIMIT} emptyText="none yet"
+      items={rows == null ? null : active.map((r) => ({
+        key: r.id,
+        label: endpointLabel(r),
+        to: `?system=${system.id}&endpoint=${r.id}`,
+      }))} />
+  );
 
   return (
     <div className="flex items-center justify-between gap-2 text-sm text-foreground">
@@ -102,7 +109,7 @@ export function EndpointsRowPanel({
         {err && <span className="text-danger">— {err}</span>}
       </div>
       <Button variant="secondary" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
-        Manage endpoints
+        {canWrite ? "Manage endpoints" : "View endpoints"}
       </Button>
       <Modal
         open={open}
@@ -121,6 +128,7 @@ export function EndpointsRowPanel({
           rows={rows}
           onReload={afterMutate}
           initialEditId={editId}
+          canWrite={canWrite}
         />
       </Modal>
     </div>
@@ -128,12 +136,13 @@ export function EndpointsRowPanel({
 }
 
 function EndpointsManageBody({
-  systemId, rows, onReload, initialEditId,
+  systemId, rows, onReload, initialEditId, canWrite,
 }: {
   systemId: number;
   rows: EndpointRow[] | null;
   onReload: () => Promise<void>;
   initialEditId?: number | null;   // open this endpoint's editor once rows load
+  canWrite: boolean;               // false: read-only list, no create/edit/archive/restore
 }) {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<EndpointRow | null>(null);
@@ -142,12 +151,14 @@ function EndpointsManageBody({
   const handledEditId = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!initialEditId || rows == null || handledEditId.current === initialEditId) return;
+    // Cleared on close: let the same endpoint's link open its editor again.
+    if (!initialEditId) { handledEditId.current = null; return; }
+    if (!canWrite || !initialEditId || rows == null || handledEditId.current === initialEditId) return;
     handledEditId.current = initialEditId;
     const row = rows.find((r) => r.id === initialEditId);
     if (row && row.archived_at_UTC == null) { setEditing(row); setCreating(false); }
     else setErr(row ? `Endpoint #${initialEditId} is archived.` : `Endpoint #${initialEditId} not found on this system.`);
-  }, [initialEditId, rows]);
+  }, [canWrite, initialEditId, rows]);
   const [busy, setBusy] = useState<number | null>(null);
 
   async function onArchive(id: number) {
@@ -214,14 +225,16 @@ function EndpointsManageBody({
           Show archived
           {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
         </label>
-        <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>
-          {creating ? "Cancel" : "New endpoint"}
-        </Button>
+        {canWrite && (
+          <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>
+            {creating ? "Cancel" : "New endpoint"}
+          </Button>
+        )}
       </div>
 
       {err && <ErrorBox>{err}</ErrorBox>}
 
-      {creating && (
+      {canWrite && creating && (
         <Card>
           <CardHeader>New endpoint</CardHeader>
           <CardBody>
@@ -238,7 +251,7 @@ function EndpointsManageBody({
         </Card>
       )}
 
-      {editing && (
+      {canWrite && editing && (
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
@@ -268,11 +281,11 @@ function EndpointsManageBody({
 
       <EntityTable
         rows={visibleRows}
-        columns={[...columns, actionColumn]}
-        onRow={(r) => { setEditing(r); setCreating(false); }}
+        columns={canWrite ? [...columns, actionColumn] : columns}
+        onRow={canWrite ? (r) => { setEditing(r); setCreating(false); } : undefined}
         canOpen={(r) => r.archived_at_UTC == null}
         rowLabel={() => "Open to edit"}
-        emptyText={showArchived ? "No endpoints." : "No active endpoints. Click 'New endpoint' to add one."}
+        emptyText={showArchived ? "No endpoints." : canWrite ? "No active endpoints. Click 'New endpoint' to add one." : "No active endpoints."}
       />
     </div>
   );

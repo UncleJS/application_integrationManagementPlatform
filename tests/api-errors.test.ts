@@ -88,6 +88,19 @@ describe("audit scoping", () => {
     expect(auditB.map((a) => Number(a.entity_id))).toEqual([sys.id]);
     expect(auditB.every((a) => Number(a.project_id) === pb.id)).toBe(true);
   });
+
+  test("audit entries carry before/after snapshots as JSON objects", async () => {
+    const p = await c.post("/api/v1/projects", { name: "Audit diff" });
+    const sys = await c.post(`/api/v1/projects/${p.id}/systems`, { name: "Before", baseUrl: "http://a" });
+    await c.patch(`/api/v1/systems/${sys.id}`, { name: "After" });
+    const audit = await c.get<any[]>(`/api/v1/projects/${p.id}/audit?entityType=system`);
+    const create = audit.find((a) => a.action === "create");
+    const update = audit.find((a) => a.action === "update");
+    expect(create.before_json).toBeNull();
+    expect(create.after_json.name).toBe("Before");
+    expect(update.before_json.name).toBe("Before");
+    expect(update.after_json.name).toBe("After");
+  });
 });
 
 describe("health", () => {

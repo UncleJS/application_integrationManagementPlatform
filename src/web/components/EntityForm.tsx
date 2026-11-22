@@ -24,6 +24,11 @@ export interface FieldDef {
   render?: (ctx: EntityFormContext) => React.ReactNode;
   // Shown only when editing an existing row (e.g. server-issued IDs).
   editOnly?: boolean;
+  // Called after the user changes this field. The returned values fill other
+  // fields, but only fields that are still empty (user input is never
+  // overwritten). Errors are ignored.
+  onChange?: (value: unknown, ctx: EntityFormContext & { values: Record<string, unknown> }) =>
+    Promise<Record<string, unknown> | void> | Record<string, unknown> | void;
 }
 
 export interface EntityFormContext {
@@ -75,6 +80,24 @@ export function EntityForm({
   const editing = initial != null;
 
   function set(k: string, v: unknown) { setValues((s) => ({ ...s, [k]: v })); }
+
+  function change(f: FieldDef, v: unknown) {
+    set(f.key, v);
+    if (!f.onChange) return;
+    Promise.resolve(f.onChange(v, { ...(context ?? {}), values: { ...values, [f.key]: v } }))
+      .then((fill) => {
+        if (!fill) return;
+        setValues((s) => {
+          const next = { ...s };
+          for (const [k, fv] of Object.entries(fill)) {
+            const cur = next[k];
+            if ((cur === undefined || cur === null || cur === "") && fv != null && fv !== "") next[k] = fv;
+          }
+          return next;
+        });
+      })
+      .catch(() => { /* prefill is best effort */ });
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -140,7 +163,7 @@ export function EntityForm({
                 fkKind={f.fkKind}
                 projectId={context?.projectId}
                 value={values[f.key]}
-                onChange={(v) => set(f.key, v)}
+                onChange={(v) => change(f, v)}
                 required={f.required}
               />
             )}

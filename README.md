@@ -124,7 +124,7 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 | `logs.sh [unit\|all] [--no-follow] [journalctl args]` | `journalctl --user -o short-iso` for a unit (default `imp-dev`). |
 | `exec.sh [cmd]` | Run a command inside `imp-dev` (default `bash`), e.g. `./scripts/exec.sh bun run typecheck`. |
 | `migrate.sh` | Apply DB migrations (they also run automatically when `imp-dev` starts). |
-| `seed.sh` | Seed the ACME Sync sample project through the API. |
+| `seed.sh` | Seed the ACME Sync sample project through the API. `--backfill` fills demo hostnames/IPs into ACME projects seeded before 0007. |
 | `lock.sh [--fresh]` | Regenerate `bun.lock` in a throwaway container. |
 
 `./dev.sh` is a compatibility wrapper (`up`, `down`, `restart`, `logs`, `exec`, `migrate`, `seed`, `test`, `lock`, `purge`) that forwards to these scripts.
@@ -170,6 +170,12 @@ OpenAPI spec at `/openapi.json` (non-production). Login via `POST /api/v1/auth/l
 ```
 
 This logs in as the bootstrap admin and POSTs everything (3 systems, their endpoints, connections, a firewall rule, 6 people with RACI, credential locations, an SoR entry, mappings and 3 flows — including a deliberately failing flow so the dead-letter screen is populated) through the **public REST API only**, with no SQL fixtures.
+
+ACME projects seeded before migration 0007 have no hostnames or IPs. Fill them in (only empty fields, or hosts still holding an old seed value; safe to re-run):
+
+```sh
+./scripts/seed.sh --backfill
+```
 
 [↑ Back to TOC](#table-of-contents)
 

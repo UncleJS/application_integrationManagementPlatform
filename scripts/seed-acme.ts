@@ -9,6 +9,20 @@ interface Created { id: number; stable_id?: string; [k: string]: unknown }
 // Seeds the sample "ACME Sync" project by calling the public REST API only.
 // Idempotent-ish: re-running creates a new project, which is fine for demo.
 // In tests we wipe the DB first.
+//
+// --backfill: create nothing; fill the demo hostnames/IPs into ACME projects
+// seeded before migration 0007 (only empty fields, or hosts still holding an
+// old seed value). Safe to re-run.
+
+const USAGE = `Usage: bun run scripts/seed-acme.ts [--backfill]
+  (no args)    create a new "ACME Sync <timestamp>" sample project
+  --backfill   fill demo hostnames/IPs into existing ACME Sync projects
+  -h, --help   show this help`;
+const ARGS = process.argv.slice(2);
+if (ARGS.includes("-h") || ARGS.includes("--help")) { console.log(USAGE); process.exit(0); }
+const unknownArg = ARGS.find((a) => a !== "--backfill");
+if (unknownArg) { console.error(`[seed] unknown option: ${unknownArg}\n${USAGE}`); process.exit(2); }
+const BACKFILL = ARGS.includes("--backfill");
 
 const BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:28601";
 const EMAIL = process.env.IMP_BOOTSTRAP_ADMIN_EMAIL ?? "admin@example.com";
@@ -29,9 +43,74 @@ const BILLING_IP = "10.20.2.10";
 const NOTIFY_HOST = "notifier.acme.internal";
 const NOTIFY_IP = "10.20.3.10";
 
+const CRM = { host: CRM_HOST, ip: CRM_IP };
+const BILLING = { host: BILLING_HOST, ip: BILLING_IP };
+const NOTIFY = { host: NOTIFY_HOST, ip: NOTIFY_IP };
+
+// Seeded system name → address (used by create and --backfill).
+const SYSTEM_ADDR: Record<string, { host: string; ip: string }> = {
+  "ACME CRM": CRM, "ACME Billing": BILLING, "ACME Notifier": NOTIFY,
+};
+type Side = { host: string; ip: string };
+const connAddr = (src: Side, dst: Side) => ({ sourceHost: src.host, sourceIp: src.ip, destHost: dst.host, destIp: dst.ip });
+// Seeded connection name → source/dest address.
+const CONN_ADDR: Record<string, ReturnType<typeof connAddr>> = {
+  "CRM → Billing customers": connAddr(CRM, BILLING),
+  "Billing → CRM order webhook": connAddr(BILLING, CRM),
+  "CRM → Notifier orders": connAddr(CRM, NOTIFY),
+};
+// Host values written by seeds before 0007; safe to replace.
+const OLD_SEED_HOSTS = new Set(["localhost", "nonexistent.acme.test", new URL(CRM_URL).hostname, new URL(BILLING_URL).hostname]);
+
+const blank = (v: unknown) => v == null || v === "";
+
+async function backfill(c: ImpClient): Promise<void> {
+  const projects = await c.get<Created[]>("/api/v1/projects?limit=1000");
+  const acme = projects.filter((p) => String(p.name ?? "").startsWith("ACME Sync "));
+  if (acme.length === 0) { console.log("[seed] backfill: no ACME Sync projects found"); return; }
+  let total = 0;
+  for (const p of acme) {
+    let nSys = 0, nConn = 0;
+    try {
+      const systems = await c.get<Created[]>(`/api/v1/projects/${p.id}/systems?limit=1000`);
+      for (const s of systems) {
+        const a = SYSTEM_ADDR[String(s.name)];
+        if (!a) continue;
+        const patch: Record<string, string> = {};
+        if (blank(s.hostname)) patch.hostname = a.host;
+        if (blank(s.ip_address)) patch.ipAddress = a.ip;
+        if (Object.keys(patch).length === 0) continue;
+        await c.patch(`/api/v1/systems/${s.id}`, patch);
+        nSys++;
+      }
+      const conns = await c.get<Created[]>(`/api/v1/projects/${p.id}/connections?limit=1000`);
+      for (const cn of conns) {
+        const a = CONN_ADDR[String(cn.name)];
+        if (!a) continue;
+        const patch: Record<string, string> = {};
+        const hostStale = (v: unknown) => blank(v) || OLD_SEED_HOSTS.has(String(v));
+        if (hostStale(cn.source_host) && cn.source_host !== a.sourceHost) patch.sourceHost = a.sourceHost;
+        if (hostStale(cn.dest_host) && cn.dest_host !== a.destHost) patch.destHost = a.destHost;
+        if (blank(cn.source_ip)) patch.sourceIp = a.sourceIp;
+        if (blank(cn.dest_ip)) patch.destIp = a.destIp;
+        if (Object.keys(patch).length === 0) continue;
+        await c.patch(`/api/v1/connections/${cn.id}`, patch);
+        nConn++;
+      }
+    } catch (e) {
+      console.warn(`[seed] backfill: project #${p.id} (${p.stable_id}) skipped after ${nSys} systems, ${nConn} connections: ${(e as Error).message}`);
+      continue;
+    }
+    total += nSys + nConn;
+    console.log(`[seed] backfill: project #${p.id} (${p.stable_id}) — ${nSys} systems, ${nConn} connections updated`);
+  }
+  console.log(`[seed] backfill done: ${total} rows updated`);
+}
+
 async function main(): Promise<void> {
   const c = new ImpClient(BASE);
   await c.login(EMAIL, PASS!);
+  if (BACKFILL) { await backfill(c); return; }
 
   // Client "ACME" (find or create) with a sample read-only group on it.
   const clients = await c.get<Created[]>("/api/v1/clients?includeArchived=true");
@@ -98,7 +177,7 @@ async function main(): Promise<void> {
     vendor: "ACME Inc.", product: "ACME CRM", version: "2026.5",
     hosting: "saas", authMethod: "api_key",
     baseUrl: CRM_URL, apiDocUrl: "https://acme.test/crm/docs",
-    hostname: CRM_HOST, ipAddress: CRM_IP,
+    hostname: SYSTEM_ADDR["ACME CRM"]!.host, ipAddress: SYSTEM_ADDR["ACME CRM"]!.ip,
     rateLimitNotes: "60 req/min per token", sandboxAvailable: true,
     sorFor: "Customer",
     notes: "System of record for customer master data.",
@@ -108,7 +187,7 @@ async function main(): Promise<void> {
     vendor: "ACME Inc.", product: "ACME Billing", version: "2026.4",
     hosting: "saas", authMethod: "api_key",
     baseUrl: BILLING_URL,
-    hostname: BILLING_HOST, ipAddress: BILLING_IP,
+    hostname: SYSTEM_ADDR["ACME Billing"]!.host, ipAddress: SYSTEM_ADDR["ACME Billing"]!.ip,
     sorFor: "Invoice",
     notes: "Receives customer + order events.",
   });
@@ -117,7 +196,7 @@ async function main(): Promise<void> {
     vendor: "ACME Inc.", product: "ACME Notifier", version: "2026.1",
     hosting: "saas", authMethod: "api_key",
     baseUrl: "http://nonexistent.acme.test",  // deliberately broken for the failing flow
-    hostname: NOTIFY_HOST, ipAddress: NOTIFY_IP,
+    hostname: SYSTEM_ADDR["ACME Notifier"]!.host, ipAddress: SYSTEM_ADDR["ACME Notifier"]!.ip,
     notes: "Sends notifications; intentionally unreachable in this seed to demonstrate dead-letter.",
   });
   console.log(`[seed] systems: ${sysCRM.stable_id} ${sysBILL.stable_id} ${sysNOTIFY.stable_id}`);
@@ -161,21 +240,21 @@ async function main(): Promise<void> {
   const connCRMtoBILL = await c.post<Created>(`/api/v1/projects/${projId}/connections`, {
     name: "CRM → Billing customers",
     sourceEndpointId: epCRMcustomers.id, destEndpointId: epBILLcustomers.id,
-    sourceHost: CRM_HOST, sourceIp: CRM_IP, destHost: BILLING_HOST, destIp: BILLING_IP,
+    ...CONN_ADDR["CRM → Billing customers"],
     ports: "28603", protocol: "https", direction: "outbound",
     notes: "Used by FLOW-01 (nightly Customer sync).",
   });
   const connBILLtoCRM = await c.post<Created>(`/api/v1/projects/${projId}/connections`, {
     name: "Billing → CRM order webhook",
     sourceEndpointId: epBILLorders.id, destEndpointId: epCRMorderWebhook.id,
-    sourceHost: BILLING_HOST, sourceIp: BILLING_IP, destHost: CRM_HOST, destIp: CRM_IP,
+    ...CONN_ADDR["Billing → CRM order webhook"],
     ports: "28601", protocol: "https", direction: "inbound",
     notes: "Inbound webhook into IMP, then forwarded to CRM. Demonstrates inbound direction.",
   });
   const connCRMtoNOTIFY = await c.post<Created>(`/api/v1/projects/${projId}/connections`, {
     name: "CRM → Notifier orders",
     sourceEndpointId: epCRMcustomers.id, destEndpointId: epNOTIFYorders.id,
-    sourceHost: CRM_HOST, sourceIp: CRM_IP, destHost: NOTIFY_HOST, destIp: NOTIFY_IP,
+    ...CONN_ADDR["CRM → Notifier orders"],
     ports: "443", protocol: "https", direction: "outbound",
     notes: "Used by FLOW-03 (intentionally failing).",
   });

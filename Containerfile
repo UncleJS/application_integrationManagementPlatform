@@ -12,8 +12,9 @@ LABEL io.imp.project=imp
 
 ARG BUN_VERSION=1.4.4
 
+# git-core: design releases are committed and pushed with the git CLI (optional Git target).
 RUN microdnf install -y --nodocs curl tar gzip ca-certificates shadow-utils gawk procps-ng \
-        iputils bind-utils nmap-ncat unzip findutils \
+        iputils bind-utils nmap-ncat unzip findutils git-core \
     && microdnf clean all
 
 # Pinned Bun release, verified against the release's SHASUMS256.txt.

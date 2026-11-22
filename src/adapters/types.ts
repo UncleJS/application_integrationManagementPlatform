@@ -27,6 +27,16 @@ export interface ExecutionSummary {
   errorSummary: string | null;
 }
 
+/** A workflow definition for Git (Phase 2), without runtime state or secret values. */
+export interface WorkflowExport {
+  id: string;
+  name: string;
+  updatedAtUTC: string | null;
+  /** Engine's own version id of the definition, when it reports one. */
+  versionId: string | null;
+  definition: Record<string, unknown>;
+}
+
 export interface ExecutionAdapter {
   readonly kind: EngineKind;
   testConnection(): Promise<{ ok: boolean; message: string }>;
@@ -39,6 +49,8 @@ export interface ExecutionAdapter {
   getExecution(executionId: string): Promise<ExecutionSummary | null>;
   /** Short error message of a failed run (one extra call), or null when there is none. */
   executionError(executionId: string): Promise<string | null>;
+  /** Workflow definition for a design release (credential references only). */
+  exportWorkflow(id: string): Promise<WorkflowExport>;
   /** Link to a workflow in the engine's own UI. */
   workflowUrl(id: string): string;
   executionUrl(workflowId: string, executionId: string): string;

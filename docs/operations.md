@@ -27,6 +27,7 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
   - [seed.sh](#seedsh)
   - [test.sh](#testsh)
   - [lock.sh](#locksh)
+  - [forgejo-admin.sh](#forgejo-adminsh)
   - [uninstall.sh](#uninstallsh)
   - [dev.sh (compatibility wrapper)](#devsh-compatibility-wrapper)
 - [Dev loop](#dev-loop)
@@ -42,6 +43,11 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
   - [Execution targets and API keys](#execution-targets-and-api-keys)
   - [Background sync and limits](#background-sync-and-limits)
   - [Bundled n8n container (optional)](#bundled-n8n-container-optional)
+- [Git host (Forgejo, optional)](#git-host-forgejo-optional)
+  - [Enabling the bundled Forgejo](#enabling-the-bundled-forgejo)
+  - [Admin account and access token](#admin-account-and-access-token)
+  - [Using it as a Git target from IMP](#using-it-as-a-git-target-from-imp)
+  - [Data, backup and removal](#data-backup-and-removal)
 - [Backups](#backups)
   - [Logical backup (preferred)](#logical-backup-preferred)
   - [Volume snapshot (fast, version-locked)](#volume-snapshot-fast-version-locked)
@@ -103,13 +109,13 @@ To follow the logs while you work, use `./scripts/logs.sh`. To restart after cha
 
 ## Lifecycle scripts reference
 
-All scripts live in `scripts/`, work from any directory (they `cd` to the repo root), support `-h`/`--help`, and are idempotent. Shared names live in `scripts/common.sh`: pod `imp-pod` (unit `imp-pod-pod.service`), containers `imp-postgres` and `imp-dev`, images `localhost/imp-dev:latest` and `localhost/imp-postgres:latest`, volumes `imp-postgres-data` and `imp-workspace`, ports 28600 (web) and 28601 (API), test API port 28611. The optional bundled n8n adds container `imp-n8n` (image `docker.io/n8nio/n8n:2.46.5`, read from `quadlet/imp-n8n.container`), volume `imp-n8n-data` and port 28604 on loopback. Everything carries the label `io.imp.project=imp`. Script log lines use `yyyy-MM-dd HH:mm:ss` in UTC. `common.sh` also lists the legacy names (`imp-mariadb`, `imp-stub-crm`, `imp-stub-billing`, volume `imp-mariadb-data`) so `install.sh` and `uninstall.sh` can clean up older installs.
+All scripts live in `scripts/`, work from any directory (they `cd` to the repo root), support `-h`/`--help`, and are idempotent. Shared names live in `scripts/common.sh`: pod `imp-pod` (unit `imp-pod-pod.service`), containers `imp-postgres` and `imp-dev`, images `localhost/imp-dev:latest` and `localhost/imp-postgres:latest`, volumes `imp-postgres-data` and `imp-workspace`, ports 28600 (web) and 28601 (API), test API port 28611. The optional bundled n8n adds container `imp-n8n` (image `docker.io/n8nio/n8n:2.46.5`, read from `quadlet/imp-n8n.container`), volume `imp-n8n-data` and port 28604 on loopback. The optional bundled Forgejo adds container `imp-forgejo` (image `codeberg.org/forgejo/forgejo:15.0.12-rootless`, read from `quadlet/imp-forgejo.container`), volume `imp-forgejo-data` and port 28605 on loopback. Everything carries the label `io.imp.project=imp`. Script log lines use `yyyy-MM-dd HH:mm:ss` in UTC. `common.sh` also lists the legacy names (`imp-mariadb`, `imp-stub-crm`, `imp-stub-billing`, volume `imp-mariadb-data`) so `install.sh` and `uninstall.sh` can clean up older installs.
 
 [↑ Back to TOC](#table-of-contents)
 
 ### install.sh
 
-`./scripts/install.sh [--no-build] [--with-n8n | --without-n8n]`
+`./scripts/install.sh [--no-build] [--with-n8n | --without-n8n] [--with-forgejo | --without-forgejo]`
 
 1. Checks prerequisites: `podman` present and rootless, a working `systemctl --user` session, the repo-local `.env` and `.env.postgres` present (create them from the `.example` files), each holding only its own container's secrets, the same `IMP_DB_NAME`/`IMP_DB_USER`/`IMP_DB_PASSWORD` in both (compared, never printed), and no stale `~/.config/containers/systemd/imp.env`.
 2. Builds both images via `build.sh` (skip with `--no-build`); the PostgreSQL base image `docker.io/library/postgres:18.7` is pulled by that build.
@@ -123,19 +129,25 @@ The n8n flags (see [Bundled n8n container (optional)](#bundled-n8n-container-opt
 - `--without-n8n` stops `imp-n8n` and removes its units. Its data (the `imp-n8n-data` volume and the `n8n` database) is kept.
 - Without either flag, an installed n8n stays installed (its units are refreshed) and a host without it stays without it.
 
-Turning n8n on or off changes the pod's published ports, which only takes effect when the pod is recreated: run `./scripts/restart.sh` afterwards.
+The Forgejo flags work the same way and can be combined with the n8n flags (see [Git host (Forgejo, optional)](#git-host-forgejo-optional)):
+
+- `--with-forgejo` also installs the optional bundled Forgejo: `imp-forgejo.container`, `imp-forgejo-data.volume` and the pod drop-in `imp-pod.pod.d/60-imp-forgejo.conf`, which publishes `127.0.0.1:28605`. If `.env.forgejo` is missing, it is created from `.env.forgejo.example` with every `change-me…` value replaced by a random 64-character hex string (mode `0600`, values never printed). It pulls the Forgejo image unless `--no-build` is given.
+- `--without-forgejo` stops `imp-forgejo` and removes its units. Its data (the `imp-forgejo-data` volume with the Git repositories, and the `forgejo` database) is kept.
+- Without either flag, an installed Forgejo stays installed and a host without it stays without it.
+
+Turning n8n or Forgejo on or off changes the pod's published ports, which only takes effect when the pod is recreated: run `./scripts/restart.sh` afterwards.
 
 [↑ Back to TOC](#table-of-contents)
 
 ### build.sh
 
-`./scripts/build.sh [--with-n8n] [podman build args]` builds `localhost/imp-dev:latest` from the `Containerfile` and `localhost/imp-postgres:latest` from `db/Containerfile` (the official `postgres:18.7` image plus the first-init script `db/initdb/10-imp-role.sh`), and prunes dangling images carrying the project label. Extra arguments apply to both builds. The image is based on a pinned UBI 10.3 minimal image, installs Bun 1.4.4 from the release zip (verified against `SHASUMS256`), runs as user `bun` (uid 10001), installs dependencies with `bun install --frozen-lockfile`, then copies `tsconfig*`, `scripts/`, `tests/` and `src/`. Docs are not copied into the image. When the optional n8n is installed, or with `--with-n8n`, it also pulls the pinned `docker.io/n8nio/n8n:2.46.5` image (nothing is built for n8n).
+`./scripts/build.sh [--with-n8n] [--with-forgejo] [podman build args]` builds `localhost/imp-dev:latest` from the `Containerfile` and `localhost/imp-postgres:latest` from `db/Containerfile` (the official `postgres:18.7` image plus the first-init script `db/initdb/10-imp-role.sh`), and prunes dangling images carrying the project label. Extra arguments apply to both builds. The image is based on a pinned UBI 10.3 minimal image, installs Bun 1.4.4 from the release zip (verified against `SHASUMS256`), runs as user `bun` (uid 10001), installs dependencies with `bun install --frozen-lockfile`, then copies `tsconfig*`, `scripts/`, `tests/` and `src/`. Docs are not copied into the image. When the optional n8n is installed, or with `--with-n8n`, it also pulls the pinned `docker.io/n8nio/n8n:2.46.5` image (nothing is built for n8n). Likewise, when the optional Forgejo is installed, or with `--with-forgejo`, it pulls `codeberg.org/forgejo/forgejo:15.0.12-rootless`. The `imp-postgres` image also carries the ensure scripts for the optional n8n and Forgejo roles and databases (`db/imp-ensure-n8n-db.sh`, `db/imp-ensure-forgejo-db.sh`).
 
 [↑ Back to TOC](#table-of-contents)
 
 ### start.sh, stop.sh, restart.sh
 
-- `./scripts/start.sh` — `systemctl --user start` for the pod, `imp-postgres` and `imp-dev`, and `imp-n8n` when it is installed, then prints the URLs. It warns when n8n was enabled after the pod started and the pod does not publish 28604 yet (run `restart.sh`).
+- `./scripts/start.sh` — `systemctl --user start` for the pod, `imp-postgres` and `imp-dev`, and `imp-n8n` and `imp-forgejo` when they are installed, then prints the URLs. It warns when n8n or Forgejo was enabled after the pod started and the pod does not publish 28604 or 28605 yet (run `restart.sh`).
 - `./scripts/stop.sh` — stops the units. Quadlet removes the containers; images and named volumes are kept, so `start.sh` brings everything back with the same data.
 - `./scripts/restart.sh [--build]` — `stop.sh` then `start.sh`; `--build` rebuilds the images first.
 
@@ -145,6 +157,7 @@ After start, the pod publishes only:
 - `0.0.0.0:28600` — Vite dev server (web UI), reachable from the network; it proxies `/api` and `/docs` to the API. List each address in `IMP_CORS_ORIGINS`
 
 - `127.0.0.1:28604` — n8n editor and public API, only when the optional n8n is installed (loopback only)
+- `127.0.0.1:28605` — Forgejo web UI, API and HTTP Git, only when the optional Forgejo is installed (loopback only)
 
 PostgreSQL (5432) is never published; it is reachable only inside the pod, where the app connects on `127.0.0.1:5432`.
 
@@ -208,14 +221,20 @@ Runs `scripts/seed-acme.ts` inside `imp-dev`. It logs in as the bootstrap admin 
 
 [↑ Back to TOC](#table-of-contents)
 
+### forgejo-admin.sh
+
+`./scripts/forgejo-admin.sh [--reset-password]` creates the admin account of the optional bundled Forgejo from `FORGEJO_ADMIN_USER`, `FORGEJO_ADMIN_PASSWORD` and `FORGEJO_ADMIN_EMAIL` in `.env.forgejo`, using `forgejo admin user create --admin` inside `imp-forgejo`. It waits for `/api/healthz` first and is idempotent: an existing account is left alone, unless `--reset-password` is given, which sets the password from `.env.forgejo` again. It then prints the URL and the command to generate an access token for IMP. See [Admin account and access token](#admin-account-and-access-token).
+
+[↑ Back to TOC](#table-of-contents)
+
 ### uninstall.sh
 
 `./scripts/uninstall.sh [--purge] [--remove-quadlets]`
 
-By default it stops the services, runs `systemctl --user reset-failed` for them, and removes the containers, the pod, the repo's images (and dangling layers and build cache), the pulled base images (PostgreSQL, UBI) unless another container still uses them, networks and secrets created by the repo, and any files the scripts wrote under `$HOME`. It also removes leftovers of older versions (the MariaDB and CRM/Billing stub units, containers and images). It keeps the volumes and the Quadlet units and says so. When the optional n8n is installed, the `imp-n8n` container and the n8n image (unless another container uses it) are removed too; its data is kept.
+By default it stops the services, runs `systemctl --user reset-failed` for them, and removes the containers, the pod, the repo's images (and dangling layers and build cache), the pulled base images (PostgreSQL, UBI) unless another container still uses them, networks and secrets created by the repo, and any files the scripts wrote under `$HOME`. It also removes leftovers of older versions (the MariaDB and CRM/Billing stub units, containers and images). It keeps the volumes and the Quadlet units and says so. When the optional n8n or Forgejo is installed, the `imp-n8n` / `imp-forgejo` containers and their images (unless another container uses them) are removed too; their data is kept.
 
-- `--purge` also removes the volumes `imp-postgres-data` and `imp-workspace`, the optional `imp-n8n-data`, and the legacy `imp-mariadb-data` volume if it exists. **This drops the database**, including the `n8n` database, which lives in `imp-postgres-data`.
-- `--remove-quadlets` also removes the units from `~/.config/containers/systemd/` (the n8n units and the `imp-pod.pod.d/` drop-in included) and runs `daemon-reload`.
+- `--purge` also removes the volumes `imp-postgres-data` and `imp-workspace`, the optional `imp-n8n-data` and `imp-forgejo-data` (all Forgejo Git repositories!), and the legacy `imp-mariadb-data` volume if it exists. **This drops the database**, including the `n8n` and `forgejo` databases, which live in `imp-postgres-data`.
+- `--remove-quadlets` also removes the units from `~/.config/containers/systemd/` (the n8n and Forgejo units and the `imp-pod.pod.d/` drop-ins included) and runs `daemon-reload`.
 
 At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network ls`, `secret ls` and the unit directory for anything left with the repo's names, reports what it found, and exits non-zero if something remains. `--purge --remove-quadlets` leaves the host as if IMP had never been installed (apart from the checkout).
 
@@ -254,6 +273,9 @@ imp-postgres-data.volume     # mounted at /var/lib/postgresql in imp-postgres
 imp-n8n.container            # optional (install.sh --with-n8n): docker.io/n8nio/n8n:2.46.5, UTC, health check
 imp-n8n-data.volume          # optional: mounted at /home/node/.n8n in imp-n8n
 imp-pod.pod.d/50-imp-n8n.conf  # optional pod drop-in: publishes 127.0.0.1:28604 (n8n)
+imp-forgejo.container        # optional (install.sh --with-forgejo): codeberg.org/forgejo/forgejo:15.0.12-rootless, UTC, health check
+imp-forgejo-data.volume      # optional: mounted at /var/lib/gitea in imp-forgejo (repositories and app.ini)
+imp-pod.pod.d/60-imp-forgejo.conf  # optional pod drop-in: publishes 127.0.0.1:28605 (Forgejo)
 ```
 
 ```mermaid
@@ -262,13 +284,17 @@ flowchart TB
     dev["imp-dev :28600 web, :28601 API"]
     db[("imp-postgres :5432 (pod-internal)")]
     n8n["imp-n8n :28604 (optional, 127.0.0.1 only)"]
+    fj["imp-forgejo :28605 (optional, 127.0.0.1 only)"]
   end
   dev -->|"127.0.0.1:5432"| db
   n8n -->|"127.0.0.1:5432, database n8n"| db
+  fj -->|"127.0.0.1:5432, database forgejo"| db
   dev -.->|"execution adapter, 127.0.0.1:28604"| n8n
+  dev -.->|"Git over HTTP, 127.0.0.1:28605"| fj
   db --- vol1[["imp-postgres-data"]]
   dev --- vol2[["imp-workspace"]]
   n8n --- vol3[["imp-n8n-data"]]
+  fj --- vol4[["imp-forgejo-data"]]
 ```
 
 `./scripts/install.sh` renders them into `~/.config/containers/systemd/`, substituting `@REPO_DIR@`, and runs `systemctl --user daemon-reload`. After editing a unit, re-run `./scripts/install.sh --no-build` and then `./scripts/restart.sh`.
@@ -303,6 +329,7 @@ In repo-local env files in the working copy, all gitignored, so each container g
 | `.env` | `imp-dev` (`EnvironmentFile=@REPO_DIR@/.env`) | `.env.example` |
 | `.env.postgres` | `imp-postgres` (`EnvironmentFile=@REPO_DIR@/.env.postgres`) | `.env.postgres.example` |
 | `.env.n8n` | optional `imp-n8n` only (`EnvironmentFile=@REPO_DIR@/.env.n8n`); its start step hands the `DB_POSTGRESDB_*` values to `imp-postgres` to create or update the n8n role | `.env.n8n.example` |
+| `.env.forgejo` | optional `imp-forgejo` only (`EnvironmentFile=@REPO_DIR@/.env.forgejo`); its start step hands the `FORGEJO__database__*` values to `imp-postgres` to create or update the Forgejo role; `scripts/forgejo-admin.sh` reads the `FORGEJO_ADMIN_*` values. Created by `install.sh --with-forgejo` with random secrets if missing | `.env.forgejo.example` |
 
 The app never sees `POSTGRES_PASSWORD`, and the database container never sees the session secret or the bootstrap admin password. `install.sh` and `start.sh` enforce this. The important groups:
 
@@ -315,6 +342,8 @@ The app never sees `POSTGRES_PASSWORD`, and the database container never sees th
 | Bootstrap admin | `IMP_BOOTSTRAP_ADMIN_EMAIL=admin@example.com`, `IMP_BOOTSTRAP_ADMIN_PASSWORD` (at least 12 characters) |
 | Execution adapter (app, `.env`, optional) | `IMP_SECRET_<NAME>` (one per execution target, e.g. `IMP_SECRET_N8N_DEV`: the n8n API key), `IMP_EXECUTION_SYNC_MINUTES=15` (`0` = no background sync), `IMP_ADAPTER_TIMEOUT_MS=10000` |
 | n8n container (`.env.n8n`, optional) | `N8N_ENCRYPTION_KEY` (32+ random characters, keep it stable), `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_PASSWORD`. Must differ from `IMP_DB_NAME` / `IMP_DB_USER` |
+| Forgejo container (`.env.forgejo`, optional) | `FORGEJO__database__NAME=forgejo`, `FORGEJO__database__USER=forgejo`, `FORGEJO__database__PASSWD`, `FORGEJO__security__SECRET_KEY` and `FORGEJO__security__INTERNAL_TOKEN` (32+ random characters each; keep `SECRET_KEY` stable), and for `forgejo-admin.sh` `FORGEJO_ADMIN_USER=imp-admin` (not `admin`, which Forgejo reserves), `FORGEJO_ADMIN_PASSWORD`, `FORGEJO_ADMIN_EMAIL`. Database and role must differ from the IMP and n8n ones. `FORGEJO__SECTION__KEY` variables are written into Forgejo's `app.ini` on every start |
+| Git target token (app, `.env`, optional) | `IMP_SECRET_<NAME>`, e.g. `IMP_SECRET_FORGEJO_DEV`: a Forgejo access token for IMP's Git target (see [Using it as a Git target from IMP](#using-it-as-a-git-target-from-imp)) |
 
 Replace every `change-me…` placeholder before real use. The database connection has no fallbacks: a missing `IMP_DB_*` variable stops the process at startup.
 
@@ -328,6 +357,8 @@ Replace every `change-me…` placeholder before real use. The database connectio
 The `credential_location` rows are unchanged. To rotate the *name* of the env var (rare), edit the `credential_location` row in the UI or via REST and add the new variable to `.env`.
 
 To rotate an n8n API key, create a new key in n8n, put it in the same `IMP_SECRET_…` variable in `.env`, run `./scripts/restart.sh`, press **Test connection** on the target, then delete the old key in n8n. The n8n role password (`DB_POSTGRESDB_PASSWORD` in `.env.n8n`) is re-applied on every `imp-n8n` start, so a restart is enough. Never rotate `N8N_ENCRYPTION_KEY`.
+
+To rotate a Forgejo access token, generate a new one (see [Admin account and access token](#admin-account-and-access-token)), put it in the same `IMP_SECRET_…` variable in `.env`, run `./scripts/restart.sh`, then delete the old token in Forgejo (**Settings › Applications**). The Forgejo role password (`FORGEJO__database__PASSWD` in `.env.forgejo`) is re-applied on every `imp-forgejo` start, so a restart is enough. Do not rotate `FORGEJO__security__SECRET_KEY`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -419,9 +450,69 @@ Status: `systemctl --user status imp-n8n.service`, health check `podman healthch
 
 [↑ Back to TOC](#table-of-contents)
 
+## Git host (Forgejo, optional)
+
+Phase 2 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-2-version-and-snapshot) keeps released design versions and exported workflows in Git. Any Git host reachable over HTTPS works (GitHub, GitLab, a customer's own Forgejo); for dev and self-hosting, IMP can also run its own Forgejo in the pod. Forgejo 15 is the current LTS line; the unit pins `codeberg.org/forgejo/forgejo:15.0.12-rootless`.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Enabling the bundled Forgejo
+
+```sh
+./scripts/install.sh --with-forgejo   # creates .env.forgejo with random secrets if missing, pulls the image
+./scripts/restart.sh                  # recreates the pod so it publishes 127.0.0.1:28605
+./scripts/forgejo-admin.sh            # creates the admin account from .env.forgejo
+```
+
+- Runs as `imp-forgejo` in `imp-pod`, as the image's unprivileged user `git` (uid 1000 in the rootless user namespace).
+- **UI, API and HTTP Git:** `http://127.0.0.1:28605` on the host, loopback only, published by the pod drop-in `quadlet/imp-pod.pod.d/60-imp-forgejo.conf`. Forgejo's `ROOT_URL` is `http://localhost:28605/`, so clone URLs shown in the UI use `localhost`.
+- **Settings:** fixed in `quadlet/imp-forgejo.container` as `FORGEJO__SECTION__KEY` environment variables, which the image writes into `app.ini` on every start: PostgreSQL on `127.0.0.1:5432`, HTTP port 28605, SSH off (HTTP Git only), web installer locked (`INSTALL_LOCK=true`), registration off, sign-in required to view, new repositories private, `TZ=UTC`. Offline mode is on, Gravatar and federation are off and the update checker is disabled, so Forgejo makes no outbound calls of its own.
+- **Config file:** the rootless image keeps `app.ini` at `/var/lib/gitea/custom/conf/app.ini`, inside the `imp-forgejo-data` volume, so it persists together with the secrets Forgejo generates on first start (JWT secrets).
+- Status: `systemctl --user status imp-forgejo.service`, logs `./scripts/logs.sh forgejo`, health check `podman healthcheck run imp-forgejo` (`/api/healthz`).
+- **License:** Forgejo is under GPL-3.0-or-later. It runs as a separate program that IMP talks to over HTTP and Git, so IMP's AGPL-3.0-or-later license is unaffected; if you ship the Forgejo image to others, the GPL's source-offer terms apply to it.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Admin account and access token
+
+`./scripts/forgejo-admin.sh` creates the admin (`FORGEJO_ADMIN_USER`, default `imp-admin`; `admin` is reserved by Forgejo) with `FORGEJO_ADMIN_PASSWORD` and `FORGEJO_ADMIN_EMAIL` from `.env.forgejo`. Re-running it is safe; `--reset-password` sets the password from the file again. The password reaches the container in an environment variable, but the Forgejo CLI takes it as a flag, so it shows in the process list while the command runs. Change it in the UI afterwards if that matters on your host.
+
+Create an access token for IMP, either in the UI (**Settings › Applications › Generate new token**, permission *repository: read and write*) or with the CLI:
+
+```sh
+podman exec imp-forgejo forgejo admin user generate-access-token \
+  --username imp-admin --token-name imp --scopes write:repository --raw
+```
+
+`write:repository` is enough to clone, fetch and push to existing repositories. Creating repositories through the API also needs `write:user` (for the user's own repositories) or `write:organization` (for an organisation's); otherwise create the repository in the UI first. Prefer a dedicated non-admin Forgejo user for IMP in shared setups and give it only the repositories it needs.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Using it as a Git target from IMP
+
+Put the token in `.env` as an `IMP_SECRET_…` variable, for example `IMP_SECRET_FORGEJO_DEV=<token>`, and run `./scripts/restart.sh`. IMP stores only the variable name, never the token. In IMP's Git target, use the in-pod remote URL (IMP runs in the same pod, so `127.0.0.1` reaches Forgejo directly):
+
+```text
+http://127.0.0.1:28605/<owner>/<repo>.git
+```
+
+For example `http://127.0.0.1:28605/imp-admin/acme-integrations.git`, with the target's user name set to the Forgejo account that owns the token (for example `imp-admin`) and its token secret name set to `IMP_SECRET_FORGEJO_DEV`. Plain http is fine here because the traffic never leaves the pod; use https for any Forgejo outside the pod.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Data, backup and removal
+
+- **Data:** its own database `forgejo` and role `forgejo` on the shared `imp-postgres` (no superuser, and it cannot connect to the `imp` database), created or updated idempotently on every `imp-forgejo` start by `/usr/local/bin/imp-ensure-forgejo-db` in the `imp-postgres` image (UTF8, schema `public` owned by the role). The Git repositories, LFS objects, `app.ini`, avatars and logs live in the `imp-forgejo-data` volume. Everything runs in UTC.
+- **Secret key:** keep `FORGEJO__security__SECRET_KEY` stable and backed up with `.env.forgejo`; it encrypts secrets Forgejo stores in its database (for example 2FA and mirror credentials).
+- **Backup:** both parts are needed: a `pg_dump` of the `forgejo` database (see [Logical backup](#logical-backup-preferred)) and an export of the `imp-forgejo-data` volume (see [Volume snapshot](#volume-snapshot-fast-version-locked)), taken together.
+- **Disable:** `./scripts/install.sh` without a flag leaves Forgejo as it is; `./scripts/install.sh --without-forgejo` removes its units and keeps its data. Run `./scripts/restart.sh` after either change.
+- **Uninstall:** `./scripts/uninstall.sh` removes the `imp-forgejo` container and the Forgejo image; only `--purge` deletes the `imp-forgejo-data` volume and the `forgejo` database.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## Backups
 
-The only volume that needs to survive is `imp-postgres-data` (plus `imp-n8n-data` when the optional n8n is installed; it holds n8n's local files). All examples run inside the `imp-postgres` container; the app role and database names come from `.env` (`IMP_DB_USER`, `IMP_DB_NAME`), which the container has in its environment.
+The only volume that needs to survive is `imp-postgres-data` (plus `imp-n8n-data` when the optional n8n is installed; it holds n8n's local files, and `imp-forgejo-data` when the optional Forgejo is installed; it holds the Git repositories). All examples run inside the `imp-postgres` container; the app role and database names come from `.env` (`IMP_DB_USER`, `IMP_DB_NAME`), which the container has in its environment.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -455,6 +546,14 @@ podman cp imp-postgres:/tmp/n8n.dump "n8n-backup-$(date -u +%Y-%m-%d_%H-%M-%S).d
 podman exec imp-postgres rm /tmp/n8n.dump
 ```
 
+With the optional bundled Forgejo, dump the `forgejo` database the same way and keep `.env.forgejo` (with `FORGEJO__security__SECRET_KEY`) with it. The Git repositories are not in the database; export the `imp-forgejo-data` volume as well (see [Volume snapshot](#volume-snapshot-fast-version-locked)):
+
+```sh
+podman exec --user postgres imp-postgres pg_dump -d forgejo -Fc -f /tmp/forgejo.dump
+podman cp imp-postgres:/tmp/forgejo.dump "forgejo-backup-$(date -u +%Y-%m-%d_%H-%M-%S).dump"
+podman exec imp-postgres rm /tmp/forgejo.dump
+```
+
 [↑ Back to TOC](#table-of-contents)
 
 ### Volume snapshot (fast, version-locked)
@@ -465,6 +564,8 @@ podman volume export imp-postgres-data --output "imp-postgres-data-$(date -u +%Y
 ./scripts/start.sh
 ```
 
+With the optional Forgejo, export its volume in the same stop window: `podman volume export imp-forgejo-data --output "imp-forgejo-data-$(date -u +%Y-%m-%d_%H-%M-%S).tar"`. Unlike the PostgreSQL tarball it is not tied to a database format, but restore it together with the matching `forgejo` database dump.
+
 Restore into an empty volume with `podman volume import imp-postgres-data <tar>` while the services are stopped. The tarball is tied to the PostgreSQL 18 on-disk format, so don't restore it into a different major version.
 
 [↑ Back to TOC](#table-of-contents)
@@ -473,7 +574,7 @@ Restore into an empty volume with `podman volume import imp-postgres-data <tar>`
 
 - `imp-workspace` — only holds ephemeral state.
 - The dev image — `./scripts/build.sh` rebuilds it from the working copy.
-- `.env`, `.env.postgres` and `.env.n8n` — gitignored; keep a copy in your offline secret store (for `.env.n8n` this is required: without `N8N_ENCRYPTION_KEY` an n8n backup's credentials are unreadable). Never put them under version control.
+- `.env`, `.env.postgres`, `.env.n8n` and `.env.forgejo` — gitignored; keep a copy in your offline secret store (for `.env.n8n` this is required: without `N8N_ENCRYPTION_KEY` an n8n backup's credentials are unreadable; likewise keep `FORGEJO__security__SECRET_KEY` from `.env.forgejo`). Never put them under version control.
 - `execution_observation` rows — a cache of what n8n reports; the next sync refills it.
 
 [↑ Back to TOC](#table-of-contents)
@@ -559,8 +660,9 @@ In the dev setup the pod publishes the web UI (28600) on all interfaces and the 
 
 - API: `GET http://localhost:28601/health` → `{"ok":true}`. No auth required.
 - DB: `imp-postgres.container` has `HealthCmd=pg_isready -U postgres -h 127.0.0.1` every 10 s (10 retries, 30 s start period). Check with `podman healthcheck run imp-postgres`.
-- Units: `systemctl --user status imp-pod-pod.service imp-postgres.service imp-dev.service` (plus `imp-n8n.service` when the optional n8n is installed).
+- Units: `systemctl --user status imp-pod-pod.service imp-postgres.service imp-dev.service` (plus `imp-n8n.service` and `imp-forgejo.service` when the optional n8n or Forgejo is installed).
 - Optional n8n: `imp-n8n.container` checks `http://127.0.0.1:28604/healthz` every 15 s. Check with `podman healthcheck run imp-n8n`.
+- Optional Forgejo: `imp-forgejo.container` checks `http://127.0.0.1:28605/api/healthz` (database and cache ping) every 15 s. Check with `podman healthcheck run imp-forgejo`.
 
 In production, point your monitor at the API `/health` endpoint behind the reverse proxy.
 
@@ -654,6 +756,7 @@ Before any action that could send data off the box, **stop and verify**:
 - `podman push` of any image → **don't**, unless the owner explicitly asks. Images stay on the box.
 - Tunnels (ngrok, Cloudflare Tunnel, Tailscale Funnel) → **don't**.
 - Execution targets → IMP calls the base URL of every active target from inside the pod. Make sure each one is an n8n you mean to reach (the bundled one is `http://127.0.0.1:28604`).
+- Git targets → IMP pushes design versions to the configured remotes. The bundled Forgejo (`http://127.0.0.1:28605/…`) keeps them on the box; any other remote sends data off it.
 - Database dumps contain all design data → keep them off shared locations and out of git.
 
 [↑ Back to TOC](#table-of-contents)

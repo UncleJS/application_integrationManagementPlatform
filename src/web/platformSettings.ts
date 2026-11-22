@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
 // Platform settings (Admin > Settings): the company that owns the platform and
-// whether the optional execution adapter (n8n) is switched on.
+// whether the optional execution adapter (n8n) and Git target are switched on.
 import { useEffect, useState } from "react";
 import { api, isAbortError } from "./api.ts";
 
@@ -9,6 +9,7 @@ export interface PlatformSettings {
   ownerCompanyName: string | null;
   ownerCompanyCode: string | null;
   executionAdapterEnabled: boolean;
+  gitTargetEnabled: boolean;
   updatedAtUTC: string | null;
 }
 

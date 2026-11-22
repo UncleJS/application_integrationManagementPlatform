@@ -18,6 +18,7 @@ import { FlowCreate } from "./screens/FlowCreate.tsx";
 import { ProjectCreate } from "./screens/ProjectCreate.tsx";
 import { ClientCreate } from "./screens/ClientCreate.tsx";
 import { Audit } from "./screens/Audit.tsx";
+import { Releases } from "./screens/Releases.tsx";
 import { Completeness } from "./screens/Completeness.tsx";
 import { AccessRedirect } from "./screens/ProjectAccess.tsx";
 import { ClientList } from "./screens/ClientList.tsx";
@@ -29,6 +30,7 @@ import { Groups } from "./screens/admin/Groups.tsx";
 import { GroupCreate, GroupDetail } from "./screens/admin/GroupDetail.tsx";
 import { Settings as AdminSettings } from "./screens/admin/Settings.tsx";
 import { ExecutionTargets } from "./screens/admin/ExecutionTargets.tsx";
+import { GitTargets } from "./screens/admin/GitTargets.tsx";
 import { People as AdminPeople, PersonCreate as AdminPersonCreate, PersonDetail as AdminPersonDetail } from "./screens/admin/People.tsx";
 import { ClientPersonCreate, ClientPersonDetail } from "./screens/ClientPeople.tsx";
 import { Home } from "./screens/Home.tsx";
@@ -64,6 +66,7 @@ createRoot(root).render(
             <Route path="people/new" element={<AdminPersonCreate />} />
             <Route path="people/:personId" element={<AdminPersonDetail />} />
             <Route path="execution-targets" element={<ExecutionTargets />} />
+            <Route path="git-targets" element={<GitTargets />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>
           <Route path="documents" element={<Navigate to="/documents/user-guide" replace />} />
@@ -77,6 +80,7 @@ createRoot(root).render(
             <Route path="flows" element={<Flows />} />
             <Route path="flows/new" element={<FlowCreate />} />
             <Route path="flows/:flowId" element={<FlowDetail />} />
+            <Route path="releases" element={<Releases />} />
             <Route path="audit" element={<Audit />} />
             <Route path="access" element={<AccessRedirect />} />
             <Route path="members" element={<AccessRedirect />} />

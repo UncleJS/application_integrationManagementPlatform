@@ -6,8 +6,8 @@
 // what an engine reports. n8n is the first implementation (./n8n.ts).
 //
 // Phase 1 capabilities: testConnection, listWorkflows, getWorkflow,
-// listExecutions. Later phases add exportWorkflow, describeForDrift and
-// createDraft.
+// listExecutions. Phase 2 adds exportWorkflow (for Git releases). Later
+// phases add describeForDrift and createDraft.
 import { ValidationError } from "../shared/errors.ts";
 import { N8nAdapter } from "./n8n.ts";
 

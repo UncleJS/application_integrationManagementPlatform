@@ -1,0 +1,76 @@
+# Optional Forgejo (bundled Git host for the Phase 2 Git adapter), for dev and
+# self-hosting only. Installed only with ./scripts/install.sh --with-forgejo.
+# License: Forgejo is under GPL-3.0-or-later (copyleft, compatible with IMP's
+# AGPL-3.0-or-later); it runs as a separate program and is not linked into IMP.
+#
+# Config: the rootless image keeps app.ini at /var/lib/gitea/custom/conf/app.ini
+# (GITEA_APP_INI), i.e. inside the imp-forgejo-data volume, so the config and
+# the secrets Forgejo generates on first start (JWT secrets) persist. On every
+# start the entrypoint rewrites app.ini keys from FORGEJO__SECTION__KEY
+# variables (environment-to-ini; "_0X2E_" stands for "." in section names).
+[Unit]
+Description=IMP Forgejo (optional, dev/self-hosting)
+After=imp-pod-pod.service imp-postgres.service
+Requires=imp-pod-pod.service imp-postgres.service
+
+[Container]
+# Pinned exact version (Forgejo 15 LTS, rootless variant: runs as uid 1000
+# "git"); keep in sync with IMAGE_FORGEJO in scripts/common.sh.
+Image=codeberg.org/forgejo/forgejo:15.0.12-rootless
+ContainerName=imp-forgejo
+Pod=imp-pod.pod
+Label=io.imp.project=imp
+# Repositories, LFS, app.ini, avatars, sessions and logs.
+Volume=imp-forgejo-data.volume:/var/lib/gitea:Z
+# Secrets (FORGEJO__database__*, FORGEJO__security__SECRET_KEY/INTERNAL_TOKEN)
+# and the admin helper's FORGEJO_ADMIN_* only; never the IMP, n8n or
+# PostgreSQL superuser secrets.
+EnvironmentFile=@REPO_DIR@/.env.forgejo
+Environment=TZ=UTC
+Environment=FORGEJO__time__DEFAULT_UI_LOCATION=UTC
+# Own database and role on the shared imp-postgres; 5432 stays pod-internal.
+Environment=FORGEJO__database__DB_TYPE=postgres
+Environment=FORGEJO__database__HOST=127.0.0.1:5432
+Environment=FORGEJO__database__SSL_MODE=disable
+# Published on 127.0.0.1:28605 only (imp-pod.pod.d/60-imp-forgejo.conf). IMP
+# reaches it from inside the pod at http://127.0.0.1:28605/.
+Environment=FORGEJO__server__PROTOCOL=http
+Environment=FORGEJO__server__HTTP_ADDR=0.0.0.0
+Environment=FORGEJO__server__HTTP_PORT=28605
+Environment=FORGEJO__server__DOMAIN=localhost
+Environment=FORGEJO__server__ROOT_URL=http://localhost:28605/
+# HTTP(S) Git only: no SSH server, no SSH clone URLs.
+Environment=FORGEJO__server__DISABLE_SSH=true
+Environment=FORGEJO__server__START_SSH_SERVER=false
+# No calls to CDNs, Gravatar or the update checker; nothing phones home.
+Environment=FORGEJO__server__OFFLINE_MODE=true
+Environment=FORGEJO__picture__DISABLE_GRAVATAR=true
+Environment=FORGEJO__picture__ENABLE_FEDERATED_AVATAR=false
+Environment=FORGEJO__cron_0X2E_update_checker__ENABLED=false
+Environment=FORGEJO__federation__ENABLED=false
+# No web installer; the admin is created by ./scripts/forgejo-admin.sh.
+Environment=FORGEJO__security__INSTALL_LOCK=true
+# Private by default: no self-registration, sign-in required to view.
+Environment=FORGEJO__service__DISABLE_REGISTRATION=true
+Environment=FORGEJO__service__REQUIRE_SIGNIN_VIEW=true
+Environment=FORGEJO__repository__DEFAULT_PRIVATE=private
+Environment=FORGEJO__log__LEVEL=Info
+HealthCmd=curl -fsS -o /dev/null http://127.0.0.1:28605/api/healthz
+HealthInterval=15s
+HealthRetries=10
+HealthStartPeriod=60s
+StopTimeout=30
+
+[Service]
+# Same file as above, loaded into the unit so ExecStartPre can hand
+# FORGEJO__database__* to imp-postgres via `podman exec -e NAME` (value taken
+# from the environment, never on a command line).
+EnvironmentFile=@REPO_DIR@/.env.forgejo
+# Idempotent: create/update the forgejo role and database on every start, so it
+# works on a fresh and on an existing imp-postgres-data volume.
+ExecStartPre=/usr/bin/podman exec --user postgres -e FORGEJO__database__NAME -e FORGEJO__database__USER -e FORGEJO__database__PASSWD imp-postgres /usr/local/bin/imp-ensure-forgejo-db
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

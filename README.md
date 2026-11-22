@@ -30,6 +30,7 @@ Detailed documentation lives in [`docs/`](docs/README.md).
 - [How secrets work](#how-secrets-work)
 - [Multi-environment](#multi-environment)
 - [Execution adapter (n8n, optional)](#execution-adapter-n8n-optional)
+- [Git host (Forgejo, optional)](#git-host-forgejo-optional)
 - [Where things live](#where-things-live)
 - [Common operations](#common-operations)
 - [Security & reliability changes (2026-11-21)](#security--reliability-changes-2026-11-21)
@@ -111,18 +112,19 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 
 | Script | Does |
 |---|---|
-| `install.sh [--no-build] [--with-n8n \| --without-n8n]` | Check prerequisites, build both images, install the Quadlet units (removing stale legacy MariaDB/stub units), `daemon-reload`. `--with-n8n` also installs the optional `imp-n8n` container (needs `.env.n8n`); `--without-n8n` removes its units and keeps its data; without either flag n8n is left as it is. |
-| `build.sh [--with-n8n] [podman build args]` | Build `localhost/imp-dev:latest` and `localhost/imp-postgres:latest` and prune dangling labelled images. `--with-n8n` also pulls the pinned n8n image. |
-| `start.sh` | `systemctl --user start` the pod (and `imp-n8n` when installed) and print the URLs. |
+| `install.sh [--no-build] [--with-n8n \| --without-n8n] [--with-forgejo \| --without-forgejo]` | Check prerequisites, build both images, install the Quadlet units (removing stale legacy MariaDB/stub units), `daemon-reload`. `--with-n8n` also installs the optional `imp-n8n` container (needs `.env.n8n`); `--without-n8n` removes its units and keeps its data; without either flag n8n is left as it is. `--with-forgejo` / `--without-forgejo` do the same for the optional `imp-forgejo` Git host (`--with-forgejo` creates `.env.forgejo` with random secrets if missing). The n8n and Forgejo flags can be combined. |
+| `build.sh [--with-n8n] [--with-forgejo] [podman build args]` | Build `localhost/imp-dev:latest` and `localhost/imp-postgres:latest` and prune dangling labelled images. `--with-n8n` / `--with-forgejo` also pull the pinned n8n / Forgejo image (done automatically when installed). |
+| `start.sh` | `systemctl --user start` the pod (and `imp-n8n` / `imp-forgejo` when installed) and print the URLs. |
 | `stop.sh` | Stop the units (containers are removed; images and volumes are kept). |
 | `restart.sh [--build]` | Stop, then start; `--build` rebuilds the images first. |
-| `uninstall.sh [--purge] [--remove-quadlets]` | Remove containers, pod, images (base images unless still used), networks, secrets and files under `$HOME`, including legacy MariaDB/stub leftovers. The optional `imp-n8n` container and n8n image are removed too. Volumes (and the legacy `imp-mariadb-data`), the n8n database and units are kept unless the flags are given (`--purge` also drops `imp-n8n-data` and the `n8n` database). Ends with a leftover check and exits non-zero if anything remains. |
+| `uninstall.sh [--purge] [--remove-quadlets]` | Remove containers, pod, images (base images unless still used), networks, secrets and files under `$HOME`, including legacy MariaDB/stub leftovers. The optional `imp-n8n` / `imp-forgejo` containers and their images are removed too. Volumes (and the legacy `imp-mariadb-data`), the n8n and Forgejo databases and units are kept unless the flags are given (`--purge` also drops `imp-n8n-data`, `imp-forgejo-data` with all Forgejo repositories, and the `n8n` and `forgejo` databases). Ends with a leftover check and exits non-zero if anything remains. |
 | `test.sh [bun test args]` | Run the test suite against the `imp_test` database with a second API on pod-internal port 28611. |
-| `logs.sh [unit\|all] [--no-follow] [journalctl args]` | `journalctl --user -o short-iso` for a unit (default `imp-dev`; also `imp-postgres`, and `imp-n8n` when installed). |
+| `logs.sh [unit\|all] [--no-follow] [journalctl args]` | `journalctl --user -o short-iso` for a unit (default `imp-dev`; also `imp-postgres`, and `imp-n8n` / `imp-forgejo` when installed). |
 | `exec.sh [cmd]` | Run a command inside `imp-dev` (default `bash`), e.g. `./scripts/exec.sh bun run typecheck`. |
 | `migrate.sh` | Apply DB migrations (they also run automatically when `imp-dev` starts). |
 | `seed.sh` | Seed the ACME Sync sample project through the API. `--backfill` fills demo hostnames/IPs into ACME projects seeded before 0007. |
 | `lock.sh [--fresh]` | Regenerate `bun.lock` in a throwaway container. |
+| `forgejo-admin.sh [--reset-password]` | Create the optional Forgejo's admin account from `FORGEJO_ADMIN_*` in `.env.forgejo` (idempotent), then print the URL and how to generate an access token for IMP. |
 
 Script log timestamps are UTC (`yyyy-MM-dd HH:mm:ss`). `./dev.sh` is a compatibility wrapper (`up`, `down`, `restart`, `logs`, `exec`, `migrate`, `seed`, `test`, `lock`, `purge`) that forwards to these scripts.
 
@@ -265,6 +267,20 @@ n8n (`docker.io/n8nio/n8n:2.46.5`) then runs as `imp-n8n` at <http://127.0.0.1:2
 
 [↑ Back to TOC](#table-of-contents)
 
+## Git host (Forgejo, optional)
+
+For Phase 2 ("Version and snapshot", see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md)) IMP can keep design versions in any Git host. For dev and self-hosting it can also run its own Forgejo in the pod:
+
+```sh
+./scripts/install.sh --with-forgejo   # creates .env.forgejo with random secrets if missing
+./scripts/restart.sh
+./scripts/forgejo-admin.sh            # admin account from .env.forgejo, prints the token command
+```
+
+Forgejo 15 LTS (`codeberg.org/forgejo/forgejo:15.0.12-rootless`) then runs as `imp-forgejo` at <http://127.0.0.1:28605> (loopback only, HTTP Git only, no SSH, registration off), with its own `forgejo` database and role on `imp-postgres` and the repositories in the `imp-forgejo-data` volume. Put a Forgejo access token in `.env` as `IMP_SECRET_…` (e.g. `IMP_SECRET_FORGEJO_DEV`) and use the in-pod remote URL `http://127.0.0.1:28605/<owner>/<repo>.git`. Back up both the `forgejo` database and the `imp-forgejo-data` volume. Forgejo is under GPL-3.0-or-later and runs as a separate program. Details in the [operations guide](docs/operations.md#git-host-forgejo-optional).
+
+[↑ Back to TOC](#table-of-contents)
+
 ## Where things live
 
 - `Containerfile`, `.containerignore`, `.env.example` (copy to `.env`), `.env.postgres.example` (copy to `.env.postgres`), `dev.sh`
@@ -318,7 +334,7 @@ More in the [operations guide](docs/operations.md).
 ## Design decisions
 
 - The Vite dev server and the API run in the single `imp-dev` container during development (one fewer hop for iteration). A production split means separate API and web units in the same pod (see the [operations guide](docs/operations.md#production-split)).
-- IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), and Git is a later phase; see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
+- IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), and the optional Git target only commits and tags design releases (Phase 2); see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
 - The database is PostgreSQL 18 for everything. There is no data copy from older MariaDB installs: purge and re-seed.
 - The v1 secret handling is name-only: the DB records which environment variable documents a secret, never the value.
 - The outbox/broker, scheduler and reconciliation of the former engine were removed together with it.

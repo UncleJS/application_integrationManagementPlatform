@@ -79,6 +79,10 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [`execution_target`](#execution_target)
   - [`flow_implementation`](#flow_implementation)
   - [`execution_observation`](#execution_observation)
+- [Git target (optional)](#git-target-optional)
+  - [`git_target`](#git_target)
+  - [`design_release`](#design_release)
+  - [`design_release_file`](#design_release_file)
 - [Audit](#audit)
   - [`audit_entry`](#audit_entry)
 - [Quick-reference: which tables have what](#quick-reference-which-tables-have-what)
@@ -92,6 +96,7 @@ The schema starts from a **single baseline migration**, `0001_initial.sql`. It r
 |---|---|
 | `0001_initial.sql` | the baseline design, access and audit schema |
 | `0002_execution_adapter.sql` | the optional execution adapter (Phase 1, link and observe): `platform_setting.execution_adapter_enabled` and the tables `execution_target`, `flow_implementation` and `execution_observation`. The core design tables do not change shape |
+| `0003_git_target.sql` | the optional Git target (Phase 2, version and snapshot): `platform_setting.git_target_enabled` and the tables `git_target`, `design_release` and `design_release_file`. The core design tables do not change shape |
 
 `scripts/migrate.ts` creates `schema_migrations` itself if it is missing (there is no `CREATE TABLE schema_migrations` in `0001`), applies the files in name order, runs each file in a transaction and records it by name. It runs inside the `imp-dev` container:
 
@@ -340,6 +345,7 @@ Platform-wide settings, exactly one row (`id = 1`, enforced by the check `chk_pl
 | `owner_company_name` | varchar(255) NULL | the company that owns the platform; while set, it is `person.org` of every global person |
 | `owner_company_code` | varchar(32) NULL | optional short code (letters, digits, `-`, `_`) |
 | `execution_adapter_enabled` | boolean NOT NULL, default `false` | switches the optional [execution adapter](#execution-adapter-optional) on for the whole installation |
+| `git_target_enabled` | boolean NOT NULL, default `false` | switches the optional [Git target](#git-target-optional) (design releases) on for the whole installation |
 | `updated_by` | FK → app_user NULL | last admin to change it |
 | `created_at_UTC`, `updated_at_UTC` | timestamptz | UTC |
 
@@ -1097,6 +1103,108 @@ Retention (`src/adapters/sync.ts`): each sync reads its new runs (100 per page, 
 
 [↑ Back to TOC](#table-of-contents)
 
+## Git target (optional)
+
+Added by `0003_git_target.sql` for Phase 2 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-2-version-and-snapshot). The tables stay empty until a platform admin sets [`platform_setting`](#platform_setting)`.git_target_enabled`. A release is a numbered snapshot of a project's design, committed to the client's Git repository and tagged `<PROJECT>-v<version>`; see [`git`](./api-reference.md#git) in the API reference.
+
+```mermaid
+erDiagram
+  client |o--o| git_target : "has (or default)"
+  git_target ||--o{ design_release : receives
+  project ||--o{ design_release : "released as"
+  design_release ||--|{ design_release_file : contains
+  app_user |o--o{ design_release : "released by"
+  git_target {
+    integer id PK
+    varchar remote_url
+    varchar branch
+    varchar token_secret_name
+    integer client_id FK
+  }
+  design_release {
+    integer id PK
+    integer project_id FK
+    integer version
+    text trigger
+    varchar tag
+    text push_status
+    varchar commit_sha
+  }
+  design_release_file {
+    integer id PK
+    integer design_release_id FK
+    varchar path
+    text content
+  }
+```
+
+### `git_target`
+
+A repository that receives design releases. Managed by platform admins (`/admin/git-targets`).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `name` | varchar(255) | |
+| `host_kind` | text, default `forgejo` | `forgejo`, `github`, `gitlab` or `generic`; only used to build web links to commits and tags |
+| `remote_url` | varchar(500) | HTTPS clone URL without credentials, query or fragment |
+| `branch` | varchar(200), default `main` | releases are committed here; created by the first release if missing |
+| `username` | varchar(128) NULL | HTTPS user for the token (default `oauth2`) |
+| `token_secret_name` | varchar(128) NULL | name of the `.env` variable holding the access token (`IMP_SECRET_…`); the token itself is never stored. NULL = no token |
+| `client_id` | FK → client NULL | the client whose projects use it; NULL = the default target for every other project |
+| `author_name`, `author_email` | varchar(255) | commit and tag author (default `IMP <imp@localhost>`) |
+| `release_on_approve`, `release_on_lock` | boolean, default `true` | automatic releases |
+| `notes` | text NULL | |
+| `last_test_at_UTC`, `last_test_ok`, `last_test_message` | NULL | last connection test (cache, not audited) |
+| `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | timestamptz | archive-only lifecycle |
+
+**Unique among active**: `lower(name)` (`uk_git_target_name_active`) and `COALESCE(client_id, 0)` (`uk_git_target_client_active`: one target per client and one default). Create, update, archive and restore are audited with `project_id` NULL.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `design_release`
+
+One numbered release of a project. Created on approval, on lock or on request (audited as `create`); never updated by users and never archived.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `project_id` | FK → project | |
+| `version` | integer ≥ 1 | 1, 2, 3, … per project, allocated under a lock on the project row |
+| `trigger` | text | `approve`, `lock` or `manual` |
+| `note` | varchar(500) NULL | the integration manager's note on a manual release |
+| `git_target_id` | FK → git_target | the target chosen when the release was made |
+| `tag` | varchar(255) | `<PROJECT>-v<version>`, e.g. `PROJ-01-v3` |
+| `path_prefix` | varchar(255) | `projects/<PROJECT>` |
+| `workflows_json` | jsonb | the linked workflows exported with it (flow, environment, workflow ID and version, file, `ok`, `error`) |
+| `content_sha256` | char(64) | hash over the paths and hashes of all its files |
+| `push_status` | text | `pending`, `pushed` or `failed` |
+| `push_attempts`, `last_push_at_UTC`, `push_message` | | outcome of the last push (technical state, not audited) |
+| `commit_sha`, `pushed_at_UTC` | NULL | the tagged commit once pushed |
+| `released_UTC` | timestamptz | when it was made |
+| `released_by` | FK → app_user NULL | who approved, locked or asked for it |
+| `created_at_UTC`, `updated_at_UTC` | timestamptz | UTC |
+
+**Unique**: `(project_id, version)` (`uk_design_release_version`); partial index on `push_status <> 'pushed'` for the background retry.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `design_release_file`
+
+The exact files of a release, built once when the release is created, so a retried push sends the same content.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `design_release_id` | FK → design_release | |
+| `path` | varchar(500) | relative to the repository root, inside the release's `path_prefix` |
+| `content` | text | |
+| `sha256` | char(64) | of `content` |
+
+**Unique**: `(design_release_id, path)`. Not audited separately: the release's audit entry covers it.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## Audit
 
 [↑ Back to TOC](#table-of-contents)
@@ -1131,7 +1239,7 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 | Generated column | `endpoint.stable_id_dotted` |
 | Env overlay | `endpoint_env_overlay`, `connection_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay` |
 | PII redaction (`redacted_at_UTC`) | `app_user`, `person` |
-| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `person_role_option` (code), `user_group` (name), `execution_target` (name) |
+| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `person_role_option` (code), `user_group` (name), `execution_target` (name), `git_target` (name) |
 | One per project | `error_handling_policy` |
 | One active grant per principal and scope | `role_assignment` (`uk_role_assignment_active`) |
 | One integration manager per project | `role_assignment` (`uk_role_assignment_im_active`) |
@@ -1142,7 +1250,9 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 | One per (project, entity) | `system_of_record` |
 | One Accountable per work item | `raci_assignment` (`uk_raci_accountable_one`) |
 | One active link per (flow, environment) | `flow_implementation` (`uk_flow_implementation_env_active`) |
-| Cache, not audited | `execution_observation`; the `last_test_*`, `workflow_*` and `last_sync_*` columns of `execution_target` and `flow_implementation` |
+| One active Git target per client, one default | `git_target` (`uk_git_target_client_active`) |
+| One release per (project, version) | `design_release` (`uk_design_release_version`) |
+| Cache, not audited | `execution_observation`; the `last_test_*`, `workflow_*` and `last_sync_*` columns of `execution_target`, `git_target` and `flow_implementation`; the `push_*`, `commit_sha` and `pushed_at_UTC` columns of `design_release` |
 | No foreign keys | `audit_entry` |
 
 [↑ Back to TOC](#table-of-contents)

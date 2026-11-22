@@ -3,7 +3,8 @@
 // Platform admin: platform-wide settings. The owning company is the
 // organisation of every global person (the platform's own users and contacts).
 // The execution adapter switch turns the optional n8n link-and-observe
-// features on for the whole installation (off by default).
+// features on for the whole installation (off by default); the Git target
+// switch does the same for design releases committed to Git.
 import React, { useState } from "react";
 import { api } from "../../api.ts";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../../components/ui.tsx";
@@ -27,6 +28,16 @@ export function Settings(): JSX.Element {
   const [err, setErr] = useState<string | null>(null);
   const s = usePlatformSettings(tick);
   if (!s) return <Loading />;
+  const toggleGit = async () => {
+    setBusy(true); setErr(null); setNotice(null);
+    try {
+      await api.patch("/api/v1/settings", { gitTargetEnabled: !s.gitTargetEnabled });
+      setNotice(s.gitTargetEnabled
+        ? "Git publishing switched off. Existing releases are kept; new ones are not made."
+        : "Git publishing switched on. Projects release to their client's Git target on approval, on lock or on request.");
+      setTick((t) => t + 1);
+    } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  };
   const toggleAdapter = async () => {
     setBusy(true); setErr(null); setNotice(null);
     try {
@@ -75,6 +86,26 @@ export function Settings(): JSX.Element {
           {err && <ErrorBox>{err}</ErrorBox>}
           <Button variant={s.executionAdapterEnabled ? "danger" : "primary"} disabled={busy} onClick={toggleAdapter}>
             {s.executionAdapterEnabled ? "Switch off" : "Switch on"}
+          </Button>
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <span>Git target (design releases)</span>
+            <Pill tone={s.gitTargetEnabled ? "success" : "neutral"}>{s.gitTargetEnabled ? "on" : "off"}</Pill>
+          </div>
+        </CardHeader>
+        <CardBody className="space-y-2">
+          <p className="text-sm text-foreground">
+            Optional. When on, each approved or locked project (and each release an integration manager asks for)
+            is committed as a numbered, tagged release (for example PROJ-01-v3) to its client's Git repository:
+            the design as YAML and JSON, the documentation as Markdown and, with the execution adapter on, the
+            linked workflows. Without it, design export stays a file download. Repositories are configured
+            under <Link className="underline" to="/admin/git-targets">Git targets</Link>.
+          </p>
+          <Button variant={s.gitTargetEnabled ? "danger" : "primary"} disabled={busy} onClick={toggleGit}>
+            {s.gitTargetEnabled ? "Switch off" : "Switch on"}
           </Button>
         </CardBody>
       </Card>

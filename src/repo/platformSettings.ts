@@ -11,12 +11,14 @@ export interface PlatformSettings {
   ownerCompanyCode: string | null;
   /** Optional execution adapter (n8n) switched on by a platform admin; off by default. */
   executionAdapterEnabled: boolean;
+  /** Optional Git target (design releases) switched on by a platform admin; off by default. */
+  gitTargetEnabled: boolean;
   updatedAtUTC: string | null;
 }
 
 export async function loadPlatformSettings(q: Q, forUpdate = false): Promise<PlatformSettings> {
   const rows = await q.query(
-    `SELECT owner_company_name, owner_company_code, execution_adapter_enabled, updated_at_UTC FROM platform_setting WHERE id = 1${forUpdate ? " FOR UPDATE" : ""}`,
+    `SELECT owner_company_name, owner_company_code, execution_adapter_enabled, git_target_enabled, updated_at_UTC FROM platform_setting WHERE id = 1${forUpdate ? " FOR UPDATE" : ""}`,
   );
   const r = rows[0];
   const at = r?.updated_at_UTC;
@@ -24,6 +26,7 @@ export async function loadPlatformSettings(q: Q, forUpdate = false): Promise<Pla
     ownerCompanyName: r?.owner_company_name ?? null,
     ownerCompanyCode: r?.owner_company_code ?? null,
     executionAdapterEnabled: r?.execution_adapter_enabled === true,
+    gitTargetEnabled: r?.git_target_enabled === true,
     updatedAtUTC: at == null ? null : at instanceof Date ? at.toISOString() : String(at),
   };
 }

@@ -48,6 +48,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [`completeness`](#completeness)
   - [`audit`](#audit)
   - [`execution`](#execution)
+  - [`git`](#git)
 - [API-only by design](#api-only-by-design)
 - [API examples with `curl`](#api-examples-with-curl)
   - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
@@ -382,8 +383,8 @@ A second active Accountable on the same work item returns `409`.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| `GET` | `/settings` | Any signed-in user | Platform settings: `{ownerCompanyName, ownerCompanyCode, executionAdapterEnabled, updatedAtUTC}` (the strings `null` when unset; `executionAdapterEnabled` is a boolean, `false` by default) |
-| `PATCH` | `/settings` | Global `admin` | Body `{ownerCompanyName?, ownerCompanyCode?, executionAdapterEnabled?}`; `""` or `null` clears a name or code. `executionAdapterEnabled: true` switches on the optional execution adapter (see [`execution`](#execution)). Setting a name also sets `org` on every global person (archived ones too). `422` if the code has characters other than letters, digits, `-` and `_`. Audited as `update` of `platform_setting` #1 |
+| `GET` | `/settings` | Any signed-in user | Platform settings: `{ownerCompanyName, ownerCompanyCode, executionAdapterEnabled, gitTargetEnabled, updatedAtUTC}` (the strings `null` when unset; the two switches are booleans, `false` by default) |
+| `PATCH` | `/settings` | Global `admin` | Body `{ownerCompanyName?, ownerCompanyCode?, executionAdapterEnabled?, gitTargetEnabled?}`; `""` or `null` clears a name or code. `executionAdapterEnabled: true` switches on the optional execution adapter (see [`execution`](#execution)); `gitTargetEnabled: true` switches on design releases to Git (see [`git`](#git)). Setting a name also sets `org` on every global person (archived ones too). `422` if the code has characters other than letters, digits, `-` and `_`. Audited as `update` of `platform_setting` #1 |
 
 A change to a central person shows on every project it is on. Directory edits are audited with `project_id` NULL; adding, removing and promoting on a project are audited on that project.
 
@@ -650,6 +651,34 @@ While it is off, the project and flow routes below return `409 {"error":"executi
 Engine calls made while serving a request (workflow list, link) return `502 engine_unavailable` with a safe message when n8n can't be reached, refuses the key or answers unexpectedly, or when the target's `IMP_SECRET_…` variable isn't set. Each call times out after `IMP_ADAPTER_TIMEOUT_MS` (default 10000), reads at most 5 MB and follows no redirects.
 
 **What a sync writes.** The workflow's name, active state and last change go onto the link; its new runs (100 per page, at most 5 pages, plus up to 10 cached runs still in progress) are stored in `execution_observation`, with the error message fetched for up to 5 new failed runs; only the newest 500 runs per link are kept. None of this is audited: it is the engine's data. When a newer successful run is observed, `flow.verified_working_at_UTC` is set to its finish time (with `verified_working_by` NULL), audited as an `update` of the flow. A background sync runs every `IMP_EXECUTION_SYNC_MINUTES` (default 15, `0` = off) while the adapter is on.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `git`
+
+The optional Git target (Phase 2 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-2-version-and-snapshot), `src/api/routes/git.ts`, `src/adapters/release.ts`). IMP commits numbered design releases of a project to its client's Git repository and tags each one `<PROJECT>-v<N>` (for example `PROJ-01-v3`). It is off until a platform admin sends `PATCH /settings` with `gitTargetEnabled: true`. While it is off, `GET /projects/:projectId/releases` returns `{ "enabled": false, "target": null, "items": […] }` (earlier releases stay listed), creating or retrying a release returns `409 {"error":"git_target_disabled"}`, and design export still works as a file download (`export.pdf|json|yaml`). The admin target routes work either way.
+
+**Git targets** (one repository per client, plus at most one default with no client for every other project):
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/admin/git-targets[?includeArchived=true]` | Global `admin` | List targets. Each row carries `token_secret_name`, `secret_configured` (whether that variable is set in the app's `.env`, `null` without a token; the value is never returned), `client_id`/`client_name`, `release_count` and the last test result (`last_test_at_UTC`, `last_test_ok`, `last_test_message`) |
+| `POST` | `/admin/git-targets` | Global `admin` | Body `{name, remoteUrl, hostKind?: "forgejo"\|"github"\|"gitlab"\|"generic", branch? = "main", username?, tokenSecretName?, clientId?, authorName? = "IMP", authorEmail? = "imp@localhost", releaseOnApprove? = true, releaseOnLock? = true, notes?}`. `422` if `remoteUrl` isn't an `https`/`http` URL with a repository path, or contains a user name, password, query or fragment; if `branch` isn't a plain branch name; or if `tokenSecretName` doesn't match `IMP_SECRET_[A-Z0-9_]+`. `409` if the client (or the default, `clientId: null`) already has an active target. Audited |
+| `PATCH` | `/admin/git-targets/:id` | Global `admin` | Same fields, all optional. `409` on an archived target or a client that already has one. Audited |
+| `POST` | `/admin/git-targets/:id/archive`, `/restore` | Global `admin` | Lifecycle. Projects of an archived target fall back to the default target (if any); its releases stay listed. Audited |
+| `POST` | `/admin/git-targets/:id/test` | Global `admin` | `git ls-remote` with the token: returns `{ok, message, target}` and says whether the branch exists yet. The result is stored on the target (not audited) |
+
+**Releases:**
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/projects/:projectId/releases[?limit&offset]` | Read | `{enabled, target, items}`. `target` is the Git target in use (`{id, name, host_kind, remote_url, branch, is_default, release_on_approve, release_on_lock}`) or `null`. `items`, newest first: `version`, `tag`, `trigger` (`approve`, `lock`, `manual`), `note`, `released_UTC`, `released_by_name`, `path_prefix`, `file_count`, `workflows_json`, `content_sha256`, `push_status` (`pending`, `pushed`, `failed`), `push_attempts`, `last_push_at_UTC`, `push_message`, `commit_sha`, `pushed_at_UTC`, `commit_url`, `tag_url` (web links for `forgejo`, `github` and `gitlab` hosts) |
+| `POST` | `/projects/:projectId/releases` | Integration manager | Body `{note?}` (up to 500 characters). Builds release N+1, stores it and pushes it before answering. Returns the release plus `push: {ok, status, message, commitSha}`; a failed push is not an HTTP error (the release stays `failed` and can be retried). `409` when Git publishing is off, no target is configured for the project's client, or the project is archived. Allowed on locked and approved projects. Audited as `create` of `design_release` |
+| `POST` | `/design-releases/:id/retry` | Integration manager | Push a `pending` or `failed` release again, with the same files. Returns the release plus `push`. `409` when already pushed or Git publishing is off |
+
+**Automatic releases.** After a project's status changes to `approved` (`PATCH /projects/:id`) or it is locked (`POST /projects/:id/lock`), a release is created in the background when Git publishing is on and the project's target has `release_on_approve` / `release_on_lock`. It runs as the user who approved or locked, and never fails that request. Pending or failed pushes are retried every `IMP_GIT_RETRY_MINUTES` (default 10, `0` = off), up to 10 attempts.
+
+**What is committed.** Under `projects/<PROJECT>/` on the target's branch: `design/design.yaml` and `design/design.json` (the same model as `export.yaml|json`), `docs/design.md` (the documentation as Markdown), `release.json` (version, tag, trigger, note, files with SHA-256, workflows) and, when the execution adapter is on, `workflows/<FLOW>.<ENV>.json` for each linked workflow. Exported workflows keep only the definition (nodes, connections, settings, tags); credential references stay `{id, name}` and parameter values with sensitive names (password, token, API key, Authorization, …), sensitive-looking query parameters in URLs and webhook paths are replaced with `[redacted by IMP]`, and webhook IDs are dropped. Code typed into Code nodes is committed as it is. The project's directory is replaced as a whole, so a removed file disappears in the next release. When an older release is pushed after a newer one (a retried failure), it is tagged on a commit next to the branch and the branch is not moved, so the branch always shows the newest design; the push message says `tagged … (not on <branch>: vN is newer)`. The tag is annotated; an existing tag is never moved or overwritten (a retry recognises its own tag by the `IMP-Release:` line in the tag message). Remote URLs must use https; plain http is accepted only for `127.0.0.1` and `localhost` (the bundled Forgejo). Git runs with a `IMP_GIT_TIMEOUT_MS` timeout (default 60000), gives up on a transfer stalled below 1 KB/s for 30 s, and uses no credential helper, no hooks, no redirects and no work tree (the commit is built in the index, so symlinks in the repository are never followed). Proxy and CA variables (`HTTPS_PROXY`, `NO_PROXY`, `GIT_SSL_CAINFO`, …) are passed through; the token is passed through `GIT_ASKPASS` and never stored in a URL or file.
 
 [↑ Back to TOC](#table-of-contents)
 

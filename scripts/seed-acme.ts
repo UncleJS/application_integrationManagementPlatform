@@ -136,6 +136,14 @@ async function main(): Promise<void> {
     await c.post(`/api/v1/clients/${client.id}/roles`, { principalType: "group", groupId: group.id, role: "viewer" });
   }
 
+  // A client-wide person role option (inherited by every ACME project).
+  const clientRoleOptions = await c.get<Created[]>(`/api/v1/clients/${client.id}/person-role-options`);
+  if (!clientRoleOptions.some((o) => o.code === "change_manager" && o.archived_at_UTC == null)) {
+    const archived = clientRoleOptions.find((o) => o.code === "change_manager");
+    if (archived) await c.post(`/api/v1/clients/${client.id}/person-role-options/${archived.id}/restore`);
+    else await c.post(`/api/v1/clients/${client.id}/person-role-options`, { code: "change_manager", label: "Change manager" });
+  }
+
   const project = await c.post<Created>("/api/v1/projects", {
     clientId: client.id,
     name: `ACME Sync ${Date.now()}`,
@@ -166,10 +174,18 @@ async function main(): Promise<void> {
   }
   console.log(`[seed] created ${people.length} people`);
 
-  // Project-level role bindings (free-text role label)
+  // A role option of this project only, next to the built-ins and the
+  // client's change_manager.
+  await c.post(`/api/v1/projects/${projId}/person-role-options`, { code: "cutover_lead", label: "Cutover lead" });
+
+  // Project-level role bindings. The role must be in the project's allowed
+  // list: built-ins + client options + project options.
   for (const p of people) {
     await c.post(`/api/v1/projects/${projId}/project-people`, { personId: p.id, role: p.role });
   }
+  const byName = (n: string) => people.find((p) => p.fullName === n)!.id;
+  await c.post(`/api/v1/projects/${projId}/project-people`, { personId: byName("Bob Lead"), role: "cutover_lead" });
+  await c.post(`/api/v1/projects/${projId}/project-people`, { personId: byName("Frank Sec"), role: "change_manager" });
 
   // Systems
   const sysCRM = await c.post<Created>(`/api/v1/projects/${projId}/systems`, {

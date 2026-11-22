@@ -155,7 +155,20 @@ The **People** tab lists the people involved in the project: sponsors, SMEs, eng
 
 Columns: #, Name, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
 
-In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing SME, Eve Net Eng and Frank Sec. Each person can have a **Phone** (contact number), which is shown next to them wherever they are linked to a system. To put a person on a system, use **Manage people** on the Systems tab (see [4.2 Systems](#42-systems)). Project roles and per-connection responsibilities are still attached through the API only (`/project-people`, `/connections/:id/people`).
+In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing SME, Eve Net Eng and Frank Sec. Each person can have a **Phone** (contact number), which is shown next to them wherever they are linked to a system. To put a person on a system, use **Manage people** on the Systems tab (see [4.2 Systems](#42-systems)). Per-connection responsibilities are still attached through the API only (`/connections/:id/people`).
+
+**Roles on the project.** Each person row has a **Manage roles** button (editors, while the project is not locked) or **View roles** (everyone else, or when the project is locked). It opens a dialog that lists the person's roles on the project:
+
+- **Add**: pick a role from the list, type optional notes, and press **Add**. A person can hold several roles, but each role only once;
+- **Remove** takes a role off the person.
+
+The roles come from the project's **People roles** list:
+
+- the built-in roles, always available: Sponsor, Delivery manager, Project manager, Business analyst, Solution architect, Lead engineer, Integration developer, System SME, Firewall engineer, Security approver, Tester and Product owner;
+- the roles added on the project's client (see [section 16](#16-clients));
+- the roles added on this project (see [4.12 Access](#412-access)).
+
+You cannot type a role that is not in the list; ask a client admin or the integration manager to add it. When a role is archived it disappears from the list, but people who already have it keep it and still show it. Project roles describe what someone does on the project; RACI ([4.11](#411-raci-assignments)) says who answers for a piece of work.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -320,7 +333,16 @@ The **Access** tab (it used to be called Members) decides who can see and change
 - The integration manager is shown here as read-only ("set on Overview"); appoint or replace them on the Overview tab.
 - **Inherited from the client (read-only)** lists the roles given on the project's client. They apply to this project too and are changed on the client page (see [section 16](#16-clients)).
 
-Only the integration manager, a client admin of the project's client, or a platform admin can change this list; everyone else sees it read-only. Runs, preflights and reprocessing in **PROD** also need the global role admin or editor, whatever the project role.
+Only the integration manager, a client admin of the project's client, or a platform admin can change this list; everyone else sees it read-only.
+
+A second card, **People roles**, holds the roles you can give to people on the People tab (see [4.1 People](#41-people)). It is not about sign-in access; the name keeps it apart from the **Project roles** grants above.
+
+- The built-in roles and the roles added on the client are shown read-only, marked as inherited.
+- The integration manager can add the project's own roles: a **Code** (lowercase snake_case such as `data_steward`, which cannot be changed later), a **Label** and an optional sort order. The label and sort order can be edited later. A code that is already a built-in or client role is refused ("role_code_inherited"), and one already used on this project answers 409.
+- **Archive** takes a role out of the picker without removing it from people who have it; tick **Show archived** to **Restore** it. Built-in and client roles cannot be hidden here.
+- While the project is locked or approved the card is read-only.
+
+Runs, preflights and reprocessing in **PROD** also need the global role admin or editor, whatever the project role.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -618,7 +640,8 @@ The client page shows:
 
 - **Details**: the description and its created and updated times. Admins and client admins can **Edit** them;
 - **Projects**: the client's active projects with their integration manager and your role. **New project in this client** opens the new-project form with the client already set (you need the global role admin or editor, and client admin or editor on this client);
-- **Client roles (apply to every project in this client)**: the same grant list as the project Access tab, with the roles client admin, editor and viewer. Admins and client admins can grant, change, remove and restore them.
+- **Client roles (apply to every project in this client)**: the same grant list as the project Access tab, with the roles client admin, editor and viewer. Admins and client admins can grant, change, remove and restore them;
+- **People roles**: extra roles for people on every project of this client, added on top of the built-in roles (see [4.1 People](#41-people)). Admins and client admins can add a role (a lowercase snake_case **Code** that cannot change later, a **Label** and an optional sort order), edit its label and order, and **Archive** or **Restore** it. A code that is already a built-in role is refused. Archiving a role removes it from the picker on every project of the client, but people who already have it keep it. Others see the card read-only.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -638,7 +661,7 @@ A group cannot be the integration manager, and a project cannot have two.
 
 ### 17.1 Locking a project
 
-A **locked** project keeps its design fixed: nobody can change its description, systems, endpoints, connections, mappings, SoR, credentials, firewall rules, path intermediaries, flows, requirements, RACI or people. The **New**, **Edit** and **Archive** buttons are hidden on every tab, and the server refuses such changes with a conflict error (409). Everything that *uses* the design keeps working: running flows, preflight, dead-letter reprocessing, inbound webhooks and reconciliation. Managing **Access** (grants, roles and appointing the integration manager) also still works, and an admin can still archive or restore the project.
+A **locked** project keeps its design fixed: nobody can change its description, systems, endpoints, connections, mappings, SoR, credentials, firewall rules, path intermediaries, flows, requirements, RACI, people, their project roles or the project's own People roles. The **New**, **Edit** and **Archive** buttons are hidden on every tab, and the server refuses such changes with a conflict error (409). Everything that *uses* the design keeps working: running flows, preflight, dead-letter reprocessing, inbound webhooks and reconciliation. Managing **Access** (grants, roles and appointing the integration manager) also still works, and an admin can still archive or restore the project.
 
 A project is locked in one of three ways. The pill in the project header shows which:
 

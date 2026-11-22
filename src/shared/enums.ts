@@ -19,6 +19,30 @@ export type SystemAuthMethod = (typeof SYSTEM_AUTH_METHOD)[number];
 export const SYSTEM_PERSON_ROLE = ["manager", "sme", "backup_sme"] as const;
 export type SystemPersonRole = (typeof SYSTEM_PERSON_ROLE)[number];
 
+// Built-in roles of a person on a project (project_person.role). The allowed
+// list for a project is these + the client's and the project's own options
+// (person_role_option); see src/repo/personRoles.ts. Built-ins can't be hidden.
+export const PROJECT_PERSON_ROLE = [
+  "sponsor", "delivery_manager", "project_manager", "business_analyst", "solution_architect", "lead_engineer",
+  "integration_developer", "system_sme", "firewall_engineer", "security_approver", "tester", "product_owner",
+] as const;
+export type ProjectPersonRole = (typeof PROJECT_PERSON_ROLE)[number];
+
+export const PROJECT_PERSON_ROLE_LABEL: Record<ProjectPersonRole, string> = {
+  sponsor: "Sponsor",
+  delivery_manager: "Delivery manager",
+  project_manager: "Project manager",
+  business_analyst: "Business analyst",
+  solution_architect: "Solution architect",
+  lead_engineer: "Lead engineer",
+  integration_developer: "Integration developer",
+  system_sme: "System SME",
+  firewall_engineer: "Firewall engineer",
+  security_approver: "Security approver",
+  tester: "Tester",
+  product_owner: "Product owner",
+};
+
 // RACI role on a work item (raci_assignment.role). At most one active
 // Accountable per work item (enforced by the DB unique key).
 export const RACI_ROLE = ["R", "A", "C", "I"] as const;

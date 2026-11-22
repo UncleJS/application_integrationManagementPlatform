@@ -185,6 +185,18 @@ The `work_item_type` names what the work item is (`project`, `flow`, `system`, `
 
 People can also be attached to specific entities through junction tables: `project_person` (a person's role in the project), `system_person` (per-system SME, API contact, data steward, …) and `connection_person` (firewall engineer, security approver, source/destination SME). Those say *who handles this thing*, while `raci_assignment` says *who is on the hook for this work item*. The preflight report lists the `connection_person` rows of every connection a flow uses.
 
+A person's role in the project (`project_person.role`) is not free text. It must come from the project's **People roles** list, which is built from three layers:
+
+```mermaid
+flowchart LR
+  B["Built-in roles<br/>(PROJECT_PERSON_ROLE)"] --> E["Effective People roles<br/>for the project"]
+  C["Client options<br/>(person_role_option, scope client)"] --> E
+  P["Project options<br/>(person_role_option, scope project)"] --> E
+  E --> R["project_person.role"]
+```
+
+The built-ins (sponsor, delivery manager, project manager, business analyst, solution architect, lead engineer, integration developer, system SME, firewall engineer, security approver, tester, product owner) are always there. A client admin can add options for every project of the client, and the integration manager can add options for one project. Layers only add: nobody can hide a built-in or an inherited option, and a project can't redefine a code it already inherits. Archiving an option takes it out of the picker but keeps the people who already hold it, and legacy values from before the list existed still display. The project's own options are design data, so they are frozen while the project is locked; client options are not tied to a project lock. See [`person_role_option`](./data-model.md#person_role_option) and the [API reference](./api-reference.md#people-and-raci).
+
 [↑ Back to TOC](#table-of-contents)
 
 ## System
@@ -448,6 +460,7 @@ The worker's outbox loop claims unpublished `outbox_event` rows, writes each to 
 - **Outbox**: the table the engine writes events to instead of publishing directly. The worker's outbox loop logs and marks them published.
 - **Overlay**: a row in an `*_env_overlay` table that overrides parent fields for one environment.
 - **Path intermediary**: a network component (egress proxy, gateway, bastion, …) between source and destination on the wire.
+- **People roles**: the list of roles a person can hold on a project (`project_person.role`): built-in roles, plus options added on the project's client, plus options added on the project. Not to be confused with access grants (client roles and project roles).
 - **Preflight**: a read-only check that an environment is ready to run a flow: probes each connector (`GET {baseUrl}/health` for REST), lists connections, firewall rules, path intermediaries and people, and checks that credential env vars are present.
 - **Project**: the top-level scope. Owns all entities. Stable ID `PROJ-NN`.
 - **RACI**: Responsible / Accountable / Consulted / Informed.

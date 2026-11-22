@@ -24,6 +24,7 @@ import { flowRoutes } from "./routes/flows.ts";
 import { firewallRoutes } from "./routes/firewall.ts";
 import { raciRoutes } from "./routes/raci.ts";
 import { personLinkRoutes } from "./routes/person-links.ts";
+import { personRoleOptionRoutes } from "./routes/person-role-options.ts";
 import { validateRoutes } from "./routes/validate.ts";
 import { runRoutes } from "./routes/run.ts";
 import { preflightRoutes } from "./routes/preflight.ts";
@@ -166,6 +167,7 @@ export const app = baseApp
       .use(firewallRoutes)
       .use(raciRoutes)
       .use(personLinkRoutes)
+      .use(personRoleOptionRoutes)
       .use(validateRoutes)
       .use(runRoutes)
       .use(preflightRoutes)

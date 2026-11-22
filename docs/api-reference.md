@@ -200,7 +200,7 @@ A manual lock (`admin` or `integration_manager`) wins over `approved` when both 
 
 While a project is locked:
 
-- **Blocked with `409`**: design edits, that is creating, updating, linking, unlinking, archiving or restoring the project's entities (systems, endpoints, connections, mappings and field rules, SoR entries, credentials, path intermediaries, flows, firewall rules, people, RACI, requirements, environments, and so on) and `PATCH /projects/:projectId`. The body is `{ "error": "<message>", "details": { "lockState": "admin" | "integration_manager" | "approved" } }`, with one of these messages:
+- **Blocked with `409`**: design edits, that is creating, updating, linking, unlinking, archiving or restoring the project's entities (systems, endpoints, connections, mappings and field rules, SoR entries, credentials, path intermediaries, flows, firewall rules, people, project roles and the project's own People roles options, RACI, requirements, environments, and so on) and `PATCH /projects/:projectId`. The body is `{ "error": "<message>", "details": { "lockState": "admin" | "integration_manager" | "approved" } }`, with one of these messages:
   - `project is locked by an admin`
   - `project is locked by an integration manager`
   - `project is approved and locked; move it back to draft or in_review to edit`
@@ -334,12 +334,27 @@ The relationship map is read-only and open to any project member (viewer or edit
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | — | `/projects/:projectId/people` | Generic CRUD | People (contacts) in the project. These aren't login users |
-| — | `/projects/:projectId/project-people` | Generic CRUD | Project-level role labels (sponsor, BA, …) |
+| — | `/projects/:projectId/project-people` | Generic CRUD | A person's roles on the project, `{personId, role, notes?}`, one row per role. `role` must be a code in the project's People roles list (see below), or the `POST`/`PATCH` returns `422` `unknown_person_role`. Rows whose role was archived later, or legacy values, still read back |
+| `GET` | `/clients/:clientId/person-role-options` | Client read | The client's own People roles options, active and archived |
+| `POST` | `/clients/:clientId/person-role-options` | Global `admin` or `client_admin` | Body `{code, label, sortOrder?}`. Adds a People roles option for every project of the client |
+| `PATCH` | `/clients/:clientId/person-role-options/:optionId` | Global `admin` or `client_admin` | Body `{label?, sortOrder?}`. The `code` can't change |
+| `POST` | `/clients/:clientId/person-role-options/:optionId/archive`, `/restore` | Global `admin` or `client_admin` | Remove from or bring back to the picker. Existing assignments keep the role |
+| `GET` | `/projects/:projectId/person-role-options` | Read (project viewer) | The project's own People roles options, active and archived |
+| `POST` | `/projects/:projectId/person-role-options` | Integration manager | Body `{code, label, sortOrder?}`. `409` while the project is locked or approved |
+| `PATCH` | `/projects/:projectId/person-role-options/:optionId` | Integration manager | Body `{label?, sortOrder?}`. `409` while locked or approved |
+| `POST` | `/projects/:projectId/person-role-options/:optionId/archive`, `/restore` | Integration manager | Lifecycle. `409` while locked or approved |
+| `GET` | `/projects/:projectId/person-role-options/effective` | Read (project viewer) | The combined active list: `[{code, label, source: "builtin" \| "client" \| "project"}]`, built-ins first, then client options, then project options |
 | `GET` | `/projects/:projectId/raci[?workItemType&workItemId]` | Read | RACI assignments. Each row also carries the person's `full_name` and `email` (joined from `person`) |
 | `POST` | `/projects/:projectId/raci` | Editor | `{workItemType, workItemId, role: R\|A\|C\|I, personId}`. An unknown `workItemType` returns `422` |
 | `POST` | `/raci/:id/archive`, `/raci/:id/restore` | Editor | Lifecycle |
 
 A second active Accountable on the same work item returns `409`.
+
+**People roles.** The list a `project_person.role` must come from is the built-in defaults (`sponsor`, `delivery_manager`, `project_manager`, `business_analyst`, `solution_architect`, `lead_engineer`, `integration_developer`, `system_sme`, `firewall_engineer`, `security_approver`, `tester`, `product_owner`), plus the client's active options, plus the project's own active options. Options can only be added: built-ins and inherited options can't be hidden. Option errors:
+
+- `422` if `code` isn't snake_case (`^[a-z][a-z0-9_]{0,63}$`) or `label` is empty.
+- `422` `role_code_inherited` if a project option reuses a code that is already a built-in or an active client option (and a client option that reuses a built-in code).
+- `409` if the code already exists among the active options of the same client or project.
 
 [↑ Back to TOC](#table-of-contents)
 

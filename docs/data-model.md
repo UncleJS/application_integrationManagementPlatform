@@ -38,6 +38,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 - [People and RACI](#people-and-raci)
   - [`person`](#person)
   - [`project_person`](#project_person)
+  - [`person_role_option`](#person_role_option)
   - [`raci_assignment`](#raci_assignment)
 - [Systems and endpoints](#systems-and-endpoints)
   - [`system`](#system)
@@ -96,6 +97,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 | `0005_clients_rbac.sql` | `client`, `project.client_id`, `user_group`, `user_group_member`, `role_assignment` (backfilled from `project_member`), `app_user.must_change_password` / `password_changed_at_UTC`, `person.user_id`, audit action `password_reset` |
 | `0006_project_lock.sql` | `project.lock_level` / `locked_UTC` / `locked_by_user_id` / `lock_reason` (manual project lock, with check constraint `chk_project_lock`), audit actions `lock` and `unlock` |
 | `0007_network_addresses.sql` | `system.hostname` / `ip_address`, `connection.source_ip` / `dest_ip`, and the same `source_ip` / `dest_ip` on `connection_env_overlay` |
+| `0008_person_role_options.sql` | `person_role_option` (client and project "People roles" options that extend the built-in `project_person.role` list) |
 
 `scripts/migrate.ts` applies the files in name order and records each one in `schema_migrations` (`name`, `applied_at_UTC`). It runs inside the `imp-dev` container:
 
@@ -500,9 +502,63 @@ Project-scoped people. PII is redacted in place via `redacted_at_UTC`; the row s
 
 ### `project_person`
 
-Free-text role on the project (sponsor, delivery manager, BA, …). This is "what does this person do on the project"; RACI is "who answers for this work item".
+A person's role on the project ("what does this person do on the project"; RACI is "who answers for this work item"). A person can hold several roles, one row each, with optional `notes`.
+
+`role` is a code from the project's **People roles** list, checked by the API (not by a foreign key):
+
+- the built-in defaults (`PROJECT_PERSON_ROLE` in `src/shared/enums.ts`), always present;
+- the active `person_role_option` rows of the project's client;
+- the active `person_role_option` rows of the project itself.
+
+A `POST` or `PATCH` with a role that is not in the list returns 422 `unknown_person_role`. Rows whose role was later archived, or legacy free-text values from before `0008`, stay valid and still display.
+
+| Built-in code | Label |
+|---|---|
+| `sponsor` | Sponsor |
+| `delivery_manager` | Delivery manager |
+| `project_manager` | Project manager |
+| `business_analyst` | Business analyst |
+| `solution_architect` | Solution architect |
+| `lead_engineer` | Lead engineer |
+| `integration_developer` | Integration developer |
+| `system_sme` | System SME |
+| `firewall_engineer` | Firewall engineer |
+| `security_approver` | Security approver |
+| `tester` | Tester |
+| `product_owner` | Product owner |
 
 **Unique among active**: `(project_id, person_id, role_active)`.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `person_role_option`
+
+Since `0008`. Extra **People roles** that a client or a project adds on top of the built-ins. Options are add-only: a client or project can add and archive its own options, but cannot hide a built-in or an option it inherits. Archiving an option removes it from the picker; existing `project_person` rows that use it stay and still show.
+
+```mermaid
+erDiagram
+  client ||--o{ person_role_option : "client options"
+  project ||--o{ person_role_option : "project options"
+  project ||--o{ project_person : has
+  person ||--o{ project_person : holds
+```
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | |
+| `scope_type` | ENUM('client','project') | |
+| `client_id` | FK → client NULL | set when `scope_type = 'client'` |
+| `project_id` | FK → project NULL | set when `scope_type = 'project'` |
+| `code` | VARCHAR(64) | snake_case, `^[a-z][a-z0-9_]{0,63}$`; immutable once created |
+| `label` | VARCHAR(128) | shown in the UI |
+| `sort_order` | INT | order in the picker |
+| `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | DATETIME(6) | |
+| `scope_ref` | generated | the `client_id` or `project_id` that matches `scope_type` |
+| `code_active` | generated | `code` while active, NULL once archived |
+
+A check constraint requires exactly the id column that matches `scope_type` to be set. **Unique among active**: `(scope_type, scope_ref, code_active)`, so a code appears once per client or project. The API also rejects a project option whose code is already inherited (a built-in or an active client option) with 422 `role_code_inherited`.
+
+The effective list for a project (`GET /projects/:projectId/person-role-options/effective`) is built-ins first, then client options, then project options, each tagged with its `source`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -1023,6 +1079,7 @@ Indexes `idx_outbox_pending (published_at_UTC, created_at_UTC)` and `idx_outbox_
 | Generated `*_active` for uniqueness | every table that needs uniqueness among active rows |
 | One per project | `error_handling_policy` (`active_flag`) |
 | One per (project, user) | `project_member` (`user_active`) |
+| One code per client or project | `person_role_option` (`scope_type`, `scope_ref`, `code_active`) |
 | One per (project, entity) | `system_of_record` (`entity_active`) |
 | One Accountable per work item | `raci_assignment` (`is_accountable_active`) |
 | Idempotency | `record_sync_log.idempotency_key` (globally unique); `dead_letter (flow_id, key_active)` |

@@ -3,6 +3,7 @@
 import { Elysia, t } from "elysia";
 import { crudRoutes } from "../crud.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
+import { isAllowedPersonRole } from "../../repo/personRoles.ts";
 import { ValidationError } from "../../shared/errors.ts";
 
 // Generic CRUD for entities that don't need special stable-id issuance.
@@ -17,6 +18,19 @@ function validateCredential(body: Record<string, unknown>): void {
   const v = body.envVarName;
   if (v != null && !CREDENTIAL_ENV_VAR_RE.test(String(v))) {
     throw new ValidationError("envVarName must match ^IMP_SYS_[A-Z0-9_]+$", { field: "envVarName" });
+  }
+}
+
+// project_person.role must be one of the project's allowed roles (built-ins +
+// client options + project options) when it is set. Rows that already hold a
+// legacy value stay readable and archivable; only writing one is rejected.
+async function validateProjectPersonRole(
+  body: Record<string, unknown>, _partial: boolean, ctx: { conn: Parameters<typeof isAllowedPersonRole>[0]; parentId: number },
+): Promise<void> {
+  if (body.role === undefined) return;
+  const role = String(body.role);
+  if (!(await isAllowedPersonRole(ctx.conn, ctx.parentId, role))) {
+    throw new ValidationError("unknown_person_role", { field: "role", role });
   }
 }
 
@@ -119,6 +133,7 @@ export const entityRoutes = new Elysia({ name: "entities" })
     table: "project_person", entityType: "project_person", bodySchema: projectPersonBody,
     cols: { personId: "person_id", role: "role", notes: "notes" }, tags: ["people"],
     fkChecks: { personId: "person" },
+    validate: validateProjectPersonRole,
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/credential-locations", parentParam: "projectId", parentColumn: "project_id",

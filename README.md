@@ -148,8 +148,9 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
    - **Flows** — open a flow to **Preflight** or **Run now** in the selected environment. Preflight returns hosts, ports, firewall rules, path intermediaries, credential presence and the responsible people. Run now queues a job and polls for the result.
    - **Dead-letter** — open failed records with per-row **Reprocess** and **Reprocess all on this page**.
    - **Audit** — every write in this project, logged atomically with the mutation.
-   - **Access** — grant editor or viewer to users or groups, change and remove grants; grants inherited from the client are shown read-only. Managed by the integration manager, client admins and admins.
-4. **Clients** — client list and client pages: details, the client's projects, **New project in this client**, and client roles (client admin / editor / viewer) for users and groups.
+   - **Access** — grant editor or viewer to users or groups, change and remove grants; grants inherited from the client are shown read-only. Managed by the integration manager, client admins and admins. A second **People roles** card lets the integration manager add project-specific roles for people (built-in and client roles shown read-only; not while locked).
+   - **People** — each person row has **Manage roles** / **View roles**: give a person one or more roles from the People roles list (built-ins plus client and project additions), with optional notes.
+4. **Clients** — client list and client pages: details, the client's projects, **New project in this client**, client roles (client admin / editor / viewer) for users and groups, and a **People roles** card where client admins add roles for people on every project of the client.
 5. **Admin** (platform admins) — **Users**: create users with a temporary password shown once, change the global role, reset passwords, deactivate / restore, and an **Access** view of every grant with its source. **Groups**: create, edit, archive and manage members.
 6. Click your name in the header to change your password.
 

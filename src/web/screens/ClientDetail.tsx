@@ -9,6 +9,7 @@ import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHead
 import { EntityTable } from "../components/EntityTable.tsx";
 import { EntityForm } from "../components/EntityForm.tsx";
 import { RoleAssignmentsPanel } from "../components/RoleAssignmentsPanel.tsx";
+import { PersonRoleOptionsPanel } from "../components/PersonRoleOptionsPanel.tsx";
 import { rowToFormValues } from "../rowMap.ts";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { canCreateProjects, clientRoleOf, isAdmin, isClientAdmin, roleLabel, useMe, useReloadMe } from "../access.ts";
@@ -115,6 +116,8 @@ export function ClientDetail(): JSX.Element {
 
       <RoleAssignmentsPanel scope="client" scopeId={id} canManage={canEdit} grantableRoles={CLIENT_GRANTABLE}
         title="Client roles (apply to every project in this client)" onChanged={reloadMe} />
+
+      <PersonRoleOptionsPanel scope="client" scopeId={id} canEdit={canEdit} />
     </div>
   );
 }

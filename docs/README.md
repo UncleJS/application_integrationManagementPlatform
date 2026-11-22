@@ -66,6 +66,7 @@ After seeding, open the ACME Sync project, go to **Flows**, open **FLOW-01 Night
 - [`api-reference.md`](api-reference.md) — REST API by OpenAPI tag. Conventions (cookie session, roles, pagination, error shape), the auth flow, the signed inbound-webhook contract.
 - [`engine.md`](engine.md) — flow lifecycle, the `Connector` interface, the REST and Webhook connectors, the transform DSL, idempotency, dead letters, reconciliation, and the worker loops.
 - [`operations.md`](operations.md) — lifecycle scripts, Quadlet unit layout, secrets and rotation, backup, scheduler verification, troubleshooting.
+- [`integration-adapters-design.md`](integration-adapters-design.md) — **proposal**: IMP as a standalone design platform, removal of the built-in engine, move to PostgreSQL, optional n8n execution adapter and Git (Forgejo) target, phased plan.
 - [`development.md`](development.md) — repo layout, the container-only workflow, how to add a new entity / connector / transform operator, the test suite, UI conventions.
 
 [↑ Back to TOC](#table-of-contents)

@@ -209,6 +209,35 @@ describe("buildDocument", () => {
     ]);
   });
 
+  test("RACI assignments list every project person, also those without a RACI role", () => {
+    const raciTable = (doc: ReturnType<typeof buildDocument>) => {
+      const i = doc.blocks.findIndex((b) => b.kind === "heading" && b.level === 2 && b.text === "RACI assignments");
+      return doc.blocks[i + 1];
+    };
+    const d = fullDesign();
+    d.people = [
+      { id: 770012, scope_type: "project", full_name: "zoe Brown" },
+      { id: 770011, scope_type: "client", full_name: "Ann Smith" },
+      { id: 770013, scope_type: "global", full_name: "Mark Jones" },
+    ];
+    const t = raciTable(buildDocument(d));
+    if (!t || t.kind !== "table") throw new Error("no RACI table");
+    expect(t.columns).toEqual(["Work item", "Role", "Person", "Notes"]);
+    expect(t.rows).toEqual([
+      ["System: SYS-A – CRM", "Accountable", "Ann Smith", null],
+      ["(none)", "No RACI role", "Mark Jones", null],
+      ["(none)", "No RACI role", "zoe Brown", null],
+    ]);
+
+    // People but no assignments at all: a table of everyone, not "None recorded."
+    d.raci = [];
+    const t2 = raciTable(buildDocument(d));
+    if (!t2 || t2.kind !== "table") throw new Error("no RACI table");
+    expect(t2.rows.map((r) => [r[1], r[2]])).toEqual([
+      ["No RACI role", "Ann Smith"], ["No RACI role", "Mark Jones"], ["No RACI role", "zoe Brown"],
+    ]);
+  });
+
   test("no internal numeric ids leak into the document", () => {
     const doc = buildDocument(fullDesign());
     const leaked = allText(doc.blocks).filter((t) => /77\d{4}/.test(t));

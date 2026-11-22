@@ -34,6 +34,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [4.10 Requirements and business rules](#410-requirements-and-business-rules)
   - [4.11 RACI assignments](#411-raci-assignments)
   - [4.12 Project roles and People roles](#412-project-roles-and-people-roles)
+  - [4.13 Risks, assumptions, open questions and glossary](#413-risks-assumptions-open-questions-and-glossary)
 - [5. Validate — the readiness check](#5-validate--the-readiness-check)
 - [6. Map — the relationship map](#6-map--the-relationship-map)
   - [6.1 What the map shows](#61-what-the-map-shows)
@@ -107,7 +108,7 @@ You need the global role `admin` or `editor`, and (unless you are an admin) the 
 
 Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). Everyone who can open the project also sees **Export PDF** at the right of the bar; see [3.1](#31-export-the-design-as-a-pdf). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
 
-The project has 18 tabs:
+The project has 22 tabs:
 
 | Tab | What it holds |
 |---|---|
@@ -122,6 +123,10 @@ The project has 18 tabs:
 | Functional reqs | Functional requirements (FR-NN) |
 | Non-functional | Non-functional requirements (NFR-NN) |
 | Business rules | Business rules (BR-NN) |
+| Risks | Risks, with likelihood, impact, mitigation and RACI |
+| Assumptions | Assumptions, with RACI |
+| Open questions | Open questions and their answers, with RACI |
+| Glossary | Project terms and their definitions |
 | Flows | Flows, and per flow: preflight, run, recent runs |
 | Validate | The readiness check |
 | Dead-letter | Failed records and reprocessing |
@@ -390,6 +395,19 @@ Runs, preflights and reprocessing in **PROD** also need the global role admin or
 
 [↑ Back to TOC](#table-of-contents)
 
+### 4.13 Risks, assumptions, open questions and glossary
+
+Four tabs after **Business rules** hold the project's open items:
+
+- **Risks**: Description (required), Likelihood and Impact (low / medium / high), Mitigation.
+- **Assumptions**: Statement (required).
+- **Open questions**: Question (required), Status (open / answered / closed), Answer.
+- **Glossary**: Term (required), Definition (required).
+
+Each risk, assumption and open question has a **RACI** panel under its row. Every active one needs an Accountable person: without one, **Validate readiness** reports an error and the project is **blocked** (see [5. Validate](#5-validate--the-readiness-check)). Archive an item that no longer applies to drop it from the check. All four appear in the PDF export.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## 5. Validate — the readiness check
 
 Open **Validate readiness** and press **Run check**. The result has two in-page tabs: **Status** shows the status (**ready**, **warnings** or **blocked**), error and warning counts and the findings, and **Per-flow readiness** lists each flow.
@@ -405,6 +423,7 @@ Open **Validate readiness** and press **Run check**. The result has two in-page 
 | `sor.entity.required` | error | a mapped entity has no SoR entry |
 | `flow.ready` | error | a flow is not ready (reasons below) |
 | `raci.project.accountable.required` | error | an approved project has no Accountable |
+| `raci.open_question.accountable.required` / `raci.assumption.accountable.required` / `raci.risk.accountable.required` | error | an active open question, assumption or risk has no Accountable (any project status; does not block flow runs) |
 
 A flow is not ready when it has no mappings, no connections, a `schedule` trigger without a cron, a `webhook` trigger without a trigger endpoint, or a webhook trigger endpoint without an idempotency key JSONPath. Each reason is listed next to the flow. The same flow check runs before every run, so a blocked flow cannot run.
 
@@ -808,7 +827,6 @@ These parts of IMP work through the API (see **API docs**, or [api-reference.md]
 - per-environment overlays for endpoints and connections;
 - the webhook secret variable on an endpoint;
 - the error-handling policy (stored, but not used by the engine);
-- open questions, assumptions, risks and glossary terms;
 - PII redaction (see [operations.md](./operations.md#pii-redaction)).
 
 For running IMP in production, see [operations.md](./operations.md#production-split). For how the engine works inside, see [engine.md](./engine.md).

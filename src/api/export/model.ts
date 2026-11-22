@@ -230,13 +230,19 @@ export function buildDocument(design: Design, now: Date = new Date()): DocModel 
       default: return `${enumLabel(t) ?? "Item"}`;
     }
   };
-  if (!d.raci.length) none();
+  // Every project person is listed: assigned rows first, then people without any RACI role (as the RACI tab).
+  const raciPeople = new Set(d.raci.map((r) => idOf(r.person_id)));
+  const unassigned = sortPeople(d.people.filter((r) => !raciPeople.has(idOf(r.id))), (r) => personName(r.id));
+  if (!d.raci.length && !unassigned.length) none();
   else {
     const rows = d.raci.map((r) => ({ item: workItem(r.work_item_type, r.work_item_id), r }));
     rows.sort((a, b) => a.item.localeCompare(b.item) || (RACI_ORDER[String(a.r.role)] ?? 9) - (RACI_ORDER[String(b.r.role)] ?? 9));
-    table(["Work item", "Role", "Person", "Notes"], rows.map(({ item, r }) => [
-      item, (RACI_ROLE_LABEL as Record<string, string>)[String(r.role)] ?? text(r.role), personName(r.person_id), text(r.notes),
-    ]));
+    table(["Work item", "Role", "Person", "Notes"], [
+      ...rows.map(({ item, r }): Cell[] => [
+        item, (RACI_ROLE_LABEL as Record<string, string>)[String(r.role)] ?? text(r.role), personName(r.person_id), text(r.notes),
+      ]),
+      ...unassigned.map((r): Cell[] => ["(none)", "No RACI role", personName(r.id), null]),
+    ]);
   }
 
   // 3. Systems & endpoints

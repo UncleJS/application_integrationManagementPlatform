@@ -12,7 +12,7 @@ import {
 
 // Order follows the user guide's practical fill-in order (docs/user-guide.md
 // section 4): Overview, then Systems → Connections → SoR → Mappings → infra →
-// requirements → Flows, then the operational tabs, with RACI, People, Map and Audit last.
+// requirements → risks / assumptions / open questions / glossary → Flows, then the operational tabs, with RACI, People, Map and Audit last.
 // Endpoints stays nested in the Systems row panel and is not a top-level tab.
 const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "", label: "Overview", end: true },
@@ -26,6 +26,10 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "functional-reqs", label: "Functional reqs" },
   { to: "non-functional-reqs", label: "Non-functional" },
   { to: "business-rules", label: "Business rules" },
+  { to: "risks", label: "Risks" },
+  { to: "assumptions", label: "Assumptions" },
+  { to: "open-questions", label: "Open questions" },
+  { to: "glossary", label: "Glossary" },
   { to: "flows", label: "Flows" },
   { to: "validate", label: "Validate" },
   { to: "dead-letter", label: "Dead-letter" },

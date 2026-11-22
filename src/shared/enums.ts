@@ -100,6 +100,12 @@ export type ConflictPolicy = (typeof CONFLICT_POLICY)[number];
 export const FUNCTIONAL_REQ_PRIORITY = ["must", "should", "could", "wont"] as const;
 export type FunctionalReqPriority = (typeof FUNCTIONAL_REQ_PRIORITY)[number];
 
+export const OPEN_QUESTION_STATUS = ["open", "answered", "closed"] as const;
+export type OpenQuestionStatus = (typeof OPEN_QUESTION_STATUS)[number];
+
+export const RISK_LEVEL = ["low", "medium", "high"] as const;
+export type RiskLevel = (typeof RISK_LEVEL)[number];
+
 export const PROJECT_STATUS = ["draft", "in_review", "approved"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUS)[number];
 

@@ -19,7 +19,7 @@ import {
   CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
   MAPPING_DIRECTION, UNIQUE_KEY_STRATEGY, UNMAPPED_POLICY,
   FW_PROTOCOL, FW_STATUS,
-  CONFLICT_POLICY, FUNCTIONAL_REQ_PRIORITY,
+  CONFLICT_POLICY, FUNCTIONAL_REQ_PRIORITY, OPEN_QUESTION_STATUS, RISK_LEVEL,
 } from "../shared/enums.ts";
 
 const opts = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
@@ -65,6 +65,18 @@ export interface DetailCtx { projectId: string; canWrite: boolean; back: () => v
 
 const projScopedItem = (path: string) =>
   (p: string, id: number) => `/api/v1/${path}/${id}`;
+
+/** First line of a long text, cut to 60 characters, as a RACI panel label. */
+const shortLabel = (v: unknown): string => {
+  const line = String(v ?? "").split("\n")[0]!.trim();
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+};
+/** The RACI panel under a row; every open question, assumption and risk needs an Accountable. */
+const raciRow = (workItemType: string, labelKey: string) =>
+  (row: any, { projectId }: { projectId?: string }) =>
+    projectId
+      ? React.createElement(RaciPanel, { projectId, workItemType, workItemId: row.id, label: shortLabel(row[labelKey]), variant: "row" })
+      : null;
 
 const idCol = { key: "stable_id", label: "ID", className: "tabnum" };
 const createdCol = { key: "created_at_UTC", label: "Created" };
@@ -363,6 +375,58 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "rule", label: "Rule", kind: "textarea", required: true },
       { key: "appliesTo", label: "Applies to entity", kind: "text" },
       { key: "conflictPolicy", label: "Conflict policy", kind: "select", options: opts(CONFLICT_POLICY) },
+    ],
+  },
+  {
+    path: "risks", label: "Risks",
+    description: "What could go wrong, how likely and how bad it is, and how it is mitigated. Each risk needs an Accountable person.",
+    listUrl: (p) => `/api/v1/projects/${p}/risks`,
+    createUrl: (p) => `/api/v1/projects/${p}/risks`,
+    columns: [
+      { key: "description", label: "Description" },
+      { key: "likelihood", label: "Likelihood" },
+      { key: "impact", label: "Impact" },
+      createdCol,
+    ],
+    fields: [
+      { key: "description", label: "Description", kind: "textarea", required: true },
+      { key: "likelihood", label: "Likelihood", kind: "select", options: opts(RISK_LEVEL) },
+      { key: "impact", label: "Impact", kind: "select", options: opts(RISK_LEVEL) },
+      { key: "mitigation", label: "Mitigation", kind: "textarea" },
+    ],
+    rowExtras: raciRow("risk", "description"),
+  },
+  {
+    path: "assumptions", label: "Assumptions",
+    description: "What the design takes for granted without proof. Each assumption needs an Accountable person.",
+    listUrl: (p) => `/api/v1/projects/${p}/assumptions`,
+    createUrl: (p) => `/api/v1/projects/${p}/assumptions`,
+    columns: [{ key: "statement", label: "Statement" }, createdCol],
+    fields: [{ key: "statement", label: "Statement", kind: "textarea", required: true }],
+    rowExtras: raciRow("assumption", "statement"),
+  },
+  {
+    path: "open-questions", label: "Open questions",
+    description: "Questions still to be answered, and their answers. Each question needs an Accountable person.",
+    listUrl: (p) => `/api/v1/projects/${p}/open-questions`,
+    createUrl: (p) => `/api/v1/projects/${p}/open-questions`,
+    columns: [{ key: "question", label: "Question" }, { key: "status", label: "Status" }, createdCol],
+    fields: [
+      { key: "question", label: "Question", kind: "textarea", required: true },
+      { key: "status", label: "Status", kind: "select", options: opts(OPEN_QUESTION_STATUS) },
+      { key: "answer", label: "Answer", kind: "textarea" },
+    ],
+    rowExtras: raciRow("open_question", "question"),
+  },
+  {
+    path: "glossary", label: "Glossary",
+    description: "Terms and abbreviations used in this project, and what they mean.",
+    listUrl: (p) => `/api/v1/projects/${p}/glossary`,
+    createUrl: (p) => `/api/v1/projects/${p}/glossary`,
+    columns: [{ key: "term", label: "Term" }, { key: "definition", label: "Definition" }],
+    fields: [
+      { key: "term", label: "Term", kind: "text", required: true },
+      { key: "definition", label: "Definition", kind: "textarea", required: true },
     ],
   },
 ];

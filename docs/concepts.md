@@ -350,6 +350,8 @@ A flow can have **flow dependencies** (`flow_dependency` rows): "FLOW-02 should 
 
 The readiness check (rule `flow.ready`) requires every active flow to have at least 1 mapping, at least 1 connection, and trigger settings that match the trigger type: `trigger_cron` for `schedule`, and for `webhook` a `trigger_endpoint_id` whose endpoint has `idempotency_key_jsonpath` set, so re-delivered webhooks deduplicate. The same check runs again before every run.
 
+Every active open question, assumption and risk needs an active Accountable RACI assignment (rules `raci.open_question.accountable.required`, `raci.assumption.accountable.required`, `raci.risk.accountable.required`). A missing one is an error that blocks the project status, in any project status, but it does not block flow runs.
+
 [↑ Back to TOC](#table-of-contents)
 
 ## Job, flow run, record sync log, dead letter

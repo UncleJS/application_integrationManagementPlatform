@@ -55,6 +55,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
 - [API examples with `curl`](#api-examples-with-curl)
   - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
   - [List projects](#list-projects)
+  - [Export a project's design as PDF](#export-a-projects-design-as-pdf)
   - [Create a system in an existing project](#create-a-system-in-an-existing-project)
   - [Queue a run, then read it](#queue-a-run-then-read-it)
   - [Send a signed inbound webhook](#send-a-signed-inbound-webhook)
@@ -299,6 +300,7 @@ The tables below write that as "generic CRUD".
 | `POST` | `/projects/:projectId/archive`, `/restore` | Global `admin` | Archive or restore |
 | `GET` | `/projects/:projectId/environments` | Read | Environments in `ordinal` order |
 | `GET` | `/projects/:projectId/relationship-map` | Read | Every active (non-archived) record in the project as nodes, and the links between them as edges. Used by the **Map** tab |
+| `GET` | `/projects/:projectId/export.pdf` | Read | The project's full design as a printable PDF (`application/pdf`, sent as an attachment named `<stable_id>-design-<yyyy-MM-dd>.pdf`). Used by **Export PDF** in the project bar |
 | — | `/projects/:projectId/environments-crud` | Generic CRUD | Add, rename or archive environments |
 
 The relationship map is read-only and open to any project member (viewer or editor); non-members get `404`. Its shape:
@@ -315,6 +317,8 @@ The relationship map is read-only and open to any project member (viewer or edit
 ```
 
 `key` is unique within the response and is what `from` and `to` refer to. `tab` is the path under `/projects/:projectId/` that opens that specific record: the record's own page (for example `connections/12`), an endpoint inside its system's **Manage endpoints** window (`systems?system=3&endpoint=7`), or a flow's detail page (`flows/4`). Edge labels are `exposes`, `source`, `destination`, `target`, `step N`, `uses`, `depends on`, `triggers`, `owned by`, `secret for`, `allows`, `on path`, a person's system role (Manager, SME, Backup SME) or their connection responsibility. Requirements and business rules appear as nodes without edges.
+
+The design export (`export.pdf`) is read-only too and open to any project member; non-members get `404`, and a request without a session `401`. The PDF is built on the server from the current, active (non-archived) records each time: a title page, a contents page with page numbers, one section per area of the design (overview, people and RACI, systems and endpoints, connections, credentials, mappings, systems of record, flows, firewall rules, requirements and policies, risks, glossary), and a running header and `Page n of m` footer. Credential secrets are never included, only their locations.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -677,6 +681,15 @@ curl -s -c cookies.txt -X POST http://127.0.0.1:28601/api/v1/auth/login \
 ```sh
 curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/projects?limit=100&offset=0" \
   | jq '.[] | {id, stable_id, name, status, archived_at_UTC}'
+```
+
+[↑ Back to TOC](#table-of-contents)
+
+### Export a project's design as PDF
+
+```sh
+# -OJ saves the file under the server's name, e.g. PROJ-03-design-2026-11-22.pdf
+curl -s -b cookies.txt -OJ "http://127.0.0.1:28601/api/v1/projects/$PID/export.pdf"
 ```
 
 [↑ Back to TOC](#table-of-contents)

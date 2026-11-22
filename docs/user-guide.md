@@ -20,6 +20,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [1. Sign in, Home and the project list](#1-sign-in-home-and-the-project-list)
 - [2. Creating a new project](#2-creating-a-new-project)
 - [3. Tour of the project shell](#3-tour-of-the-project-shell)
+  - [3.1 Export the design as a PDF](#31-export-the-design-as-a-pdf)
 - [4. Filling in the model, tab by tab](#4-filling-in-the-model-tab-by-tab)
   - [4.1 People](#41-people)
   - [4.2 Systems](#42-systems)
@@ -103,7 +104,7 @@ You need the global role `admin` or `editor`, and (unless you are an admin) the 
 
 ## 3. Tour of the project shell
 
-Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
+Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). Everyone who can open the project also sees **Export PDF** at the right of the bar; see [3.1](#31-export-the-design-as-a-pdf). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
 
 The project has 18 tabs:
 
@@ -148,6 +149,23 @@ Most data tabs share one layout:
 A list and a record never share a page. The list page shows only the list, plus the related-record lines under rows (endpoints and people under systems, RACI under connections, and so on). A record opens at `<list>/<id>`, for example `/projects/2/mappings/14`. That page shows the stable ID pill and `#id`, the edit form with **Save changes**, and **Close**. **Close** and **Save changes** take you back to the list exactly as you left it: the same page and the same **Show archived** setting (kept in the list address as `?offset=N` and `?archived=1`). **New** opens `<list>/new`, for example `/projects/2/mappings/new`; **Create** takes you to the new record's page, and **Cancel** back to the list. Archived records cannot be opened; restore them from the list first. **Flows**, **Projects**, **Clients** and **Admin > Groups** split lists and records the same way (see their sections).
 
 Fields marked `*` are required. Viewers can open every tab, but see it read-only: **New**, **Edit** and **Archive** are hidden, and opening a record shows a read-only notice instead of the edit form. The same happens for everyone while the project is locked or approved (see [17.1](#171-locking-a-project)). The server checks every change again, so a stale page still answers with a permission error.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 3.1 Export the design as a PDF
+
+**Export PDF** in the project's top bar downloads the whole design as one printable PDF, for review meetings, sign-off or handing the design to someone without an IMP account. Any project member (viewer, editor, integration manager) can export; the button shows **Exporting…** while the server builds the file, and an error next to it if the export fails.
+
+The PDF is built on the server from the current database state each time you click, so it always matches what the tabs show. Archived records are left out. It contains:
+
+- a **title page** with the project's stable ID and name, its client, its status and lock state, and the export time (`yyyy-MM-dd HH:mm:ss UTC`);
+- a **contents** page listing every section and sub-section with its page number (in a PDF viewer the entries are also clickable, and the sections appear as bookmarks);
+- the sections: Overview; People & RACI; Systems & endpoints; Connections & network; Credentials (locations and env var names, never secret values); Data mappings; Systems of record; Flows; Firewall rules; Requirements, rules & policies; Risks, assumptions & open questions; and Glossary;
+- a running header with the project's ID and name, and a footer with `Page n of m` and the license line, on every page except the title page.
+
+Each record is printed as a two-column field list, and lists of records as tables whose header row repeats on every page the table continues on. Empty values are shown as `—`. The file is named `<stable ID>-design-<yyyy-MM-dd>.pdf`, for example `PROJ-03-design-2026-11-22.pdf` (the date is the export date in UTC).
+
+The same file is available from the API as `GET /api/v1/projects/:projectId/export.pdf`; non-members get `404`. See [api-reference.md](./api-reference.md).
 
 [↑ Back to TOC](#table-of-contents)
 

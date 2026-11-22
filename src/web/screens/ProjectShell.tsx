@@ -81,9 +81,14 @@ export function ProjectShell(): JSX.Element {
         {project && lock && (
           <span title={lockTooltip(project)}><Pill tone={lock === "approved" ? "success" : "warning"}>{LOCK_LABEL[lock]}</Pill></span>
         )}
-        {project && project.archived_at_UTC == null && (
-          <LockControls project={project} role={role} lock={lock} me={me}
-            onChanged={(p) => { setProject(p); setVersion((v) => v + 1); }} />
+        {project && (
+          <span className="ml-auto flex flex-wrap items-center gap-2">
+            {project.archived_at_UTC == null && (
+              <LockControls project={project} role={role} lock={lock} me={me}
+                onChanged={(p) => { setProject(p); setVersion((v) => v + 1); }} />
+            )}
+            <ExportPdfButton project={project} />
+          </span>
         )}
       </div>
       {err && <div className="mb-3"><ErrorBox>Could not load project: {err.message}</ErrorBox></div>}
@@ -132,7 +137,7 @@ function LockControls({ project, role, lock, me, onChanged }: {
   const base = `/api/v1/projects/${project.id}`;
 
   return (
-    <span className="ml-auto flex flex-wrap items-center gap-2">
+    <span className="flex flex-wrap items-center gap-2">
       {err && <span className="text-xs text-danger">{err}</span>}
       {asking ? (
         <>
@@ -160,5 +165,48 @@ function LockControls({ project, role, lock, me, onChanged }: {
         </>
       )}
     </span>
+  );
+}
+
+// Download the project's full design as a PDF built by the API
+// (GET /projects/:id/export.pdf). Anyone who can open the project may export.
+function ExportPdfButton({ project }: { project: any }): JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function download() {
+    setBusy(true); setErr(null);
+    try {
+      const r = await fetch(`/api/v1/projects/${project.id}/export.pdf`, { credentials: "include" });
+      if (!r.ok) {
+        let msg = `Export failed (${r.status})`;
+        try { const body = await r.json(); if (body?.error) msg = `${msg}: ${body.error}`; } catch { /* not JSON */ }
+        throw Object.assign(new Error(msg), { status: r.status });
+      }
+      const blob = await r.blob();
+      const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1]
+        ?? `${project.stable_id ?? "project"}-design.pdf`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {err && <span className="text-xs text-danger" role="alert">{err}</span>}
+      <Button variant="secondary" onClick={download} disabled={busy}
+        title="Download the full project design as a PDF">
+        {busy ? "Exporting…" : "Export PDF"}
+      </Button>
+    </>
   );
 }

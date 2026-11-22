@@ -17,16 +17,19 @@
   "dependencies": {
     "@elysiajs/cors": "^1.1.1",
     "@elysiajs/swagger": "^1.1.6",
+    "dejavu-fonts-ttf": "^2.37.3",
     "elysia": "^1.1.26",
     "marked": "^15.0.4",
     "mermaid": "^11.4.1",
     "mysql2": "^3.11.4",
+    "pdfkit": "^0.20.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.27.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@types/pdfkit": "^0.17.7",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.3",

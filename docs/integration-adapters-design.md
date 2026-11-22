@@ -88,6 +88,7 @@ With no adapter enabled, IMP provides:
 - Completeness checks (today's readiness checks, reworded as "is this fully documented?").
 - **Mapping preview**: paste a sample source record and see what the documented field rules produce. Pure, no network, no database writes.
 - Rendered documentation and a **design export** (YAML/JSON file download) that needs no Git.
+  A printable **PDF export** of the full design already exists (`GET /projects/:projectId/export.pdf`, **Export PDF** in the project bar, since 2026-11-22). It is for people to read and sign off, not a machine-readable format; the YAML/JSON export stays a Phase 0 item.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -413,7 +414,7 @@ flowchart LR
 - Remove the engine, worker, execution routes and UI, mock systems and their containers; drop the runtime tables (see [What happens to the built-in engine](#what-happens-to-the-built-in-engine)).
 - Migrate IMP to PostgreSQL.
 - Add mapping preview and reword readiness checks as completeness checks.
-- Add design export (YAML/JSON download), no Git required.
+- Add design export (YAML/JSON download), no Git required. The printable PDF export is already done and is not a substitute for it.
 - Rewrite docs and UI wording from "run and monitor" to "design and document".
 
 **Exit criteria:** IMP installs, runs and passes its tests with only `imp-app` and `imp-postgres`; no engine code or mock containers remain; `uninstall.sh --purge --remove-quadlets` leaves nothing behind.

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
 import React, { useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { api, errorMessage } from "../api.ts";
-import { usePagedList } from "../usePagedList.ts";
+import { usePagedList, PAGE_LIMIT } from "../usePagedList.ts";
 import { Pager } from "../components/Pager.tsx";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
+import { Button, ErrorBox, Loading, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
-import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
-import { rowToFormValues } from "../rowMap.ts";
+import type { FieldDef } from "../components/EntityForm.tsx";
 import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
 import { useCanWriteProject } from "../access.ts";
 import { FlowLinkRowPanel } from "../components/FlowLinkRowPanel.tsx";
+import { useListView, useOpenRecord } from "../listNav.ts";
 
 const opt = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
 
-const fields: FieldDef[] = [
+// Shared with FlowCreate (POST) and FlowDetail (PATCH); both send the form
+// values as-is.
+export const flowFields: FieldDef[] = [
   { key: "name", label: "Name", kind: "text", required: true },
   { key: "direction", label: "Direction", kind: "select", options: opt(FLOW_DIRECTION) },
   { key: "triggerType", label: "Trigger", kind: "select", required: true, options: opt(FLOW_TRIGGER_TYPE) },
@@ -28,20 +30,19 @@ const fields: FieldDef[] = [
 
 export function Flows(): JSX.Element {
   const { projectId } = useParams();
-  const nav = useNavigate();
-  const list = usePagedList<any>(projectId ? `/api/v1/projects/${projectId}/flows` : null);
+  const openRecord = useOpenRecord();
+  const view = useListView();
+  const { showArchived, setShowArchived } = view;
+  const list = usePagedList<any>(projectId ? `/api/v1/projects/${projectId}/flows` : null, PAGE_LIMIT, view);
   // Viewers and locked projects get a read-only list; opening a flow still works.
   const canWrite = useCanWriteProject(projectId);
   const { rows, err, setErr } = list;
-  const [creating, setCreating] = useState(false);
-  const [editing, setEditing] = useState<any | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   const load = list.reload;
 
   async function onArchive(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`/api/v1/flows/${id}/archive`); if (editing?.id === id) setEditing(null); load(); }
+    try { await api.post(`/api/v1/flows/${id}/archive`); load(); }
     catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
@@ -67,7 +68,7 @@ export function Flows(): JSX.Element {
       return (
         <div className="flex items-center justify-end gap-1">
           {!archived && (
-            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); setEditing(r); setCreating(false); }}>
+            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); openRecord(`${r.id}?tab=details`); }}>
               Edit
             </Button>
           )}
@@ -95,58 +96,15 @@ export function Flows(): JSX.Element {
               Show archived
               {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
             </label>
-            {canWrite && <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>{creating ? "Cancel" : "New flow"}</Button>}
+            {canWrite && <Button onClick={() => openRecord("new")}>New flow</Button>}
           </div>
         } />
       {err && <ErrorBox>{err}</ErrorBox>}
 
-      {canWrite && creating && (
-        <Card>
-          <CardHeader>New flow</CardHeader>
-          <CardBody>
-            <EntityForm
-              fields={fields}
-              context={{ projectId }}
-              submitLabel="Create"
-              onSubmit={async (vals) => {
-                await api.post(`/api/v1/projects/${projectId}/flows`, vals as any);
-                setCreating(false); load();
-              }}
-            />
-          </CardBody>
-        </Card>
-      )}
-
-      {canWrite && editing && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <span>Edit flow</span>
-              {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
-              <span className="text-secondary tabnum">#{editing.id}</span>
-              <Button variant="primary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
-            </div>
-          </CardHeader>
-          <CardBody>
-            <EntityForm
-              key={editing.id}
-              fields={fields}
-              context={{ projectId }}
-              initial={rowToFormValues(editing, fields)}
-              submitLabel="Save changes"
-              onSubmit={async (vals) => {
-                await api.patch(`/api/v1/flows/${editing.id}`, vals as any);
-                setEditing(null); load();
-              }}
-            />
-          </CardBody>
-        </Card>
-      )}
-
       {rows == null && !err ? <Loading /> : (
       <EntityTable
         rows={visibleRows}
-        onRow={(r) => nav(`${r.id}`)}
+        onRow={(r) => openRecord(String(r.id))}
         canOpen={(r) => r.archived_at_UTC == null}
         rowLabel={() => "Open flow"}
         rowExtras={projectId ? (r) => (
@@ -169,7 +127,7 @@ export function Flows(): JSX.Element {
       />
       )}
       <Pager offset={list.offset} limit={list.limit} count={rows?.length ?? 0} loading={list.loading}
-        onChange={(o) => { setEditing(null); list.setOffset(o); }} />
+        onChange={list.setOffset} />
     </div>
   );
 }

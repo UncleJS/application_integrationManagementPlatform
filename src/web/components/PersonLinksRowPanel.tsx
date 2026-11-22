@@ -254,7 +254,7 @@ function RolesBody({ projectId, personId, roles, loaded, onReload, canWrite, eff
         </div>
       )}
       <p className="text-xs text-foreground/70">
-        Roles come from the People roles list (Access tab): {SOURCE_ORDER.map((s) => PERSON_ROLE_SOURCE_LABEL[s]).join(", ")}.
+        Roles come from the People roles list (Overview → People roles): {SOURCE_ORDER.map((s) => PERSON_ROLE_SOURCE_LABEL[s]).join(", ")}.
       </p>
     </div>
   );

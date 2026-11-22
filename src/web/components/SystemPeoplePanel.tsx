@@ -13,7 +13,7 @@ import { Link } from "react-router-dom";
 import { SummaryLinks } from "./SummaryLinks.tsx";
 
 // Opens the person's record on the People tab.
-const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people?open=${personId}`;
+const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people/${personId}`;
 
 const ALL = 1000; // API max page size.
 

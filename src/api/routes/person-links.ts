@@ -29,7 +29,7 @@ const short = (s: unknown, n = 70) => {
   const v = String(s ?? "").replace(/\s+/g, " ").trim();
   return v.length > n ? `${v.slice(0, n - 1)}…` : v;
 };
-const open = (tab: string, id: unknown) => `${tab}?open=${Number(id)}`;
+const open = (tab: string, id: unknown) => `${tab}/${Number(id)}`;
 const arrow = (a: unknown, b: unknown) => `${a || "?"} → ${b || "?"}`;
 
 interface TypeDef {

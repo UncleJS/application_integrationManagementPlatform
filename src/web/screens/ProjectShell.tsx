@@ -29,7 +29,6 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "flows", label: "Flows" },
   { to: "validate", label: "Validate" },
   { to: "dead-letter", label: "Dead-letter" },
-  { to: "access", label: "Access" },
   { to: "raci", label: "RACI" },
   { to: "people", label: "People" },
   { to: "map", label: "Map" },

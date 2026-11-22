@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
-import React, { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import React, { useCallback, useEffect, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { PrincipalPicker } from "../components/PrincipalPicker.tsx";
 import { RaciPanel } from "../components/RaciPanel.tsx";
-import { isClientAdmin, useMe, useReloadMe } from "../access.ts";
+import { Tabs } from "../components/Tabs.tsx";
+import { EntityForm } from "../components/EntityForm.tsx";
+import { rowToFormValues } from "../rowMap.ts";
+import { canWriteProject, isClientAdmin, useMe, useReloadMe } from "../access.ts";
+import { useProjectFields, withClientId } from "./projectFields.ts";
+import { PeopleRolesTab, ProjectRolesTab } from "./ProjectAccess.tsx";
 
 interface ProjectRow {
   id: number;
@@ -38,11 +43,16 @@ export function ProjectOverview(): JSX.Element {
   const [project, setProject] = useState<ProjectRow | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, CountCell> | null>(null);
+  const me = useMe();
+  const [params, setParams] = useSearchParams();
+  const [editing, setEditing] = useState(false);
+  const [formErr, setFormErr] = useState<string | null>(null);
+  const { editFields } = useProjectFields(setFormErr, me);
 
   useEffect(() => {
     const ac = new AbortController();
     const signal = ac.signal;
-    setProject(null); setErr(null); setCounts(null);
+    setProject(null); setErr(null); setCounts(null); setEditing(false);
     (async () => {
       const p = await api.get<ProjectRow>(`/api/v1/projects/${projectId}`, { signal });
       if (signal.aborted) return;
@@ -66,56 +76,115 @@ export function ProjectOverview(): JSX.Element {
     return () => ac.abort();
   }, [projectId]);
 
+  // Same rule as the Edit button in the project list: writers, while the
+  // project is active and not locked (a locked one is unlocked first).
+  const mayEdit = project != null && project.archived_at_UTC == null && project.lock_state == null
+    && canWriteProject(me, project.id, project.my_role as string | null | undefined);
+
+  // ?edit=1 (the list's Edit button): open the Description tab in edit mode,
+  // then drop the flag so a reload or Close doesn't reopen the form.
+  const wantsEdit = params.get("edit") === "1";
+  useEffect(() => {
+    if (!wantsEdit || !project) return;
+    if (mayEdit) setEditing(true);
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("edit");
+      if (mayEdit) next.set("tab", "description");
+      return next;
+    }, { replace: true });
+  }, [wantsEdit, project, mayEdit, setParams]);
+
+  const reloadProject = useCallback(async () => {
+    const p = await api.get<ProjectRow>(`/api/v1/projects/${projectId}`);
+    setProject(p);
+  }, [projectId]);
+
   if (err) return <ErrorBox>{err}</ErrorBox>;
   if (!project) return <Loading />;
   return (
     <div className="space-y-4">
       <ScreenHeader title={project.name} description="Summary, owners and status of this project." subtitle={project.stable_id} actions={<Pill tone={project.status === "approved" ? "success" : "warning"}>{project.status}</Pill>} />
-      <Card>
-        <CardHeader>Description</CardHeader>
-        <CardBody className="space-y-2 text-sm">
-          <div>
-            <b>Client / System:</b>{" "}
-            {project.client_id != null
-              ? <Link className="underline" to={`/clients/${project.client_id}`}>{project.client_name ?? `#${project.client_id}`}</Link>
-              : <span>Unassigned</span>}
-          </div>
-          {project.problem_statement && (<div><b>Problem:</b> {project.problem_statement}</div>)}
-          {project.desired_outcome && (<div><b>Desired outcome:</b> {project.desired_outcome}</div>)}
-          {project.scope && (<div><b>Scope:</b> {project.scope}</div>)}
-          {project.out_of_scope && (<div><b>Out of scope:</b> {project.out_of_scope}</div>)}
-          {typeof project.created_at_UTC === "string" && (
-            <div className="tabnum"><b>Created:</b> {formatUTCToLocal(project.created_at_UTC)}</div>
-          )}
-          {typeof project.updated_at_UTC === "string" && (
-            <div className="tabnum"><b>Updated:</b> {formatUTCToLocal(project.updated_at_UTC)}</div>
-          )}
-        </CardBody>
-      </Card>
-      <IntegrationManagerCard projectId={String(project.id)} clientId={project.client_id ?? null} />
-      <RaciPanel variant="card" projectId={String(project.id)} workItemType="project" workItemId={project.id} label={project.name} />
-      <Card>
-        <CardHeader>Active counts</CardHeader>
-        <CardBody>
-          {counts == null ? <Loading /> : (
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-              {Object.entries(counts).map(([k, v]) => (
-                <div key={k} className="rounded-md border border-border bg-elevated p-3">
-                  <div className="text-xs text-foreground">{k}</div>
-                  {v.error ? (
-                    <div className="text-sm text-danger" title={v.error}>unavailable</div>
-                  ) : (
-                    <div className="text-xl font-semibold text-foreground tabnum"
-                      title={v.capped ? `Counted from the first ${COUNT_LIMIT} rows only` : undefined}>
-                      {v.active}{v.capped && <span className="ml-1 text-xs font-normal">(first {COUNT_LIMIT} rows)</span>}
+      <Tabs ariaLabel="Overview sections" tabs={[
+        { key: "description", label: "Description", content: (
+          <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <span>{editing ? "Edit project" : "Description"}</span>
+                {mayEdit && !editing && <Button variant="secondary" onClick={() => { setFormErr(null); setEditing(true); }}>Edit</Button>}
+                {editing && <Button variant="secondary" onClick={() => setEditing(false)}>Cancel</Button>}
+              </div>
+            </CardHeader>
+            {editing ? (
+              <CardBody className="space-y-3">
+                {formErr && <ErrorBox>{formErr}</ErrorBox>}
+                <EntityForm
+                  key={`${project.id}-${editFields.length}`}
+                  fields={editFields}
+                  initial={rowToFormValues(project, editFields)}
+                  submitLabel="Save changes"
+                  onSubmit={async (vals) => {
+                    await api.patch(`/api/v1/projects/${project.id}`, withClientId(vals) as any);
+                    setEditing(false);
+                    await reloadProject();
+                  }}
+                />
+              </CardBody>
+            ) : (
+            <CardBody className="space-y-2 text-sm">
+              <div>
+                <b>Client / System:</b>{" "}
+                {project.client_id != null
+                  ? <Link className="underline" to={`/clients/${project.client_id}`}>{project.client_name ?? `#${project.client_id}`}</Link>
+                  : <span>Unassigned</span>}
+              </div>
+              {project.problem_statement && (<div><b>Problem:</b> {project.problem_statement}</div>)}
+              {project.desired_outcome && (<div><b>Desired outcome:</b> {project.desired_outcome}</div>)}
+              {project.scope && (<div><b>Scope:</b> {project.scope}</div>)}
+              {project.out_of_scope && (<div><b>Out of scope:</b> {project.out_of_scope}</div>)}
+              {typeof project.created_at_UTC === "string" && (
+                <div className="tabnum"><b>Created:</b> {formatUTCToLocal(project.created_at_UTC)}</div>
+              )}
+              {typeof project.updated_at_UTC === "string" && (
+                <div className="tabnum"><b>Updated:</b> {formatUTCToLocal(project.updated_at_UTC)}</div>
+              )}
+            </CardBody>
+            )}
+          </Card>
+          <Card>
+            <CardHeader>Active counts</CardHeader>
+            <CardBody>
+              {counts == null ? <Loading /> : (
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                  {Object.entries(counts).map(([k, v]) => (
+                    <div key={k} className="rounded-md border border-border bg-elevated p-3">
+                      <div className="text-xs text-foreground">{k}</div>
+                      {v.error ? (
+                        <div className="text-sm text-danger" title={v.error}>unavailable</div>
+                      ) : (
+                        <div className="text-xl font-semibold text-foreground tabnum"
+                          title={v.capped ? `Counted from the first ${COUNT_LIMIT} rows only` : undefined}>
+                          {v.active}{v.capped && <span className="ml-1 text-xs font-normal">(first {COUNT_LIMIT} rows)</span>}
+                        </div>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </CardBody>
-      </Card>
+              )}
+            </CardBody>
+          </Card>
+          </div>
+        ) },
+        { key: "im", label: "Integration manager", content: (
+          <IntegrationManagerCard projectId={String(project.id)} clientId={project.client_id ?? null} />
+        ) },
+        { key: "raci", label: "RACI", content: (
+          <RaciPanel variant="card" projectId={String(project.id)} workItemType="project" workItemId={project.id} label={project.name} />
+        ) },
+        { key: "access", label: "Project roles", content: <ProjectRolesTab projectId={String(project.id)} /> },
+        { key: "people-roles", label: "People roles", content: <PeopleRolesTab projectId={String(project.id)} /> },
+      ]} />
     </div>
   );
 }
@@ -174,7 +243,7 @@ function IntegrationManagerCard({ projectId, clientId }: { projectId: string; cl
             <span className="font-medium">{im.display_name || im.email}</span>
             {im.display_name && <span>&lt;{im.email}&gt;</span>}
             {im.person_id != null && (
-              <Link className="underline" to={`/projects/${projectId}/people?open=${im.person_id}`}>Contact in People</Link>
+              <Link className="underline" to={`/projects/${projectId}/people/${im.person_id}`}>Contact in People</Link>
             )}
           </div>
         ) : (

@@ -4,13 +4,13 @@
 // sees the clients they have a role in (admins see all); admins create,
 // archive and restore them.
 import React, { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { api, errorMessage } from "../api.ts";
 import { usePagedList } from "../usePagedList.ts";
+import { useListView, useOpenRecord } from "../listNav.ts";
 import { Pager } from "../components/Pager.tsx";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
+import { Button, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
-import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
+import type { FieldDef } from "../components/EntityForm.tsx";
 import { isAdmin, roleLabel, useMe } from "../access.ts";
 
 export interface ClientRow {
@@ -33,13 +33,13 @@ export const clientFields: FieldDef[] = [
 ];
 
 export function ClientList(): JSX.Element {
-  const nav = useNavigate();
+  const openRecord = useOpenRecord();
   const me = useMe();
   const admin = isAdmin(me);
-  const [showArchived, setShowArchived] = useState(false);
-  const list = usePagedList<ClientRow>(`/api/v1/clients${showArchived ? "?includeArchived=true" : ""}`);
+  const view = useListView();
+  const { showArchived, setShowArchived } = view;
+  const list = usePagedList<ClientRow>(`/api/v1/clients${showArchived ? "?includeArchived=true" : ""}`, undefined, view);
   const { rows, err, setErr } = list;
-  const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
 
   const visible = useMemo(() => (rows ?? []).filter((r) => showArchived || r.archived_at_UTC == null), [rows, showArchived]);
@@ -80,25 +80,13 @@ export function ClientList(): JSX.Element {
               <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
               Show archived
             </label>
-            {admin && <Button onClick={() => setCreating((c) => !c)}>{creating ? "Cancel" : "New client"}</Button>}
+            {admin && <Button onClick={() => openRecord("/clients/new")}>New client</Button>}
           </div>
         } />
       {err && <ErrorBox>{err}</ErrorBox>}
-      {admin && creating && (
-        <Card>
-          <CardHeader>New client</CardHeader>
-          <CardBody>
-            <EntityForm fields={clientFields} submitLabel="Create" onSubmit={async (vals) => {
-              const c = await api.post<ClientRow>("/api/v1/clients", vals as any);
-              setCreating(false);
-              nav(`/clients/${c.id}`);
-            }} />
-          </CardBody>
-        </Card>
-      )}
       {rows == null && !err ? <Loading /> : (
         <EntityTable rows={visible} columns={columns} showArchived={showArchived}
-          onRow={(r) => nav(`/clients/${r.id}`)} canOpen={(r) => r.archived_at_UTC == null} rowLabel={() => "Open client"}
+          onRow={(r) => openRecord(`/clients/${r.id}`)} canOpen={(r) => r.archived_at_UTC == null} rowLabel={() => "Open client"}
           emptyText={admin ? "No clients yet. Click ‘New client’." : "You have no role on any client yet."} />
       )}
       <Pager offset={list.offset} limit={list.limit} count={rows?.length ?? 0} loading={list.loading} onChange={list.setOffset} />

@@ -2,94 +2,44 @@
 // Copyright (C) 2026 Jaco Steyn
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, errorMessage, isAbortError } from "../api.ts";
+import { api, errorMessage } from "../api.ts";
 import { usePagedList } from "../usePagedList.ts";
+import { useListView, useOpenRecord } from "../listNav.ts";
 import { Pager } from "../components/Pager.tsx";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Pill, ScreenHeader, Select } from "../components/ui.tsx";
+import { Button, ErrorBox, Loading, Pill, ScreenHeader, Select } from "../components/ui.tsx";
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
-import { EntityForm, type FieldDef } from "../components/EntityForm.tsx";
-import { rowToFormValues } from "../rowMap.ts";
-import { LOCK_LABEL, canCreateProjects, canWriteProject, isAdmin, roleLabel, useMe, useReloadMe } from "../access.ts";
+import { LOCK_LABEL, canCreateProjects, canWriteProject, isAdmin, roleLabel, useMe } from "../access.ts";
+import { UNASSIGNED, useClientOptions } from "./projectFields.ts";
 
-interface ClientOpt { id: number; code: string; name: string; archived_at_UTC?: string | null; my_role?: string | null }
-
-const baseFields: FieldDef[] = [
-  { key: "name", label: "Name", kind: "text", required: true, help: "Must be unique among active projects" },
-  { key: "status", label: "Status", kind: "select", options: [
-    { value: "draft", label: "Draft" }, { value: "in_review", label: "In review" }, { value: "approved", label: "Approved" },
-  ] },
-  { key: "problemStatement", label: "Problem statement", kind: "textarea" },
-  { key: "desiredOutcome", label: "Desired outcome", kind: "textarea" },
-  { key: "scope", label: "Scope", kind: "textarea" },
-  { key: "outOfScope", label: "Out of scope", kind: "textarea" },
-];
-
-// The select gives a string; the API wants a number or null (= Unassigned).
-function withClientId(vals: Record<string, unknown>): Record<string, unknown> {
-  if (!("clientId" in vals)) return vals;
-  const v = vals.clientId;
-  return { ...vals, clientId: v == null || v === "" ? null : Number(v) };
-}
-
-const UNASSIGNED = "none";
+// Project form fields and helpers live in projectFields.ts (shared with
+// ProjectCreate and ProjectOverview).
 
 export function ProjectList(): JSX.Element {
   const nav = useNavigate();
+  const openRecord = useOpenRecord();
   const me = useMe();
-  const reloadMe = useReloadMe();
   const [params, setParams] = useSearchParams();
+  const view = useListView();
+  const { showArchived, setShowArchived } = view;
   const filter = params.get("clientId") ?? "";          // "" = all, "none" = unassigned, else id
   const filterId = useId();
-  const list = usePagedList<any>(filter ? `/api/v1/projects?clientId=${encodeURIComponent(filter)}` : "/api/v1/projects");
+  const list = usePagedList<any>(filter ? `/api/v1/projects?clientId=${encodeURIComponent(filter)}` : "/api/v1/projects", undefined, view);
   const { rows, err, setErr } = list;
   const load = list.reload;
-  const [creating, setCreating] = useState(params.get("new") === "1");
-  const [editing, setEditing] = useState<any | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
-  const [clients, setClients] = useState<ClientOpt[]>([]);
+  const clients = useClientOptions(setErr);
   const mayCreate = canCreateProjects(me);
 
+  // Old links (/projects?new=1&clientId=…) now open the New project page.
+  const legacyNew = params.get("new") === "1";
   useEffect(() => {
-    const ac = new AbortController();
-    api.get<ClientOpt[]>("/api/v1/clients?limit=1000&offset=0", { signal: ac.signal })
-      .then((r) => { if (!ac.signal.aborted) setClients(r.filter((c) => c.archived_at_UTC == null).sort((a, b) => a.name.localeCompare(b.name))); })
-      .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
-    return () => ac.abort();
-  }, [setErr]);
-
-  // Admins may put a project in any client; others only where they may create.
-  const creatableClients = useMemo(() => isAdmin(me) ? clients
-    : clients.filter((c) => c.my_role === "client_admin" || c.my_role === "editor"), [clients, me]);
-
-  const fields = useMemo<FieldDef[]>(() => [
-    baseFields[0]!,
-    { key: "clientId", label: "Client / System", kind: "select",
-      help: isAdmin(me) ? "Leave empty for Unassigned" : "A client where you are client admin or editor",
-      options: creatableClients.map((c) => ({ value: String(c.id), label: `${c.code} — ${c.name}` })) },
-    ...baseFields.slice(1),
-  ], [creatableClients, me]);
-
-  const createInitial = useMemo(() => {
+    if (!legacyNew) return;
     const cid = params.get("clientId");
-    return cid && cid !== UNASSIGNED ? { clientId: cid } : undefined;
-  }, [params]);
-
-  // Coming from a client page: the client is fixed and shown, not picked.
-  const createFields = useMemo<FieldDef[]>(() => {
-    if (!createInitial) return fields;
-    const c = clients.find((x) => String(x.id) === createInitial.clientId);
-    return [
-      baseFields[0]!,
-      { key: "_client", label: "Client / System", kind: "custom",
-        render: () => <div className="text-sm text-foreground">{c ? `${c.code} — ${c.name}` : `Client #${createInitial.clientId}`}</div> },
-      ...baseFields.slice(1),
-    ];
-  }, [createInitial, fields, clients]);
+    nav(`/projects/new${cid ? `?clientId=${encodeURIComponent(cid)}` : ""}`, { replace: true });
+  }, [legacyNew, params, nav]);
 
   function setFilter(v: string) {
-    setParams((p) => { const n = new URLSearchParams(p); if (v) n.set("clientId", v); else n.delete("clientId"); n.delete("new"); return n; });
-    setEditing(null);
+    setParams((p) => { const n = new URLSearchParams(p); if (v) n.set("clientId", v); else n.delete("clientId"); n.delete("new"); n.delete("offset"); return n; }, { replace: true });
   }
 
   const visibleRows = useMemo(() => {
@@ -111,7 +61,7 @@ export function ProjectList(): JSX.Element {
 
   async function onArchive(id: number) {
     setBusy(id); setErr(null);
-    try { await api.post(`/api/v1/projects/${id}/archive`); if (editing?.id === id) setEditing(null); load(); }
+    try { await api.post(`/api/v1/projects/${id}/archive`); load(); }
     catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(null); }
   }
@@ -134,7 +84,7 @@ export function ProjectList(): JSX.Element {
         <div className="flex items-center justify-end gap-1">
           {/* A locked (or approved) project is edited from its own page after unlocking. */}
           {!archived && r.lock_state == null && (
-            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); setEditing(r); setCreating(false); }}>
+            <Button variant="ghost" disabled={working} onClick={(e) => { e.stopPropagation(); openRecord(`/projects/${r.id}?tab=description&edit=1`); }}>
               Edit
             </Button>
           )}
@@ -187,59 +137,12 @@ export function ProjectList(): JSX.Element {
               {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
             </label>
             {mayCreate && (
-              <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>{creating ? "Cancel" : "New project"}</Button>
+              <Button onClick={() => openRecord(filter && filter !== UNASSIGNED ? `/projects/new?clientId=${encodeURIComponent(filter)}` : "/projects/new")}>New project</Button>
             )}
           </div>
         }
       />
       {err && <div className="mb-3"><ErrorBox>{err}</ErrorBox></div>}
-
-      {mayCreate && creating && (
-        <Card className="mb-4">
-          <CardHeader>New project</CardHeader>
-          <CardBody>
-            <EntityForm
-              key={createInitial?.clientId ?? "new"}
-              fields={createFields}
-              submitLabel="Create"
-              onSubmit={async (vals) => {
-                // Pre-filled client (from a client page) counts as chosen.
-                const body = withClientId({ ...(createInitial ?? {}), ...vals });
-                const p = await api.post<any>("/api/v1/projects", body as any);
-                setCreating(false);
-                reloadMe();             // the creator becomes integration manager
-                nav(`/projects/${p.id}`);
-              }}
-            />
-          </CardBody>
-        </Card>
-      )}
-
-      {editing && (
-        <Card className="mb-4">
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <span>Edit project</span>
-              {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
-              <span className="text-secondary tabnum">#{editing.id}</span>
-              <Button variant="primary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
-            </div>
-          </CardHeader>
-          <CardBody>
-            <EntityForm
-              key={editing.id}
-              fields={isAdmin(me) || creatableClients.length > 0 ? fields : baseFields}
-              initial={rowToFormValues(editing, isAdmin(me) || creatableClients.length > 0 ? fields : baseFields)}
-              submitLabel="Save changes"
-              onSubmit={async (vals) => {
-                await api.patch(`/api/v1/projects/${editing.id}`, withClientId(vals) as any);
-                setEditing(null);
-                load();
-              }}
-            />
-          </CardBody>
-        </Card>
-      )}
 
       {rows == null && !err ? <Loading /> : groups.length === 0 ? (
         <EntityTable rows={[]} columns={columns}
@@ -254,7 +157,7 @@ export function ProjectList(): JSX.Element {
               </h2>
               <EntityTable
                 rows={g.rows}
-                onRow={(r) => nav(`/projects/${r.id}`)}
+                onRow={(r) => openRecord(`/projects/${r.id}`)}
                 canOpen={(r) => r.archived_at_UTC == null}
                 rowLabel={() => "Open project"}
                 columns={columns}
@@ -265,7 +168,7 @@ export function ProjectList(): JSX.Element {
       )}
       <div className="mt-3">
         <Pager offset={list.offset} limit={list.limit} count={rows?.length ?? 0} loading={list.loading}
-          onChange={(o) => { setEditing(null); list.setOffset(o); }} />
+          onChange={list.setOffset} />
       </div>
     </div>
   );

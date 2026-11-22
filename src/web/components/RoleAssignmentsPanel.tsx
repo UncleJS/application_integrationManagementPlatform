@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
 // Role grants for one client or one project, to users or groups. Used by the
-// client detail page and the project Access tab. Grants inherited from the
+// client detail page and the project Overview (Project roles tab). Grants inherited from the
 // project's client are shown read-only; the integration manager is appointed
 // on the project Overview, so that row is read-only here too.
 import React, { useCallback, useEffect, useId, useState } from "react";

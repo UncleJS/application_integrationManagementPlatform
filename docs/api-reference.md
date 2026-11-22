@@ -306,7 +306,7 @@ The relationship map is read-only and open to any project member (viewer or edit
 ```json
 {
   "nodes": [
-    { "key": "system:12", "type": "system", "id": 12, "stableId": "SYS-A", "label": "ACME CRM", "tab": "systems?open=12" }
+    { "key": "system:12", "type": "system", "id": 12, "stableId": "SYS-A", "label": "ACME CRM", "tab": "systems/12" }
   ],
   "edges": [
     { "from": "system:12", "to": "endpoint:30", "label": "exposes" }
@@ -314,7 +314,7 @@ The relationship map is read-only and open to any project member (viewer or edit
 }
 ```
 
-`key` is unique within the response and is what `from` and `to` refer to. `tab` is the path under `/projects/:projectId/` that opens that specific record: its tab with the record's edit panel open (for example `connections?open=12`), an endpoint inside its system's **Manage endpoints** window (`systems?system=3&endpoint=7`), or a flow's detail page (`flows/4`). Edge labels are `exposes`, `source`, `destination`, `target`, `step N`, `uses`, `depends on`, `triggers`, `owned by`, `secret for`, `allows`, `on path`, a person's system role (Manager, SME, Backup SME) or their connection responsibility. Requirements and business rules appear as nodes without edges.
+`key` is unique within the response and is what `from` and `to` refer to. `tab` is the path under `/projects/:projectId/` that opens that specific record: the record's own page (for example `connections/12`), an endpoint inside its system's **Manage endpoints** window (`systems?system=3&endpoint=7`), or a flow's detail page (`flows/4`). Edge labels are `exposes`, `source`, `destination`, `target`, `step N`, `uses`, `depends on`, `triggers`, `owned by`, `secret for`, `allows`, `on path`, a person's system role (Manager, SME, Backup SME) or their connection responsibility. Requirements and business rules appear as nodes without edges.
 
 [↑ Back to TOC](#table-of-contents)
 

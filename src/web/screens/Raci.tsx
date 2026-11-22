@@ -36,7 +36,7 @@ interface RaciRow {
 type AnyRow = Record<string, any> & { id: number; archived_at_UTC?: string | null };
 
 // Work item types with a project-wide list endpoint, plus the tab that edits
-// them (EntityScreen supports ?open=<id>). Types without an entry show "type #id".
+// them (record pages live at <tab>/<id>). Types without an entry show "type #id".
 const TYPE_INFO: Record<string, { label: string; list?: string; tab?: string }> = {
   project: { label: "Project" },
   system: { label: "Systems", list: "systems", tab: "systems" },
@@ -153,7 +153,7 @@ export function Raci(): JSX.Element {
         const rec = lookup(g).get(id);
         if (rec) { stableId = rec.stable_id ?? null; name = rowName(rec); }
         if (g === "flow") link = `/projects/${projectId}/flows/${id}`;
-        else if (TYPE_INFO[g]?.tab) link = `/projects/${projectId}/${TYPE_INFO[g]!.tab}?open=${id}`;
+        else if (TYPE_INFO[g]?.tab) link = `/projects/${projectId}/${TYPE_INFO[g]!.tab}/${id}`;
       }
       if (!stableId && !name) name = `${type} #${id}`;
       row = { key, type: g, id, stableId, name, link, roles: new Map(), hasA: false, mustHaveA: g === "project" || g === "flow" };
@@ -253,7 +253,7 @@ export function Raci(): JSX.Element {
                     <th className="sticky left-0 z-10 bg-surface p-2 font-semibold">Work item</th>
                     {model.columns.map((c) => (
                       <th key={c.id} className="whitespace-nowrap p-2 text-center font-semibold">
-                        <Link className="underline" to={`/projects/${projectId}/people?open=${c.id}`}>{c.name}</Link>
+                        <Link className="underline" to={`/projects/${projectId}/people/${c.id}`}>{c.name}</Link>
                       </th>
                     ))}
                   </tr>

@@ -25,7 +25,7 @@ export function ThemeToggle() {
       onClick={() => { applyTheme(next); setTheme(next); }}
       aria-label={`Switch to ${next} theme`}
       title={`Switch to ${next} theme`}
-      className="theme-toggle rounded-md border border-border bg-elevated px-2 py-1 text-sm text-foreground hover:border-accent"
+      className="theme-toggle btn btn-primary rounded-md bg-accent px-2 py-1 text-sm font-medium text-accentFg"
     >
       <span aria-hidden="true">{theme === "dark" ? "☀" : "☾"}</span>
       <span className="ml-1">{theme === "dark" ? "Light" : "Dark"}</span>

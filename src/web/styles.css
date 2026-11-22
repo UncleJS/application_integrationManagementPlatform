@@ -108,6 +108,26 @@ a.nav-item.nav-active:hover {
   color: rgb(var(--accent-fg));
 }
 
+/* In-page tabs (components/Tabs.tsx): underline strip, so they read
+   differently from the chip-style section nav above. */
+button.tab-item {
+  color: rgb(var(--fg) / 0.8);
+  border-color: transparent;
+  border-top-left-radius: 0.375rem;
+  border-top-right-radius: 0.375rem;
+}
+button.tab-item:hover {
+  color: rgb(var(--fg));
+  background-color: rgb(var(--elevated));
+}
+button.tab-item.tab-active,
+button.tab-item.tab-active:hover {
+  color: rgb(var(--fg));
+  font-weight: 600;
+  border-color: rgb(var(--accent));
+  background-color: rgb(var(--surface));
+}
+
 /* Primary / danger button hover. Specific selectors so no generic hover
    utility can override the text colour: the text keeps --accent-fg on a
    slightly shifted background in both themes. */

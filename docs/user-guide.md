@@ -32,7 +32,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [4.9 Path intermediaries](#49-path-intermediaries)
   - [4.10 Requirements and business rules](#410-requirements-and-business-rules)
   - [4.11 RACI assignments](#411-raci-assignments)
-  - [4.12 Access](#412-access)
+  - [4.12 Project roles and People roles](#412-project-roles-and-people-roles)
 - [5. Validate — the readiness check](#5-validate--the-readiness-check)
 - [6. Map — the relationship map](#6-map--the-relationship-map)
   - [6.1 What the map shows](#61-what-the-map-shows)
@@ -76,11 +76,13 @@ The header, on every page, shows:
 
 If the UI cannot reach the API you see "Could not reach the IMP API: …" with a **Retry** button.
 
+Pages with several blocks of content (a client, a project's **Overview**, a flow, **Validate** and **Map**) show one block at a time behind **in-page tabs**. The selected tab is kept in the address as `?tab=<key>`, so a reload, the browser's Back button or a shared link opens the same tab (for example `?tab=raci` on Overview).
+
 **Home** is a full-width dashboard with three cards. **Welcome** briefly explains what IMP is for. On a wide screen, **Recent projects** and **Getting started** sit side by side below it; on a narrow screen they stack. **Recent projects** shows your 10 most recently updated active projects (ID, name, client, systems, status, a lock pill when the project is locked, and last-updated time, in your local time); click one to open it. **Getting started** lists the practical fill-in order described in [section 4](#4-filling-in-the-model-tab-by-tab). When you have a project, each step links to that tab in your most recent project. The **All projects** button opens the project list, and **API docs** opens the API reference.
 
 The **Projects** page lists the projects you can see: all projects for an admin, otherwise the projects you hold a role on, directly, through a group, or through their client (see [section 15](#15-roles-and-permissions)). Projects are grouped by client, with **Unassigned** last; the client name links to its client page. The **Client** select at the top shows one client only, or only the unassigned projects. Columns are ID, Name, Status, My role, Integration manager and Created. The Status column also shows a lock pill when the project is locked: **Locked by admin**, **Locked by integration manager**, or **locked** for an approved project (see [17.1](#171-locking-a-project)). Archived projects are hidden; tick **Show archived** to include them (a small badge shows how many there are). Click a row to open the project. Archived projects cannot be opened until they are restored. When there are more rows than fit on one page, **Prev** / **Next** buttons appear below the table.
 
-If you are an editor or integration manager of a project, its row has **Edit** (opens an inline **Edit project** card with **Save changes** and **Close**) and **Archive** / **Restore**. **Edit** is hidden while the project is locked or approved. Archiving and restoring a project is for admins only. Moving a project to another client (the **Client / System** field) needs a platform admin, or a client admin of both clients.
+If you are an editor or integration manager of a project, its row has **Edit** (opens the project's **Overview** on the **Description** tab, ready to edit; see [section 3](#3-tour-of-the-project-shell)) and **Archive** / **Restore**. **Edit** is hidden while the project is locked or approved. Archiving and restoring a project is for admins only. Moving a project to another client (the **Client / System** field) needs a platform admin, or a client admin of both clients.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -88,10 +90,10 @@ If you are an editor or integration manager of a project, its row has **Edit** (
 
 You need the global role `admin` or `editor`, and (unless you are an admin) the role client admin or editor on the client the project goes into. Without the global role the **New project** button is hidden.
 
-1. On **Projects**, press **New project**. An inline **New project** card opens (the button now reads **Cancel**).
+1. On **Projects**, press **New project**. The **New project** page opens (`/projects/new`); **Cancel** takes you back to the list.
 2. Fill in:
    - **Name** (required; must be unique among active projects);
-   - **Client / System**: the client the project belongs to. The list shows the clients you may create projects in; admins may leave it empty (**Unassigned**). When you start from **New project in this client** on a client page, the client is already set and shown;
+   - **Client / System**: the client the project belongs to. The list shows the clients you may create projects in; admins may leave it empty (**Unassigned**). When you start from **New project in this client** on a client page (`/projects/new?clientId=<id>`), the client is already set and shown;
    - **Status**: Draft or In review. Approved is listed, but a project cannot be created as approved (the API refuses it); approve it later, once it has an Accountable (see [4.11](#411-raci-assignments));
    - **Problem statement**, **Desired outcome**, **Scope**, **Out of scope**.
 3. Press **Create**. IMP issues the next `PROJ-NN` ID, creates the DEV, TEST, STG and PROD environments and a default error-handling policy, makes you the project's **integration manager** (see [section 17](#17-the-integration-manager)), and opens it.
@@ -102,11 +104,11 @@ You need the global role `admin` or `editor`, and (unless you are an admin) the 
 
 Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
 
-The project has 19 tabs:
+The project has 18 tabs:
 
 | Tab | What it holds |
 |---|---|
-| Overview | Description and active counts |
+| Overview | Description, integration manager, RACI and roles |
 | Systems | Systems, each with its endpoints and people |
 | Connections | Network connections between endpoints |
 | SoR | System-of-record entries |
@@ -120,24 +122,31 @@ The project has 19 tabs:
 | Flows | Flows, and per flow: preflight, run, recent runs |
 | Validate | The readiness check |
 | Dead-letter | Failed records and reprocessing |
-| Access | Who can see and change the project |
 | RACI | A read-only RACI matrix of work items and people |
 | People | People involved in the project |
 | Map | A relationship map of every active record in the project |
 | Audit | Every write to the project |
 
-**Overview** shows the project name, ID and status, a **Description** card (client, problem, desired outcome, scope, out of scope, created, updated), an **Integration manager** card (see [section 17](#17-the-integration-manager)), a **RACI** card for the project (see [4.11](#411-raci-assignments)) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
+**Overview** shows the project name, ID and status, and five in-page tabs:
+
+- **Description**: client, problem, desired outcome, scope, out of scope, created and updated. Editors and integration managers of an unlocked project see **Edit**, which turns the tab into the project form with **Save changes**. At the bottom the tab shows the active counts: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that it says "(first 1000 rows)";
+- **Integration manager** (see [section 17](#17-the-integration-manager));
+- **RACI** for the project (see [4.11](#411-raci-assignments));
+- **Project roles**: who can see and change the project (`?tab=access`);
+- **People roles**: the roles you can give to people on the People tab (`?tab=people-roles`). Both are described in [4.12](#412-project-roles-and-people-roles).
 
 Most data tabs share one layout:
 
 - a header with the tab title and its API path;
 - **Show archived** (off by default; a badge counts archived rows on the current page);
-- **New**, which opens an inline create card with a **Create** button (the button reads **Cancel** while open);
-- a table; click a row (or **Edit**) to open an inline edit card showing the stable ID and `#id`, with **Save changes** and **Close**;
+- **New**, which opens the create form on its own page;
+- a table; click a row (or **Edit**) to open that record on its own page;
 - **Archive** / **Restore** on each row. Nothing is ever deleted;
 - **Prev** / **Next** when there are more than 100 rows.
 
-Fields marked `*` are required. Viewers can open every tab, but see it read-only: **New**, **Edit** and **Archive** are hidden. The same happens for everyone while the project is locked or approved (see [17.1](#171-locking-a-project)). The server checks every change again, so a stale page still answers with a permission error.
+A list and a record never share a page. The list page shows only the list, plus the related-record lines under rows (endpoints and people under systems, RACI under connections, and so on). A record opens at `<list>/<id>`, for example `/projects/2/mappings/14`. That page shows the stable ID pill and `#id`, the edit form with **Save changes**, and **Close**. **Close** and **Save changes** take you back to the list exactly as you left it: the same page and the same **Show archived** setting (kept in the list address as `?offset=N` and `?archived=1`). **New** opens `<list>/new`, for example `/projects/2/mappings/new`; **Create** takes you to the new record's page, and **Cancel** back to the list. Archived records cannot be opened; restore them from the list first. **Flows**, **Projects**, **Clients** and **Admin > Groups** split lists and records the same way (see their sections).
+
+Fields marked `*` are required. Viewers can open every tab, but see it read-only: **New**, **Edit** and **Archive** are hidden, and opening a record shows a read-only notice instead of the edit form. The same happens for everyone while the project is locked or approved (see [17.1](#171-locking-a-project)). The server checks every change again, so a stale page still answers with a permission error.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -151,7 +160,7 @@ Add people on the **People** tab whenever you know them (it sits near the end of
 
 ### 4.1 People
 
-The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are project data; they do not sign in (for sign-in access, see [4.12 Access](#412-access)). The integration manager's contact is linked to their login user (see [section 17](#17-the-integration-manager)).
+The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are project data; they do not sign in (for sign-in access, see [4.12 Project roles and People roles](#412-project-roles-and-people-roles)). The integration manager's contact is linked to their login user (see [section 17](#17-the-integration-manager)).
 
 Columns: #, Name, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
 
@@ -166,7 +175,7 @@ The roles come from the project's **People roles** list:
 
 - the built-in roles, always available: Sponsor, Delivery manager, Project manager, Business analyst, Solution architect, Lead engineer, Integration developer, System SME, Firewall engineer, Security approver, Tester and Product owner;
 - the roles added on the project's client (see [section 16](#16-clients));
-- the roles added on this project (see [4.12 Access](#412-access)).
+- the roles added on this project (see [4.12 Project roles and People roles](#412-project-roles-and-people-roles)).
 
 You cannot type a role that is not in the list; ask a client admin or the integration manager to add it. When a role is archived it disappears from the list, but people who already have it keep it and still show it. Project roles describe what someone does on the project; RACI ([4.11](#411-raci-assignments)) says who answers for a piece of work.
 
@@ -300,21 +309,21 @@ IMP issues the IDs (`FR-01`, `NFR-01`, `BR-01`, …) itself. The create form has
 
 RACI (Responsible, Accountable, Consulted, Informed) ties a person to a work item, such as the project, a system, a connection or a flow, with one role. Add the people on the **People** tab first; a RACI assignment always points at an existing person.
 
-**The RACI card.** The project **Overview** has a **RACI** card for the project itself, and each flow's page has one for that flow. It lists the assignments grouped by role (R, A, C, I); each name is a link to that person on the **People** tab. A **No Accountable** warning pill is shown while the work item has no Accountable. Editors of an unlocked project also see:
+**The RACI panel.** The project **Overview** has a **RACI** tab for the project itself, and each flow's page has one for that flow. It lists the assignments grouped by role (R, A, C, I); each name is a link to that person on the **People** tab. A **No Accountable** warning pill is shown while the work item has no Accountable. Editors of an unlocked project also see:
 
 - an add row: pick a **person**, a **role** and, optionally, **notes**, then press **Add**. The **A** option is disabled while an Accountable exists ("Remove the current Accountable first");
 - **Remove** on each assignment. It archives the assignment, so it stays in the Audit tab and can be added again later.
 
-A role cannot be changed in place: remove the assignment and add it again with the new role. Viewers, and everyone while the project is locked or approved, see the card read-only.
+A role cannot be changed in place: remove the assignment and add it again with the new role. Viewers, and everyone while the project is locked or approved, see the panel read-only.
 
-**Systems and connections.** On the **Systems** and **Connections** tabs, each active row has a line such as "└─ RACI: Bob Lead (Accountable), Cara CRM SME (Responsible)" with a **Manage RACI** button that opens a dialog with the same controls as the card. Viewers and locked projects see **View RACI** instead, with no edit controls.
+**Systems and connections.** On the **Systems** and **Connections** tabs, each active row has a line such as "└─ RACI: Bob Lead (Accountable), Cara CRM SME (Responsible)" with a **Manage RACI** button that opens a dialog with the same controls as the panel. Viewers and locked projects see **View RACI** instead, with no edit controls.
 
 **The RACI tab.** The **RACI** tab (just before **People**) is a read-only matrix of every work item with assignments against the people in the project: work items are the rows (Project, Systems, Connections, Flows, then any others), people are the columns, and each cell shows the role letter. A legend explains R, A, C and I. The project and flow rows are flagged **No Accountable** when they have none. Each work item is a link to its record. Narrow the matrix with the **work item type** filter, or tick **Missing Accountable only** to see just the rows that still need one. Use it as the RACI check before sign-off.
 
 Rules that affect you:
 
 - At most one active Accountable per work item. To change it, remove the current Accountable first, then add the new one.
-- A project can only be set to **Approved** (Projects, Edit) once it has an active Accountable on the project itself. Validate reports `raci.project.accountable.required` for an approved project without one.
+- A project can only be set to **Approved** (Overview, Description, **Edit**) once it has an active Accountable on the project itself. Validate reports `raci.project.accountable.required` for an approved project without one.
 - Preflight warns when a flow has no Accountable.
 
 ACME Sync has Ada Sponsor Accountable on the project, and on FLOW-01 Bob Lead (Accountable), Cara CRM SME (Responsible) and Frank Sec (Consulted).
@@ -323,24 +332,24 @@ The same data is available through the API: `GET`/`POST /api/v1/projects/:projec
 
 [↑ Back to TOC](#table-of-contents)
 
-### 4.12 Access
+### 4.12 Project roles and People roles
 
-The **Access** tab (it used to be called Members) decides who can see and change the project. Everyone else does not see the project at all. The roles are explained in [section 15](#15-roles-and-permissions).
+Who can see and change the project, and which roles people can be given, are managed on two in-page tabs of the project **Overview**: **Project roles** (`?tab=access`) and **People roles** (`?tab=people-roles`). They used to be a separate **Access** tab (called Members before that); old `/projects/<id>/access` and `/projects/<id>/members` links now open these Overview tabs. Everyone without a project role does not see the project at all. The roles are explained in [section 15](#15-roles-and-permissions).
 
-- The **Project roles** card lists every grant on this project: who (a user or a group) and the role.
+- The **Project roles** tab lists every grant on this project: who (a user or a group) and the role.
 - **Grant to**: pick **User** or **Group**, type in **Search** to narrow the list, choose one, pick a **Role** (editor or viewer) and press **Grant**. A user or group can hold one role per project; granting a second answers "already has a role here (409)".
 - Change a role with the select in the Role column; it saves straight away. **Remove** archives the grant; tick **Show removed** to see removed grants and **Restore** them.
-- The integration manager is shown here as read-only ("set on Overview"); appoint or replace them on the Overview tab.
+- The integration manager is shown here as read-only ("set on Overview"); appoint or replace them on Overview's **Integration manager** tab.
 - **Inherited from the client (read-only)** lists the roles given on the project's client. They apply to this project too and are changed on the client page (see [section 16](#16-clients)).
 
 Only the integration manager, a client admin of the project's client, or a platform admin can change this list; everyone else sees it read-only.
 
-A second card, **People roles**, holds the roles you can give to people on the People tab (see [4.1 People](#41-people)). It is not about sign-in access; the name keeps it apart from the **Project roles** grants above.
+The second tab, **People roles**, holds the roles you can give to people on the People tab (see [4.1 People](#41-people)). It is not about sign-in access; the name keeps it apart from the **Project roles** grants above.
 
 - The built-in roles and the roles added on the client are shown read-only, marked as inherited.
 - The integration manager can add the project's own roles: a **Code** (lowercase snake_case such as `data_steward`, which cannot be changed later), a **Label** and an optional sort order. The label and sort order can be edited later. A code that is already a built-in or client role is refused ("role_code_inherited"), and one already used on this project answers 409.
 - **Archive** takes a role out of the picker without removing it from people who have it; tick **Show archived** to **Restore** it. Built-in and client roles cannot be hidden here.
-- While the project is locked or approved the card is read-only.
+- While the project is locked or approved the tab is read-only.
 
 Runs, preflights and reprocessing in **PROD** also need the global role admin or editor, whatever the project role.
 
@@ -348,7 +357,7 @@ Runs, preflights and reprocessing in **PROD** also need the global role admin or
 
 ## 5. Validate — the readiness check
 
-Open **Validate readiness** and press **Run check**. The result shows a status (**ready**, **warnings** or **blocked**), error and warning counts, the findings, and a **Per-flow readiness** list.
+Open **Validate readiness** and press **Run check**. The result has two in-page tabs: **Status** shows the status (**ready**, **warnings** or **blocked**), error and warning counts and the findings, and **Per-flow readiness** lists each flow.
 
 | Rule | Severity | Meaning |
 |---|---|---|
@@ -418,7 +427,7 @@ flowchart LR
   F[FLOW-01 Nightly Customer sync] -- step 1 --> M
 ```
 
-Requirements (functional and non-functional) and business rules have no links to other records, so they are not drawn on the map. They are listed as chips in a card under the map instead; clicking a chip opens that requirement or rule in its tab, with its edit panel already open.
+Requirements (functional and non-functional) and business rules have no links to other records, so they are not drawn on the map. They are listed as chips on the **Unlinked** tab instead (the Map tab has two in-page tabs, **Map** and **Unlinked**); clicking a chip opens that requirement or rule on its own record page.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -430,19 +439,19 @@ Requirements (functional and non-functional) and business rules have no links to
 - While nothing is highlighted, hovering over a record (or moving to it with **Tab**) previews its highlight.
 - The map scrolls inside its own box: use the mouse wheel, **Shift** + wheel to scroll sideways, or the scroll bars.
 - **Ctrl+click** a record (**⌘+click** on a Mac, or **Ctrl+Enter** from the keyboard) to open that record itself, not just its list:
-  - systems, connections, mappings, people, SoR entries, credentials, firewall rules, path intermediaries, requirements and business rules open in their tab with the record's edit panel already open;
+  - systems, connections, mappings, people, SoR entries, credentials, firewall rules, path intermediaries, requirements and business rules open on their own record page in their tab;
   - an endpoint opens its system's **Manage endpoints** window with that endpoint open for editing;
   - a flow opens the flow's own page.
-- These links can be shared, so you can send someone a link to one record. They look like `/projects/<id>/connections?open=<connectionId>` or, for an endpoint, `/projects/<id>/systems?system=<systemId>&endpoint=<endpointId>`.
+- These links can be shared, so you can send someone a link to one record. They look like `/projects/<id>/<tab>/<recordId>`, for example `/projects/<id>/connections/<connectionId>`, or, for an endpoint, `/projects/<id>/systems?system=<systemId>&endpoint=<endpointId>`. Older links of the form `?open=<id>` still work and redirect to the record page.
 - The map follows the dark or light theme you picked in the header.
 
-The same data is available from the API: `GET /api/v1/projects/:projectId/relationship-map` returns `{ nodes: [{ key, type, id, stableId, label, tab }], edges: [{ from, to, label }] }`. Each node's `tab` is the path of that record under `/projects/:projectId/`, for example `connections?open=12`, `systems?system=3&endpoint=7` or `flows/4`. Non-members get `404`. See [api-reference.md](./api-reference.md).
+The same data is available from the API: `GET /api/v1/projects/:projectId/relationship-map` returns `{ nodes: [{ key, type, id, stableId, label, tab }], edges: [{ from, to, label }] }`. Each node's `tab` is the path of that record under `/projects/:projectId/`, for example `connections/12`, `systems?system=3&endpoint=7` or `flows/4`. Non-members get `404`. See [api-reference.md](./api-reference.md).
 
 [↑ Back to TOC](#table-of-contents)
 
 ## 7. Flows — creating and configuring
 
-The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Created. Under each active flow, two lines list its linked **Mappings** (in run order) and **Connections**, the first three of each with a count, the same way the Systems tab lists endpoints and people. A flow with none of either is marked "none yet — flow not ready". Each listed mapping or connection is a link that opens that record on the **Mappings** or **Connections** tab. **Manage mappings** and **Manage connections** open a window to link, unlink and reorder them, just like the panel on the flow's own page. Viewers and locked projects see **View mappings** / **View connections** with no edit controls. **New flow** opens the create card:
+The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Created. Under each active flow, two lines list its linked **Mappings** (in run order) and **Connections**, the first three of each with a count, the same way the Systems tab lists endpoints and people. A flow with none of either is marked "none yet — flow not ready". Each listed mapping or connection is a link that opens that record on the **Mappings** or **Connections** tab. **Manage mappings** and **Manage connections** open a window to link, unlink and reorder them, just like the **Mappings & connections** tab on the flow's own page. Viewers and locked projects see **View mappings** / **View connections** with no edit controls. **New flow** opens the create page (`/projects/<id>/flows/new`); **Create** opens the new flow's page:
 
 - **Name** (required);
 - Direction;
@@ -451,9 +460,9 @@ The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Cr
 - Trigger endpoint (when webhook);
 - Operations (e.g. `upsert`), Expected volume / run, Notes.
 
-A flow also needs its **mappings** and **connections** linked, in order. Open the flow and use the **Mappings & connections** panel: pick an item and click **Link**, reorder with **↑**/**↓** (mappings run in that order), and **Unlink** to remove one (the link is archived; linking it again reactivates it). Click a linked item's name to open that mapping or connection. Until both lists have at least one item, Validate lists the flow as blocked.
+A flow also needs its **mappings** and **connections** linked, in order. Open the flow and use its **Mappings & connections** tab: pick an item and click **Link**, reorder with **↑**/**↓** (mappings run in that order), and **Unlink** to remove one (the link is archived; linking it again reactivates it). Click a linked item's name to open that mapping or connection. Until both lists have at least one item, Validate lists the flow as blocked.
 
-Click a flow's row to open it. The flow page shows its ID, name and trigger, an **Environment** select (DEV, TEST, STG, PROD), **Preflight** and **Run now** buttons, a **RACI** card for the flow (see [4.11](#411-raci-assignments)), and **Recent runs**.
+Click a flow's row to open it. The flow page shows its ID, name and trigger, an **Environment** select (DEV, TEST, STG, PROD), **Preflight** and **Run now** buttons, and in-page tabs: **Details** (the flow's edit form with **Save changes**; read-only for viewers), **Mappings & connections**, **RACI** for the flow (see [4.11](#411-raci-assignments)), **Preflight** (once you have run it) and **Recent runs**. **Close** in the header returns to the Flows list. **Edit** on the Flows list opens the flow page on the **Details** tab (`flows/<id>?tab=details`).
 
 ACME Sync has three flows: FLOW-01 Nightly Customer sync (schedule, `@daily`), FLOW-02 Order webhook (webhook), and FLOW-03 Notify customers (on demand, aimed at the unreachable Notifier to show a failure).
 
@@ -461,7 +470,7 @@ ACME Sync has three flows: FLOW-01 Nightly Customer sync (schedule, `@daily`), F
 
 ## 8. Preflight on DEV
 
-Preflight is a read-only check that the chosen environment can run the flow. On the flow page, choose **DEV** and press **Preflight**. A **Preflight** card shows a status (**ok**, **warning** or **failed**) and:
+Preflight is a read-only check that the chosen environment can run the flow. On the flow page, choose **DEV** and press **Preflight**. A **Preflight** tab appears and is selected; it shows a status (**ok**, **warning** or **failed**) and:
 
 - the source and destination endpoint and whether each connector check passed (for REST, a `GET {base URL}/health` that gets any answer below 500);
 - per connection: direction, hosts and ports, linked firewall rules with their status, path intermediaries, the credential env var and whether it is **present** or **MISSING**, and the responsible people;
@@ -515,7 +524,7 @@ x-imp-environment: DEV
 x-imp-signature: sha256=<hex HMAC-SHA256(secret, "DEV" + "." + raw body)>
 ```
 
-- `<projectId>` and `<endpointId>` are the numeric `#id`s shown in the edit cards.
+- `<projectId>` and `<endpointId>` are the numeric `#id`s shown on the record pages.
 - The secret is the value of the endpoint's webhook secret variable, or `IMP_WEBHOOK_SHARED_SECRET` when none is set.
 - `x-imp-environment` defaults to `DEV`.
 - The request is only queued: IMP answers `202` with `{"jobId": …, "queued": true}`, and the run follows shortly. A bad signature answers `401`; no secret configured answers `503`.
@@ -564,8 +573,8 @@ The **Audit** tab lists every write to the project, newest first: #, When (local
 
 Nothing in IMP is deleted. **Archive** hides a row from active use; **Restore** brings it back. Uniqueness only counts active rows, so after archiving you can create a new row with the same name.
 
-- Lists hide archived rows by default; tick **Show archived** to see and restore them. (On Access it is **Show removed**; on Users it is **Show deactivated**.)
-- Archived projects and flows cannot be opened until restored.
+- Lists hide archived rows by default; tick **Show archived** to see and restore them. (On Overview's **Project roles** tab it is **Show removed**; on Users it is **Show deactivated**.)
+- Archived records (including projects and flows) cannot be opened until restored.
 - Archiving something others depend on can block readiness: an archived endpoint under an active connection blocks the project, and an archived flow cannot run.
 - Project archive and restore are admin-only.
 
@@ -577,7 +586,7 @@ Before you set the project to **Approved**:
 
 - [ ] Overview: problem, desired outcome, scope and out of scope are filled in.
 - [ ] Overview: the right integration manager is appointed.
-- [ ] Access: the right people and groups are editors and viewers.
+- [ ] Project roles (on Overview): the right people and groups are editors and viewers.
 - [ ] People: everyone involved is listed, with contact details, and linked to their systems (Systems tab, **Manage people**).
 - [ ] Systems: at least two, each with Base URL and Auth method, and each with at least one endpoint.
 - [ ] Connections: one per network path, with both endpoints active.
@@ -607,7 +616,7 @@ IMP has roles at three levels. Your **global role** is set by a platform admin. 
 | Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it. Acts as integration manager on every project in the client |
 | | editor | Editor on every project in the client |
 | | viewer | Viewer on every project in the client |
-| Project | integration manager | Editor rights, plus managing the project's Access list and locking or unlocking the project. Exactly one per project, always a user |
+| Project | integration manager | Editor rights, plus managing the project's **Project roles** list (on Overview) and locking or unlocking the project. Exactly one per project, always a user |
 | | editor | Change project data and run flows |
 | | viewer | Read-only |
 
@@ -634,22 +643,22 @@ flowchart LR
 
 A **client** (shown as "Client / System") groups projects, for example all the integrations for one customer. A project belongs to at most one client; projects without one are **Unassigned**.
 
-The **Clients** page (in the header) lists the clients you hold a role on; admins see all of them. Columns are Code, Name, Projects (the number of projects) and My role. Click a row to open the client. Admins also see **New client** (Code, Name and Description; the code is a short unique tag such as `ACME`) and **Archive** / **Restore**. A client with active projects cannot be archived (409); move or archive its projects first.
+The **Clients** page (in the header) lists the clients you hold a role on; admins see all of them. Columns are Code, Name, Projects (the number of projects) and My role. Click a row to open the client. Admins also see **New client**, which opens the **New client** page (`/clients/new`: Code, Name and Description; the code is a short unique tag such as `ACME`) and **Archive** / **Restore**. A client with active projects cannot be archived (409); move or archive its projects first.
 
-The client page shows:
+The client page has four in-page tabs:
 
-- **Details**: the description and its created and updated times. Admins and client admins can **Edit** them;
-- **Projects**: the client's active projects with their integration manager and your role. **New project in this client** opens the new-project form with the client already set (you need the global role admin or editor, and client admin or editor on this client);
-- **Client roles (apply to every project in this client)**: the same grant list as the project Access tab, with the roles client admin, editor and viewer. Admins and client admins can grant, change, remove and restore them;
-- **People roles**: extra roles for people on every project of this client, added on top of the built-in roles (see [4.1 People](#41-people)). Admins and client admins can add a role (a lowercase snake_case **Code** that cannot change later, a **Label** and an optional sort order), edit its label and order, and **Archive** or **Restore** it. A code that is already a built-in role is refused. Archiving a role removes it from the picker on every project of the client, but people who already have it keep it. Others see the card read-only.
+- **Details**: the description and its created and updated times. Admins and client admins can **Edit** them (the **Edit** button opens the Details tab);
+- **Projects** (with the number of projects): the client's active projects with their integration manager and your role. **New project in this client** opens the new-project form with the client already set (you need the global role admin or editor, and client admin or editor on this client);
+- **Client roles** (they apply to every project in this client): the same grant list as the project's **Project roles** tab on Overview, with the roles client admin, editor and viewer. Admins and client admins can grant, change, remove and restore them;
+- **People roles**: extra roles for people on every project of this client, added on top of the built-in roles (see [4.1 People](#41-people)). Admins and client admins can add a role (a lowercase snake_case **Code** that cannot change later, a **Label** and an optional sort order), edit its label and order, and **Archive** or **Restore** it. A code that is already a built-in role is refused. Archiving a role removes it from the picker on every project of the client, but people who already have it keep it. Others see the tab read-only.
 
 [↑ Back to TOC](#table-of-contents)
 
 ## 17. The integration manager
 
-Every project has exactly one **integration manager** (IM): the login user responsible for the project. The IM has editor rights and also manages the project's Access list. Whoever creates a project becomes its IM.
+Every project has exactly one **integration manager** (IM): the login user responsible for the project. The IM has editor rights and also manages the project's **Project roles** list on Overview. Whoever creates a project becomes its IM.
 
-The **Integration manager** card on the project Overview shows the IM's name and email, with a **Contact in People** link to their person record in this project. Platform admins and client admins of the project's client see **Appoint** (when there is none) or **Replace**: search for a user, pick one and press **Appoint**. IMP then, in one step:
+The **Integration manager** tab on the project Overview shows the IM's name and email, with a **Contact in People** link to their person record in this project. Platform admins and client admins of the project's client see **Appoint** (when there is none) or **Replace**: search for a user, pick one and press **Appoint**. IMP then, in one step:
 
 1. ends the previous IM's grant;
 2. makes the chosen user the IM;
@@ -661,7 +670,7 @@ A group cannot be the integration manager, and a project cannot have two.
 
 ### 17.1 Locking a project
 
-A **locked** project keeps its design fixed: nobody can change its description, systems, endpoints, connections, mappings, SoR, credentials, firewall rules, path intermediaries, flows, requirements, RACI, people, their project roles or the project's own People roles. The **New**, **Edit** and **Archive** buttons are hidden on every tab, and the server refuses such changes with a conflict error (409). Everything that *uses* the design keeps working: running flows, preflight, dead-letter reprocessing, inbound webhooks and reconciliation. Managing **Access** (grants, roles and appointing the integration manager) also still works, and an admin can still archive or restore the project.
+A **locked** project keeps its design fixed: nobody can change its description, systems, endpoints, connections, mappings, SoR, credentials, firewall rules, path intermediaries, flows, requirements, RACI, people, their project roles or the project's own People roles. The **New**, **Edit** and **Archive** buttons are hidden on every tab, and the server refuses such changes with a conflict error (409). Everything that *uses* the design keeps working: running flows, preflight, dead-letter reprocessing, inbound webhooks and reconciliation. Managing **Project roles** (grants, roles and appointing the integration manager) also still works, and an admin can still archive or restore the project.
 
 A project is locked in one of three ways. The pill in the project header shows which:
 
@@ -711,7 +720,7 @@ The **Users** tab lists the login users: Email, Name, Global role, Password (a *
 - **Deactivate** (after a confirmation) archives the user and ends their sessions at once. You cannot deactivate yourself. **Restore** brings a deactivated user back.
 - **Access** lists every client and project role the user holds, with where it comes from: **Direct** or **Group:** followed by the group name. Admins have full access everywhere regardless of this list.
 
-Client and project roles are not given here; use the client page ([section 16](#16-clients)) or the project Access tab ([4.12](#412-access)).
+Client and project roles are not given here; use the client page ([section 16](#16-clients)) or the **Project roles** tab on the project's Overview ([4.12](#412-project-roles-and-people-roles)).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -719,11 +728,11 @@ Client and project roles are not given here; use the client page ([section 16](#
 
 The **Groups** tab lists the user groups: Name, Description and Created.
 
-- **New group**: a name (unique among active groups) and a description. After **Create**, the members dialog opens.
-- **Members** opens the group's members: search for a user and press **Add**, or **Remove** a member. Removing a member takes away the roles they had only through this group.
-- **Edit** changes the name and description; **Archive** / **Restore** (tick **Show archived** to see archived groups).
+- **New group** opens `/admin/groups/new`: a name (unique among active groups) and a description. After **Create** you land on the group's page (`/admin/groups/<id>`), which has a **Members** button.
+- **Members** (on the list or the group's page) opens the group's members: search for a user and press **Add**, or **Remove** a member. Removing a member takes away the roles they had only through this group.
+- Clicking a row or **Edit** opens the group's page to change the name and description; **Close** returns to the list. **Archive** / **Restore** (tick **Show archived** to see archived groups).
 
-To give a group a role, grant it on a client page or on a project's Access tab, choosing **Group** under **Grant to**. To see what a group's members can reach, open **Access** for one of them on the Users tab.
+To give a group a role, grant it on a client page or on the **Project roles** tab of a project's Overview, choosing **Group** under **Grant to**. To see what a group's members can reach, open **Access** for one of them on the Users tab.
 
 [↑ Back to TOC](#table-of-contents)
 

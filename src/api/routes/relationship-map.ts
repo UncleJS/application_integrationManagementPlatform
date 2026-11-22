@@ -14,7 +14,7 @@ export type MapNodeType =
   | "credential_location" | "firewall_rule" | "path_intermediary" | "person"
   | "functional_req" | "non_functional_req" | "business_rule";
 
-// tab: path under /projects/:id that opens this record, e.g. "connections?open=12",
+// tab: path under /projects/:id that opens this record, e.g. "connections/12",
 // "systems?system=3&endpoint=7" or "flows/4".
 export interface MapNode { key: string; type: MapNodeType; id: number; stableId: string | null; label: string; tab: string }
 export interface MapEdge { from: string; to: string; label: string }
@@ -23,7 +23,7 @@ const SYSTEM_ROLE_LABEL: Record<string, string> = { manager: "Manager", sme: "SM
 
 const key = (type: MapNodeType, id: number | string) => `${type}:${Number(id)}`;
 // Path under /projects/:id that opens this one record in its tab.
-const open = (tab: string, id: unknown) => `${tab}?open=${Number(id)}`;
+const open = (tab: string, id: unknown) => `${tab}/${Number(id)}`;
 const short = (s: unknown, n = 60) => {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;

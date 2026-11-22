@@ -47,15 +47,15 @@ describe("person links", () => {
     const r = await links();
     expect(r.projectRoles.map((x: any) => x.role)).toEqual(["sponsor"]);
     expect(r.systems.map((x: any) => `${x.label}:${x.responsibility}:${x.tab}`).sort()).toEqual([
-      `Billing:sme:systems?open=${p.sysB.id}`, `CRM:manager:systems?open=${p.sysA.id}`,
+      `Billing:sme:systems/${p.sysB.id}`, `CRM:manager:systems/${p.sysA.id}`,
     ]);
     expect(r.connections).toHaveLength(1);
     expect(r.connections[0]).toMatchObject({
-      label: "CRM → Billing", responsibility: "firewall_engineer", side: "network", tab: `connections?open=${p.conn.id}`,
+      label: "CRM → Billing", responsibility: "firewall_engineer", side: "network", tab: `connections/${p.conn.id}`,
     });
     const raci = Object.fromEntries(r.raci.map((x: any) => [x.workItemType, x]));
-    expect(raci.system).toMatchObject({ role: "R", label: "CRM", tab: `systems?open=${p.sysA.id}` });
-    expect(raci.functional_req).toMatchObject({ role: "C", label: "Sync customers nightly", tab: `functional-reqs?open=${fr.id}` });
+    expect(raci.system).toMatchObject({ role: "R", label: "CRM", tab: `systems/${p.sysA.id}` });
+    expect(raci.functional_req).toMatchObject({ role: "C", label: "Sync customers nightly", tab: `functional-reqs/${fr.id}` });
     expect(raci.flow).toMatchObject({ role: "I", label: "Customer sync", tab: `flows/${p.flow.id}` });
     expect(raci.endpoint).toMatchObject({ label: "List customers", tab: `systems?system=${p.sysA.id}&endpoint=${p.epA.id}` });
     expect(raci.assumption).toMatchObject({ label: "CRM is the master", tab: "raci" });

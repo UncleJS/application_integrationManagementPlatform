@@ -6,11 +6,15 @@ import React from "react";
 // text-foreground per the global standard (never muted/zinc/gray/slate).
 
 type Variant = "primary" | "secondary" | "danger" | "ghost";
+// Every non-danger button deliberately shares the solid accent look, so no
+// button fades into the dark surfaces. `secondary` / `ghost` are kept as
+// names for call sites; only `danger` (red) looks different.
+const PRIMARY_LOOK = "btn-primary bg-accent text-accentFg";
 const VARIANT: Record<Variant, string> = {
-  primary: "btn-primary bg-accent text-accentFg",
-  secondary: "btn-secondary bg-elevated text-foreground border border-border hover:border-accent",
+  primary: PRIMARY_LOOK,
+  secondary: PRIMARY_LOOK,
   danger: "btn-danger bg-danger text-accentFg",
-  ghost: "btn-ghost text-foreground hover:bg-elevated",
+  ghost: PRIMARY_LOOK,
 };
 
 export function Button(

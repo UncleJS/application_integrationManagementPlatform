@@ -19,7 +19,7 @@ export interface KindConfig {
   title: string;
   noun: string;
   childKey: "mapping_id" | "connection_id";
-  tab: "mappings" | "connections";       // project tab that opens one record via ?open=<id>
+  tab: "mappings" | "connections";       // project tab that opens one record at <tab>/<id>
   linksUrl: (flowId: string) => string;
   candidatesUrl: (projectId: number) => string;
   unlinkUrl: (flowId: string, childId: number) => string;
@@ -54,7 +54,7 @@ export const KINDS: Record<"mapping" | "connection", KindConfig> = {
 
 // Opens the linked mapping/connection record on its own tab.
 export function linkedRecordUrl(kind: KindConfig, projectId: number | string, childId: number): string {
-  return `/projects/${projectId}/${kind.tab}?open=${childId}`;
+  return `/projects/${projectId}/${kind.tab}/${childId}`;
 }
 
 export function LinkList({ kind, flowId, projectId, onChanged, canWrite }: {

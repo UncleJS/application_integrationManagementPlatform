@@ -9,6 +9,12 @@ import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, Sc
 import { EntityTable } from "../components/EntityTable.tsx";
 import { FlowLinksPanel } from "../components/FlowLinksPanel.tsx";
 import { RaciPanel } from "../components/RaciPanel.tsx";
+import { Tabs, useTab } from "../components/Tabs.tsx";
+import { EntityForm } from "../components/EntityForm.tsx";
+import { rowToFormValues } from "../rowMap.ts";
+import { useCanWriteProject } from "../access.ts";
+import { useBackToList } from "../listNav.ts";
+import { flowFields } from "./Flows.tsx";
 import type { PreflightReport, PreflightConnectionReport } from "../../engine/preflight.ts";
 
 interface FlowRow {
@@ -18,6 +24,7 @@ interface FlowRow {
   trigger_type?: string;
   trigger_cron?: string | null;
   project_id?: number;
+  archived_at_UTC?: string | null;
   [k: string]: unknown;
 }
 
@@ -47,7 +54,7 @@ function hostIp(host: string | null | undefined, ip: string | null | undefined):
 }
 
 export function FlowDetail(): JSX.Element {
-  const { flowId } = useParams();
+  const { flowId, projectId: routeProjectId } = useParams();
   const envId = useId();
   const [flow, setFlow] = useState<FlowRow | null>(null);
   const [flowErr, setFlowErr] = useState<string | null>(null);
@@ -58,9 +65,14 @@ export function FlowDetail(): JSX.Element {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [, setTab] = useTab();
   // Bumped whenever the flow changes or the screen unmounts; a running poll
   // loop stops as soon as its token is stale.
   const pollToken = useRef(0);
+  // The route is nested under the project; fall back to the loaded flow.
+  const projectId = routeProjectId ?? (flow?.project_id != null ? String(flow.project_id) : undefined);
+  const canWrite = useCanWriteProject(projectId);
+  const backToList = useBackToList(projectId ? `/projects/${projectId}/flows` : "/");
 
   useEffect(() => {
     const ac = new AbortController();
@@ -110,7 +122,7 @@ export function FlowDetail(): JSX.Element {
     setBusy("preflight"); setErr(null);
     try {
       const r = await api.post<PreflightReport>(`/api/v1/flows/${flowId}/preflight?env=${encodeURIComponent(env)}`);
-      if (pollToken.current === token) setPreflight(r);
+      if (pollToken.current === token) { setPreflight(r); setTab("preflight"); }
     }
     catch (e) { if (pollToken.current === token) setErr(errorMessage(e)); }
     finally { if (pollToken.current === token) setBusy(null); }
@@ -130,87 +142,141 @@ export function FlowDetail(): JSX.Element {
             </select>
             <Button variant="secondary" onClick={runPreflight} disabled={busy != null}>{busy === "preflight" ? "Checking…" : "Preflight"}</Button>
             <Button onClick={runNow} disabled={busy != null}>{busy === "run" ? "Running…" : "Run now"}</Button>
+            <Button variant="primary" onClick={backToList}>Close</Button>
           </div>
         )} />
       {err && <ErrorBox>{err}</ErrorBox>}
       {notice && <Notice>{notice}</Notice>}
-      {flowId && flow.project_id != null && (
-        <FlowLinksPanel flowId={flowId} projectId={Number(flow.project_id)} onChanged={() => setPreflight(null)} />
-      )}
-      {flowId && flow.project_id != null && (
-        <RaciPanel variant="card" projectId={String(flow.project_id)} workItemType="flow" workItemId={Number(flowId)}
-          label={flow.name} onChanged={() => setPreflight(null)} />
-      )}
-      {preflight && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <span>Preflight</span>
-              <Pill tone={preflight.status === "ok" ? "success" : preflight.status === "warning" ? "warning" : "danger"}>{preflight.status}</Pill>
-            </div>
-          </CardHeader>
-          <CardBody className="space-y-2 text-sm">
-            <div className="text-foreground">Source: <code>{preflight.sourceEndpointStableId}</code> · Dest: <code>{preflight.destEndpointStableId}</code></div>
-            <div className="text-foreground">Source connector: {preflight.sourceConnectorCheck?.mechanism} {preflight.sourceConnectorCheck?.ok ? "ok" : "FAIL"}</div>
-            <div className="text-foreground">Dest connector: {preflight.destConnectorCheck?.mechanism} {preflight.destConnectorCheck?.ok ? "ok" : "FAIL"}</div>
-            <div>
-              <div className="font-semibold text-foreground">Connections / hops / responsible people:</div>
-              <ul className="ml-4 list-disc">
-                {preflight.connections.map((c: PreflightConnectionReport) => (
-                  <li key={c.connectionStableId} className="text-foreground">
-                    <code>{c.connectionStableId}</code> ({c.direction}) — {hostIp(c.sourceHost, c.sourceIp)} → {hostIp(c.destHost, c.destIp)} : {c.ports ?? "?"}
-                    <ul className="ml-4 list-square">
-                      {c.firewallRules.map((r) => (
-                        <li key={`${c.connectionStableId}:fw:${r.stableId}`} className="text-foreground">FW <code>{r.stableId}</code> — {r.status}</li>
-                      ))}
-                      {c.pathIntermediaries.map((pi) => (
-                        <li key={`${c.connectionStableId}:pi:${pi.component}:${pi.host ?? ""}`} className="text-foreground">via {pi.component} {pi.host ?? ""}</li>
-                      ))}
-                      <li key={`${c.connectionStableId}:cred`} className="text-foreground">credential: {c.credentialPresence.envVarName ?? "(none)"} — {c.credentialPresence.present ? "present" : "MISSING"}</li>
-                      {c.people.map((p) => (
-                        <li key={`${c.connectionStableId}:person:${p.fullName}:${p.side}:${p.responsibility}`} className="text-foreground">person: {p.fullName} ({p.responsibility}/{p.side}) — {p.notes ?? ""}</li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {preflight.warnings.length > 0 && (
-              <div className="text-foreground"><b>Warnings:</b> {preflight.warnings.join("; ")}</div>
-            )}
-            {preflight.errors.length > 0 && (
-              <div className="text-foreground"><b>Errors:</b> {preflight.errors.join("; ")}</div>
-            )}
-          </CardBody>
-        </Card>
-      )}
-      <Card>
-        <CardHeader>Recent runs</CardHeader>
-        <CardBody className="space-y-3">
-          {runs.err && <ErrorBox>{runs.err}</ErrorBox>}
-          {runs.rows == null ? (runs.err ? null : <Loading />) : (
-          <EntityTable
-            rows={runs.rows}
-            columns={[
-              { key: "id", label: "Run", className: "tabnum" },
-              { key: "status", label: "Status", render: (r) => (
-                <Pill tone={r.status === "succeeded" ? "success" : r.status === "partial" ? "warning" : r.status === "failed" ? "danger" : "neutral"}>{r.status}</Pill>
-              ) },
-              { key: "trigger_source", label: "Trigger" },
-              { key: "records_total", label: "Total", className: "tabnum" },
-              { key: "records_succeeded", label: "OK", className: "tabnum" },
-              { key: "records_failed", label: "Fail", className: "tabnum" },
-              { key: "records_skipped", label: "Skip", className: "tabnum" },
-              { key: "started_at_UTC", label: "Started", className: "tabnum" },
-              { key: "finished_at_UTC", label: "Finished", className: "tabnum" },
-            ]}
-            showArchived={false}
-            emptyText="No runs yet for this flow."
-          />
-          )}
-          <Pager offset={runs.offset} limit={runs.limit} count={runs.rows?.length ?? 0} loading={runs.loading} onChange={runs.setOffset} />
-        </CardBody>
-      </Card>
+      <Tabs ariaLabel="Flow sections" tabs={[
+        { key: "details", label: "Details", content: (
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <span>Details</span>
+                {flow.stable_id && <Pill>{flow.stable_id}</Pill>}
+                <span className="text-secondary tabnum">#{flow.id}</span>
+              </div>
+            </CardHeader>
+            <CardBody>
+              {flow.archived_at_UTC != null ? (
+                <Notice>This flow is archived. Restore it from the flows list to edit it.</Notice>
+              ) : canWrite ? (
+                <EntityForm
+                  key={flow.id}
+                  fields={flowFields}
+                  context={{ projectId }}
+                  initial={rowToFormValues(flow, flowFields)}
+                  submitLabel="Save changes"
+                  onSubmit={async (vals) => {
+                    await api.patch(`/api/v1/flows/${flow.id}`, vals as any);
+                    backToList();
+                  }}
+                />
+              ) : (
+                <FlowDetailsReadOnly flow={flow} />
+              )}
+            </CardBody>
+          </Card>
+        ) },
+        { key: "links", label: "Mappings & connections", hidden: !(flowId && flow.project_id != null), content: flowId && flow.project_id != null && (
+          <FlowLinksPanel flowId={flowId} projectId={Number(flow.project_id)} onChanged={() => setPreflight(null)} />
+        ) },
+        { key: "raci", label: "RACI", hidden: !(flowId && flow.project_id != null), content: flowId && flow.project_id != null && (
+          <RaciPanel variant="card" projectId={String(flow.project_id)} workItemType="flow" workItemId={Number(flowId)}
+            label={flow.name} onChanged={() => setPreflight(null)} />
+        ) },
+        { key: "preflight", label: "Preflight", hidden: !preflight, content: preflight && (
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <span>Preflight</span>
+                <Pill tone={preflight.status === "ok" ? "success" : preflight.status === "warning" ? "warning" : "danger"}>{preflight.status}</Pill>
+              </div>
+            </CardHeader>
+            <CardBody className="space-y-2 text-sm">
+              <div className="text-foreground">Source: <code>{preflight.sourceEndpointStableId}</code> · Dest: <code>{preflight.destEndpointStableId}</code></div>
+              <div className="text-foreground">Source connector: {preflight.sourceConnectorCheck?.mechanism} {preflight.sourceConnectorCheck?.ok ? "ok" : "FAIL"}</div>
+              <div className="text-foreground">Dest connector: {preflight.destConnectorCheck?.mechanism} {preflight.destConnectorCheck?.ok ? "ok" : "FAIL"}</div>
+              <div>
+                <div className="font-semibold text-foreground">Connections / hops / responsible people:</div>
+                <ul className="ml-4 list-disc">
+                  {preflight.connections.map((c: PreflightConnectionReport) => (
+                    <li key={c.connectionStableId} className="text-foreground">
+                      <code>{c.connectionStableId}</code> ({c.direction}) — {hostIp(c.sourceHost, c.sourceIp)} → {hostIp(c.destHost, c.destIp)} : {c.ports ?? "?"}
+                      <ul className="ml-4 list-square">
+                        {c.firewallRules.map((r) => (
+                          <li key={`${c.connectionStableId}:fw:${r.stableId}`} className="text-foreground">FW <code>{r.stableId}</code> — {r.status}</li>
+                        ))}
+                        {c.pathIntermediaries.map((pi) => (
+                          <li key={`${c.connectionStableId}:pi:${pi.component}:${pi.host ?? ""}`} className="text-foreground">via {pi.component} {pi.host ?? ""}</li>
+                        ))}
+                        <li key={`${c.connectionStableId}:cred`} className="text-foreground">credential: {c.credentialPresence.envVarName ?? "(none)"} — {c.credentialPresence.present ? "present" : "MISSING"}</li>
+                        {c.people.map((p) => (
+                          <li key={`${c.connectionStableId}:person:${p.fullName}:${p.side}:${p.responsibility}`} className="text-foreground">person: {p.fullName} ({p.responsibility}/{p.side}) — {p.notes ?? ""}</li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {preflight.warnings.length > 0 && (
+                <div className="text-foreground"><b>Warnings:</b> {preflight.warnings.join("; ")}</div>
+              )}
+              {preflight.errors.length > 0 && (
+                <div className="text-foreground"><b>Errors:</b> {preflight.errors.join("; ")}</div>
+              )}
+            </CardBody>
+          </Card>
+        ) },
+        { key: "runs", label: "Recent runs", content: (
+          <Card>
+            <CardHeader>Recent runs</CardHeader>
+            <CardBody className="space-y-3">
+              {runs.err && <ErrorBox>{runs.err}</ErrorBox>}
+              {runs.rows == null ? (runs.err ? null : <Loading />) : (
+              <EntityTable
+                rows={runs.rows}
+                columns={[
+                  { key: "id", label: "Run", className: "tabnum" },
+                  { key: "status", label: "Status", render: (r) => (
+                    <Pill tone={r.status === "succeeded" ? "success" : r.status === "partial" ? "warning" : r.status === "failed" ? "danger" : "neutral"}>{r.status}</Pill>
+                  ) },
+                  { key: "trigger_source", label: "Trigger" },
+                  { key: "records_total", label: "Total", className: "tabnum" },
+                  { key: "records_succeeded", label: "OK", className: "tabnum" },
+                  { key: "records_failed", label: "Fail", className: "tabnum" },
+                  { key: "records_skipped", label: "Skip", className: "tabnum" },
+                  { key: "started_at_UTC", label: "Started", className: "tabnum" },
+                  { key: "finished_at_UTC", label: "Finished", className: "tabnum" },
+                ]}
+                showArchived={false}
+                emptyText="No runs yet for this flow."
+              />
+              )}
+              <Pager offset={runs.offset} limit={runs.limit} count={runs.rows?.length ?? 0} loading={runs.loading} onChange={runs.setOffset} />
+            </CardBody>
+          </Card>
+        ) },
+      ]} />
     </div>
+  );
+}
+
+// Read-only view of the form fields for users who cannot edit the flow.
+function FlowDetailsReadOnly({ flow }: { flow: FlowRow }): JSX.Element {
+  const values = rowToFormValues(flow, flowFields);
+  return (
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-sm md:grid-cols-2">
+      {flowFields.map((f) => {
+        const v = values[f.key];
+        const text = v == null || v === "" ? "—" : String(v);
+        return (
+          <div key={f.key} className="min-w-0">
+            <dt className="text-secondary">{f.label}</dt>
+            <dd className="whitespace-pre-wrap break-words text-foreground">{text}</dd>
+          </div>
+        );
+      })}
+    </dl>
   );
 }

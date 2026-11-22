@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Jaco Steyn
 // GET /projects/:id/export.pdf — the project's full design as a printable PDF
 // (issue 8), built server-side: loadDesign → buildDocument → renderPdf.
+// Restricted to admins and the project's Product owner / Project manager /
+// Integration developer people (issue 9).
 import { Elysia } from "elysia";
 import type { RowDataPacket } from "mysql2/promise";
 import { rawPool } from "../../db/client.ts";
-import { authPlugin, requireProjectRead } from "../auth.ts";
+import { authPlugin, requireProjectExport } from "../auth.ts";
 import { projectIdParams } from "../pagination.ts";
 import { loadDesign } from "../export/load.ts";
 import { buildDocument } from "../export/model.ts";
@@ -20,7 +22,7 @@ export function exportFileName(stableId: string, now: Date): string {
 export const designExportRoutes = new Elysia({ name: "design-export" })
   .use(authPlugin())
   .get("/projects/:projectId/export.pdf", async ({ params, actor }) => {
-    await requireProjectRead(actor, params.projectId);
+    await requireProjectExport(actor, params.projectId);
     const now = new Date();
     const [rows] = await rawPool.query<RowDataPacket[]>("SELECT stable_id FROM project WHERE id = ?", [params.projectId]);
     const stableId = String(rows[0]?.stable_id ?? `project-${params.projectId}`);
@@ -35,5 +37,5 @@ export const designExportRoutes = new Elysia({ name: "design-export" })
     });
   }, {
     params: projectIdParams,
-    detail: { tags: ["projects"], summary: "Full project design as a printable PDF (title page, contents, all active records)" },
+    detail: { tags: ["projects"], summary: "Full project design as a printable PDF (admins and Product owner / Project manager / Integration developer only)" },
   });

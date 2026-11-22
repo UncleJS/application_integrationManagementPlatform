@@ -8,7 +8,7 @@ import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectStableId } from "../../repo/ids.ts";
 import { assertAccountableExists } from "../../repo/raci.ts";
 import type { Actor } from "../../repo/context.ts";
-import { effectiveClientRank, effectiveProjectRoleSql } from "../../repo/rbac.ts";
+import { canExportPdfSql, effectiveClientRank, effectiveProjectRoleSql } from "../../repo/rbac.ts";
 import { authPlugin, isAdmin, projectRoleOf, requireProjectManage, requireProjectRead, requireProjectWrite, requireRole } from "../auth.ts";
 import { lockedMessage, projectLockState } from "../../repo/scope.ts";
 import { type PageParams, literalUnion, parsePagination, pageClause, paginationQuery, projectIdParams } from "../pagination.ts";
@@ -61,7 +61,7 @@ async function loadProject(conn: { query: typeof rawPool.query }, id: number): P
 
 // Project rows as the API returns them: the project columns plus client_name,
 // system_names (active systems, comma-separated, by name), lock_state
-// (admin / integration_manager / approved / NULL) and locked_by_name, the actor's effective role (my_role) and the integration manager. For a
+// (admin / integration_manager / approved / NULL) and locked_by_name, the actor's effective role (my_role), can_export_pdf (0/1, issue 9) and the integration manager. For a
 // non-admin the effective-role join doubles as the visibility filter.
 function projectSelect(actor: Actor): { sql: string; params: unknown[] } {
   const base = `SELECT p.*, c.name AS client_name,
@@ -76,13 +76,15 @@ function projectSelect(actor: Actor): { sql: string; params: unknown[] } {
                  LEFT JOIN app_user imu ON imu.id = im.user_id
                  LEFT JOIN app_user lu ON lu.id = p.locked_by_user_id`;
   if (actor.kind === "system" || actor.role === "admin") {
-    return { sql: `${base}, 'integration_manager' AS my_role FROM project p ${joins}`, params: [] };
+    return { sql: `${base}, 'integration_manager' AS my_role, 1 AS can_export_pdf FROM project p ${joins}`, params: [] };
   }
   const e = effectiveProjectRoleSql(actor.userId);
+  const x = canExportPdfSql(actor.userId, "p.id");
   return {
-    sql: `${base}, CASE e.rnk WHEN 3 THEN 'integration_manager' WHEN 2 THEN 'editor' ELSE 'viewer' END AS my_role
+    sql: `${base}, CASE e.rnk WHEN 3 THEN 'integration_manager' WHEN 2 THEN 'editor' ELSE 'viewer' END AS my_role,
+                  CASE WHEN ${x.sql} THEN 1 ELSE 0 END AS can_export_pdf
             FROM project p JOIN (${e.sql}) e ON e.project_id = p.id ${joins}`,
-    params: e.params,
+    params: [...x.params, ...e.params],
   };
 }
 

@@ -91,7 +91,7 @@ export function ProjectShell(): JSX.Element {
               <LockControls project={project} role={role} lock={lock} me={me}
                 onChanged={(p) => { setProject(p); setVersion((v) => v + 1); }} />
             )}
-            <ExportPdfButton project={project} />
+            {Number(project.can_export_pdf) === 1 && <ExportPdfButton project={project} />}
           </span>
         )}
       </div>
@@ -173,7 +173,9 @@ function LockControls({ project, role, lock, me, onChanged }: {
 }
 
 // Download the project's full design as a PDF built by the API
-// (GET /projects/:id/export.pdf). Anyone who can open the project may export.
+// (GET /projects/:id/export.pdf). Shown only when the project row says
+// can_export_pdf: admins, or a Product owner / Project manager / Integration
+// developer person linked to the user (issue 9). The API checks again.
 function ExportPdfButton({ project }: { project: any }): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

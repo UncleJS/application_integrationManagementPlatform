@@ -8,7 +8,7 @@ import { ForbiddenError, NotFoundError, UnauthorizedError } from "../shared/erro
 import type { Actor } from "../repo/context.ts";
 import { type ScopedTable, lookupScope } from "../repo/scope.ts";
 import {
-  clientRoleFromRank, effectiveClientRank, effectiveClientRoleSql, effectiveProjectRank, effectiveProjectRoleSql,
+  canExportPdf, clientRoleFromRank, effectiveClientRank, effectiveClientRoleSql, effectiveProjectRank, effectiveProjectRoleSql,
   projectRoleFromRank, rankRole,
 } from "../repo/rbac.ts";
 
@@ -95,6 +95,16 @@ export const requireProjectWrite = (actor: Actor, projectId: number) => requireP
 // Managing project access (members, project-scope grants).
 export const requireProjectManage = (actor: Actor, projectId: number) =>
   requireProjectRole(actor, projectId, "integration_manager");
+
+// Design PDF export (issue 9): project read access (else 404), then a
+// Product owner / Project manager / Integration developer person role on the
+// project, or platform admin (else 403).
+export async function requireProjectExport(actor: Actor, projectId: number): Promise<void> {
+  await requireProjectRead(actor, projectId);
+  if (!(await canExportPdf(actor, projectId))) {
+    throw new ForbiddenError("PDF export needs the Product owner, Project manager or Integration developer role on this project");
+  }
+}
 
 // Owning project of a project-scoped row; 404 if the row doesn't exist.
 export async function projectIdFor(table: ScopedTable, id: number): Promise<number> {

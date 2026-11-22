@@ -28,6 +28,11 @@ export const PROJECT_PERSON_ROLE = [
 ] as const;
 export type ProjectPersonRole = (typeof PROJECT_PERSON_ROLE)[number];
 
+// Project person roles that may export the design as a PDF (issue 9). A user
+// may export when a person linked to their login holds one of these on the
+// project; platform admins always may. See src/repo/rbac.ts canExportPdf().
+export const PDF_EXPORT_ROLES = ["product_owner", "project_manager", "integration_developer"] as const satisfies readonly ProjectPersonRole[];
+
 export const PROJECT_PERSON_ROLE_LABEL: Record<ProjectPersonRole, string> = {
   sponsor: "Sponsor",
   delivery_manager: "Delivery manager",

@@ -50,14 +50,50 @@ describe("design export PDF", () => {
     expect(bytes.length).toBeGreaterThan(1000);
   });
 
-  test("a viewer can export; a non-member gets 404", async () => {
+  test("a member without an export role gets 403; a non-member gets 404", async () => {
     await createUser("export-viewer@test.local", "viewer");
+    await createUser("export-editor@test.local", "editor");
     await createUser("export-outsider@test.local", "viewer");
     await admin.post(`/api/v1/projects/${p.projId}/members`, { email: "export-viewer@test.local", role: "viewer" });
+    await admin.post(`/api/v1/projects/${p.projId}/members`, { email: "export-editor@test.local", role: "editor" });
     const viewer = await clientFor("export-viewer@test.local", USER_PASSWORD);
+    const editor = await clientFor("export-editor@test.local", USER_PASSWORD);
     const outsider = await clientFor("export-outsider@test.local", USER_PASSWORD);
-    expect((await fetchPdf(viewer, p.projId)).status).toBe(200);
+    expect((await fetchPdf(viewer, p.projId)).status).toBe(403);
+    expect((await fetchPdf(editor, p.projId)).status).toBe(403);
     expect((await fetchPdf(outsider, p.projId)).status).toBe(404);
+    expect(Number((await viewer.get(`/api/v1/projects/${p.projId}`)).can_export_pdf)).toBe(0);
+    expect(Number((await admin.get(`/api/v1/projects/${p.projId}`)).can_export_pdf)).toBe(1);
+  });
+
+  test("Product owner, Project manager and Integration developer may export; other person roles may not", async () => {
+    for (const role of ["product_owner", "project_manager", "integration_developer", "tester"]) {
+      const email = `export-${role}@test.local`;
+      const userId = await createUser(email, "viewer");
+      await admin.post(`/api/v1/projects/${p.projId}/members`, { email, role: "viewer" });
+      const { personId } = await admin.post(`/api/v1/projects/${p.projId}/people/members`, { userId });
+      const pp = await admin.post(`/api/v1/projects/${p.projId}/project-people`, { personId, role });
+      const c = await clientFor(email, USER_PASSWORD);
+      const allowed = role !== "tester";
+      expect((await fetchPdf(c, p.projId)).status).toBe(allowed ? 200 : 403);
+      expect(Number((await c.get(`/api/v1/projects/${p.projId}`)).can_export_pdf)).toBe(allowed ? 1 : 0);
+      if (allowed) {
+        // Archiving the role takes the right away again.
+        await admin.post(`/api/v1/projects/${p.projId}/project-people/${pp.id}/archive`);
+        expect((await fetchPdf(c, p.projId)).status).toBe(403);
+      }
+    }
+  });
+
+  test("the role must be on this project", async () => {
+    const other = await buildProject(admin, "Design export other");
+    const email = "export-elsewhere@test.local";
+    const userId = await createUser(email, "viewer");
+    await admin.post(`/api/v1/projects/${p.projId}/members`, { email, role: "viewer" });
+    const { personId } = await admin.post(`/api/v1/projects/${other.projId}/people/members`, { userId });
+    await admin.post(`/api/v1/projects/${other.projId}/project-people`, { personId, role: "project_manager" });
+    const c = await clientFor(email, USER_PASSWORD);
+    expect((await fetchPdf(c, p.projId)).status).toBe(403);
   });
 
   test("unauthenticated request is refused", async () => {

@@ -106,7 +106,7 @@ You need the global role `admin` or `editor`, and (unless you are an admin) the 
 
 ## 3. Tour of the project shell
 
-Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). Everyone who can open the project also sees **Export PDF** at the right of the bar; see [3.1](#31-export-the-design-as-a-pdf). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
+Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). Platform admins, and anyone who is the project's **Product owner**, **Project manager** or **Integration developer**, also see **Export PDF** at the right of the bar; see [3.1](#31-export-the-design-as-a-pdf). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
 
 The project has 22 tabs:
 
@@ -160,7 +160,7 @@ Fields marked `*` are required. Viewers can open every tab, but see it read-only
 
 ### 3.1 Export the design as a PDF
 
-**Export PDF** in the project's top bar downloads the whole design as one printable PDF, for review meetings, sign-off or handing the design to someone without an IMP account. Any project member (viewer, editor, integration manager) can export; the button shows **Exporting…** while the server builds the file, and an error next to it if the export fails.
+**Export PDF** in the project's top bar downloads the whole design as one printable PDF, for review meetings, sign-off or handing the design to someone without an IMP account. Only platform admins and people with the **Product owner**, **Project manager** or **Integration developer** role on the project (under **People → Project roles**) can export. The role counts for you when the person who holds it is linked to your login, for example because you were added to the project's people as a user; your access role (viewer, editor, integration manager) alone is not enough. Everyone else does not see the button. The button shows **Exporting…** while the server builds the file, and an error next to it if the export fails.
 
 The PDF is built on the server from the current database state each time you click, so it always matches what the tabs show. Archived records are left out. It contains:
 
@@ -171,7 +171,7 @@ The PDF is built on the server from the current database state each time you cli
 
 A flow lists its **Endpoint A** and **Endpoint B**, and its **Direction** names them, for example `A → B (SYS-A.E1 – Customers → SYS-B.E1 – Invoices)`. Each record is printed as a two-column field list, and lists of records as tables whose header row repeats on every page the table continues on. Empty values are shown as `—`. People are listed alphabetically by name, and a person with more than one project role gets one row in **Project roles** with all their roles together (each role's notes are prefixed with the role). The file is named `<stable ID>-design-<yyyy-MM-dd>.pdf`, for example `PROJ-03-design-2026-11-22.pdf` (the date is the export date in UTC).
 
-The same file is available from the API as `GET /api/v1/projects/:projectId/export.pdf`; non-members get `404`. See [api-reference.md](./api-reference.md).
+The same file is available from the API as `GET /api/v1/projects/:projectId/export.pdf`; members without one of these roles get `403`, non-members `404`. See [api-reference.md](./api-reference.md).
 
 [↑ Back to TOC](#table-of-contents)
 

@@ -106,6 +106,7 @@ FORGEJO_PORT=28605    # optional Forgejo, published on 127.0.0.1 only
 WEB_URL="http://localhost:${WEB_PORT}"
 API_URL="http://localhost:${API_PORT}"
 N8N_URL="http://127.0.0.1:${N8N_PORT}"
+N8N_SECRET_NAME="IMP_SECRET_N8N_DEV"   # .env key of the bundled n8n's API key (n8n-admin.sh)
 # Same URL from the host and from inside the pod (imp-dev); Forgejo's own
 # ROOT_URL is http://localhost:28605/ (quadlet/imp-forgejo.container).
 FORGEJO_URL="http://127.0.0.1:${FORGEJO_PORT}"
@@ -207,6 +208,24 @@ env_get() {
 }
 env_has() { grep -q "^[[:space:]]*$2=" "$1"; }
 
+# Set KEY in an env file to the value of the NEW_VALUE environment variable
+# (so the value never appears on a command line): every existing KEY= line is
+# replaced by one line, or the line is appended. Written to a temp file next to
+# it (mode 0600) and moved into place.
+env_set_line() {
+  local file="$1" key="$2" tmp
+  [[ -n "${NEW_VALUE:-}" ]] || die "env_set_line: NEW_VALUE is empty"
+  tmp="$(mktemp "${file}.XXXXXX")"
+  chmod 600 "${tmp}"
+  KEY="${key}" awk '
+    BEGIN { k = ENVIRON["KEY"]; v = ENVIRON["NEW_VALUE"]; done = 0 }
+    $0 ~ "^[[:space:]]*" k "=" { if (!done) { print k "=" v; done = 1 } next }
+    { print }
+    END { if (!done) print k "=" v }
+  ' "${file}" > "${tmp}" || { rm -f "${tmp}"; die "could not update ${file}"; }
+  mv -f "${tmp}" "${file}"
+}
+
 guard_env() {
   [[ -f "${ENV_FILE}" ]] || die "missing ${ENV_FILE} — create it first: cp .env.example .env (then edit the secrets)"
   [[ -f "${ENV_FILE_POSTGRES}" ]] || die "missing ${ENV_FILE_POSTGRES} — create it first: cp .env.postgres.example .env.postgres (then edit the secrets)"
@@ -243,6 +262,8 @@ guard_env_n8n() {
   for k in POSTGRES_PASSWORD IMP_DB_PASSWORD IMP_SESSION_SECRET IMP_BOOTSTRAP_ADMIN_PASSWORD; do
     ! env_has "${ENV_FILE_N8N}" "$k" || die "${ENV_FILE_N8N} contains $k — n8n must not see IMP or PostgreSQL superuser secrets"
   done
+  ! env_has "${ENV_FILE}" IMP_N8N_OWNER_PASSWORD \
+    || die "${ENV_FILE} contains IMP_N8N_OWNER_PASSWORD — the n8n owner password belongs in ${ENV_FILE_N8N} only"
   for k in N8N_ENCRYPTION_KEY DB_POSTGRESDB_DATABASE DB_POSTGRESDB_USER DB_POSTGRESDB_PASSWORD; do
     [[ -n "$(env_get "${ENV_FILE_N8N}" "$k")" ]] || die "$k is empty in ${ENV_FILE_N8N}"
   done

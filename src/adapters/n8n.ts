@@ -2,13 +2,14 @@
 // Copyright (C) 2026 UncleJS
 //
 // n8n execution adapter over n8n's public REST API (/api/v1, X-N8N-API-KEY).
-// Read-only (Phase 1 observe, Phase 2 export). Calls go only to the target's configured base URL,
+// Read-only (Phase 1 observe, Phase 2 export, Phase 3 drift facts). Calls go only to the target's configured base URL,
 // with a timeout, a response size cap and no redirects. Error messages never
 // contain the API key or the raw response body.
 import {
-  AdapterError, type ExecutionAdapter, type ExecutionStatus, type ExecutionSummary, type WorkflowExport, type WorkflowSummary,
+  AdapterError, type DriftFacts, type ExecutionAdapter, type ExecutionStatus, type ExecutionSummary, type WorkflowExport, type WorkflowSummary,
 } from "./types.ts";
 import { sanitizeN8nWorkflow } from "./workflowExport.ts";
+import { n8nDriftFacts } from "./driftFacts.ts";
 
 const RAW_TIMEOUT = Number(process.env.IMP_ADAPTER_TIMEOUT_MS ?? 10_000);
 const TIMEOUT_MS = Number.isFinite(RAW_TIMEOUT) && RAW_TIMEOUT > 0 ? RAW_TIMEOUT : 10_000;
@@ -172,6 +173,12 @@ export class N8nAdapter implements ExecutionAdapter {
       versionId: typeof r.versionId === "string" && r.versionId ? r.versionId.slice(0, 128) : null,
       definition: sanitizeN8nWorkflow(r),
     };
+  }
+
+  async describeForDrift(id: string): Promise<DriftFacts> {
+    const r = await this.get(`/workflows/${encodeURIComponent(id)}`, { excludePinnedData: true });
+    if (r.id == null || !Array.isArray(r.nodes)) throw new AdapterError("unexpected answer from /api/v1/workflows/:id");
+    return n8nDriftFacts(r);
   }
 
   private toExecution(e: Json): ExecutionSummary {

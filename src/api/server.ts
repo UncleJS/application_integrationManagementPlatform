@@ -36,6 +36,9 @@ import { executionRoutes } from "./routes/execution.ts";
 import { startBackgroundSync } from "../adapters/sync.ts";
 import { gitRoutes } from "./routes/git.ts";
 import { startReleaseRetry } from "../adapters/release.ts";
+import { driftRoutes } from "./routes/drift.ts";
+import { apiTokenRoutes } from "./routes/api-tokens.ts";
+import { ciRoutes } from "./routes/ci.ts";
 
 const PORT = Number(process.env.IMP_API_PORT ?? 28601);
 const IS_PROD = process.env.IMP_NODE_ENV === "production";
@@ -128,6 +131,7 @@ const baseApp = new Elysia({ systemRouter: false }) // Bun-native route params a
         { name: "credentials" }, { name: "path" }, { name: "requirements" }, { name: "environments" },
         { name: "completeness" }, { name: "audit" },
         { name: "admin" }, { name: "groups" }, { name: "clients" }, { name: "roles" }, { name: "execution" }, { name: "git" },
+        { name: "drift" }, { name: "ci" },
       ],
     },
   }))
@@ -150,6 +154,9 @@ export const app = baseApp
   .group("/api/v1", (g) =>
     g
       .use(authRoutes)
+      // CI routes authenticate with API tokens only; mounted before the
+      // cookie authPlugin so the two never mix.
+      .use(ciRoutes)
       .use(authPlugin())
       .use(projectRoutes)
       .use(memberRoutes)
@@ -176,7 +183,9 @@ export const app = baseApp
       .use(relationshipMapRoutes)
       .use(designExportRoutes)
       .use(executionRoutes)
-      .use(gitRoutes),
+      .use(gitRoutes)
+      .use(driftRoutes)
+      .use(apiTokenRoutes),
   )
   .listen({ port: PORT, hostname: "0.0.0.0" });
 

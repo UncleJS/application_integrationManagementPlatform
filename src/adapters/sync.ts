@@ -9,6 +9,7 @@
 //   - execution_observation rows (cache; only the newest KEEP_PER_IMPL are kept),
 //   - flow.verified_working_at_UTC when a newer successful run is observed.
 //     That one is a change to a design row, so it is audited (action update).
+//   - flow_drift (cache) via the drift check after a successful sync (Phase 3).
 // Cache writes are not audited: they are the engine's data, not IMP's.
 //
 // A failed sync never throws to the caller: it is recorded in last_sync_ok /
@@ -163,6 +164,9 @@ export async function syncImplementation(implId: number, actor: Actor): Promise<
   });
 
   const verified = await markVerifiedWorking(Number(impl.flow_id), Number(impl.project_id), actor);
+  // Phase 3: refresh this link's drift check (no-op unless drift is on; never fails the sync).
+  // Loaded lazily: src/drift/run.ts imports this module.
+  await import("../drift/run.ts").then((m) => m.checkAfterSync(implId, actor)).catch(() => {});
   return { ok: true, message: `observed ${execs.length} execution(s)`, observed: execs.length, verifiedWorkingAtUTC: verified };
 }
 

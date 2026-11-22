@@ -31,6 +31,7 @@ Detailed documentation lives in [`docs/`](docs/README.md).
 - [Multi-environment](#multi-environment)
 - [Execution adapter (n8n, optional)](#execution-adapter-n8n-optional)
 - [Git host (Forgejo, optional)](#git-host-forgejo-optional)
+- [Drift check (optional)](#drift-check-optional)
 - [Where things live](#where-things-live)
 - [Common operations](#common-operations)
 - [Security & reliability changes (2026-11-21)](#security--reliability-changes-2026-11-21)
@@ -124,6 +125,7 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 | `migrate.sh` | Apply DB migrations (they also run automatically when `imp-dev` starts). |
 | `seed.sh` | Seed the ACME Sync sample project through the API. `--backfill` fills demo hostnames/IPs into ACME projects seeded before 0007. |
 | `lock.sh [--fresh]` | Regenerate `bun.lock` in a throwaway container. |
+| `n8n-admin.sh [--rotate-key] [--no-enable]` | Wire the optional bundled n8n into IMP: set up the n8n owner (`IMP_N8N_OWNER_*` in `.env.n8n`, generated if missing), create a read-only API key saved as `IMP_SECRET_N8N_DEV` in `.env`, restart `imp-dev` only if the key changed, create the "Bundled n8n" execution target through IMP's API as the bootstrap admin, test it and switch the execution adapter on. `--rotate-key` replaces the key; `--no-enable` leaves the adapter switch alone. Idempotent. |
 | `forgejo-admin.sh [--reset-password]` | Create the optional Forgejo's admin account from `FORGEJO_ADMIN_*` in `.env.forgejo` (idempotent), then print the URL and how to generate an access token for IMP. |
 
 Script log timestamps are UTC (`yyyy-MM-dd HH:mm:ss`). `./dev.sh` is a compatibility wrapper (`up`, `down`, `restart`, `logs`, `exec`, `migrate`, `seed`, `test`, `lock`, `purge`) that forwards to these scripts.
@@ -261,6 +263,7 @@ For dev and self-hosting, IMP can also run n8n in its own pod:
 cp .env.n8n.example .env.n8n      # set N8N_ENCRYPTION_KEY (e.g. openssl rand -hex 32) and DB_POSTGRESDB_PASSWORD
 ./scripts/install.sh --with-n8n
 ./scripts/restart.sh
+./scripts/n8n-admin.sh            # owner, API key, "Bundled n8n" target, adapter on
 ```
 
 n8n (`docker.io/n8nio/n8n:2.46.5`) then runs as `imp-n8n` at <http://127.0.0.1:28604> (loopback only), with its own `n8n` database and role on `imp-postgres` and files in the `imp-n8n-data` volume. Keep `N8N_ENCRYPTION_KEY` stable and backed up. n8n is under the Sustainable Use License (fair-code); check it before shipping n8n to others. Details in the [operations guide](docs/operations.md#execution-adapter-n8n).
@@ -278,6 +281,12 @@ For Phase 2 ("Version and snapshot", see [`docs/integration-adapters-design.md`]
 ```
 
 Forgejo 15 LTS (`codeberg.org/forgejo/forgejo:15.0.12-rootless`) then runs as `imp-forgejo` at <http://127.0.0.1:28605> (loopback only, HTTP Git only, no SSH, registration off), with its own `forgejo` database and role on `imp-postgres` and the repositories in the `imp-forgejo-data` volume. Put a Forgejo access token in `.env` as `IMP_SECRET_…` (e.g. `IMP_SECRET_FORGEJO_DEV`) and use the in-pod remote URL `http://127.0.0.1:28605/<owner>/<repo>.git`. Back up both the `forgejo` database and the `imp-forgejo-data` volume. Forgejo is under GPL-3.0-or-later and runs as a separate program. Details in the [operations guide](docs/operations.md#git-host-forgejo-optional).
+
+[↑ Back to TOC](#table-of-contents)
+
+## Drift check (optional)
+
+When both the execution adapter and the Git target are on, IMP compares each linked n8n workflow with the project's latest design release (Phase 3): trigger type and schedule, the hosts the workflow calls, the n8n credentials it uses (documented as credential store location `n8n:<name>`) and whether the mapping target fields appear. An undocumented host or a wrong trigger is an error. Results show on the flow's and the project's **Drift** tabs and are refreshed after each sync, after each release and on **Check now**. CI pipelines run the same check with an API token (Admin › **API tokens**, shown once, stored as a hash): `POST /api/v1/ci/projects/<PROJECT>/drift/check` answers `ok: false` on drift. A Forgejo Actions example is in the [operations guide](docs/operations.md#drift-check-in-ci).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -334,7 +343,7 @@ More in the [operations guide](docs/operations.md).
 ## Design decisions
 
 - The Vite dev server and the API run in the single `imp-dev` container during development (one fewer hop for iteration). A production split means separate API and web units in the same pod (see the [operations guide](docs/operations.md#production-split)).
-- IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), and the optional Git target only commits and tags design releases (Phase 2); see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
+- IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), the optional Git target only commits and tags design releases (Phase 2), and the drift check only compares the two (Phase 3); see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
 - The database is PostgreSQL 18 for everything. There is no data copy from older MariaDB installs: purge and re-seed.
 - The v1 secret handling is name-only: the DB records which environment variable documents a secret, never the value.
 - The outbox/broker, scheduler and reconciliation of the former engine were removed together with it.

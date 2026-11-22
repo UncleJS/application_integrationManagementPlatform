@@ -49,6 +49,8 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [`audit`](#audit)
   - [`execution`](#execution)
   - [`git`](#git)
+  - [`drift`](#drift)
+  - [`ci`](#ci)
 - [API-only by design](#api-only-by-design)
 - [API examples with `curl`](#api-examples-with-curl)
   - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
@@ -58,6 +60,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [Preview a mapping](#preview-a-mapping)
   - [Run the completeness check](#run-the-completeness-check)
   - [Link a flow to an n8n workflow](#link-a-flow-to-an-n8n-workflow)
+  - [Run the drift check from CI](#run-the-drift-check-from-ci)
 - [License](#license)
 
 ## Conventions
@@ -84,7 +87,7 @@ Set-Cookie: imp_session=<random token>; Path=/; HttpOnly; SameSite=Lax[; Secure]
 
 **Login rate limit.** Failed logins are counted per client IP + email. After `IMP_LOGIN_MAX_ATTEMPTS` failures (default 10) within 15 minutes, further attempts get `429` until the window passes. A successful login clears the counter. Unknown emails are still checked against a dummy argon2 hash, so the response time doesn't reveal which accounts exist. Body limits: `email` at most 255 characters (email format), `password` 1–256 characters.
 
-Every route after login goes through `authPlugin()` (`src/api/auth.ts`). It loads the actor from the cookie and attaches it to the request. Only the login/logout/me routes are mounted before it.
+Every route after login goes through `authPlugin()` (`src/api/auth.ts`). It loads the actor from the cookie and attaches it to the request. Only the login/logout/me routes and the [`ci`](#ci) routes (API token, no cookie) are mounted before it. A bearer token is never accepted on the cookie routes, and a cookie is never accepted on the `ci` routes.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -682,6 +685,52 @@ The optional Git target (Phase 2 of [`integration-adapters-design.md`](./integra
 
 [↑ Back to TOC](#table-of-contents)
 
+### `drift`
+
+The drift check (Phase 3 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-3-drift-check), `src/api/routes/drift.ts`, `src/drift/`). It compares each linked workflow ([`execution`](#execution)) with the project's **latest design release** ([`git`](#git)): trigger type and schedule, hosts called, n8n credentials referenced and mapping target fields. It is on only while both `executionAdapterEnabled` and `gitTargetEnabled` are on. Otherwise the `GET` routes return `{ "enabled": false, "release": null, "status": null, "counts": null, "items": [] }` and the `POST` routes return `409 {"error":"drift_check_disabled"}`.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/flows/:id/drift` | Read | Stored results for the flow's active links |
+| `POST` | `/flows/:id/drift/check` | Editor | Check the flow's links now. `409` on an archived project or flow |
+| `GET` | `/projects/:projectId/drift` | Read | Project report: every active link of the project |
+| `POST` | `/projects/:projectId/drift/check` | Editor | Check every link of the project now (at most 200, one run per project at a time). `409` on an archived project |
+
+The answer is `{enabled, release, status, counts, items}`, and the `POST` routes add `checked` (number of links checked):
+
+- `release`: `{id, version, tag, released_UTC}` of the latest release, or `null`.
+- `status`: the overall status: `no_release`, `drift` (any link drifts), `error` (a check failed), `unchecked` (a link has no result yet, or one made against an older release), else `in_sync`.
+- `counts`: `{error, warning, info}` over all links.
+- `truncated`: `true` when the project has more than 200 active links; the rest are not checked or listed, and an otherwise `in_sync` status becomes `unchecked`.
+- `items[]`: `implementation_id`, `flow_id`, `flow_stable_id`, `flow_name`, `environment`, `workflow_id`, `workflow_name`, `workflow_url`, `status` (`in_sync`, `drift`, `error`, `no_release`, `unchecked`), `error_count`, `warning_count`, `info_count`, `findings[]` (`{severity, rule, message, entityRef, nodeName}`, errors first), `message`, `release_version`, `stale`, `checked_at_UTC`, `checked_via` (`sync`, `manual`, `ci`, `release`) and `checked_by_name`.
+
+Results are also refreshed after each successful sync of a link (background sync and **Refresh**) and in the background after each release. Rules and severities are listed in [`integration-adapters-design.md`](./integration-adapters-design.md#phase-3-drift-check); a link drifts on any error or warning, notes (`info`) never make it drift. A credential location whose store location is `n8n:<credential name>` (or `n8n:<ID>`) documents an n8n credential.
+
+**API tokens** for CI (platform admin):
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/admin/api-tokens[?includeRevoked=true]` | Global `admin` | List tokens: `name`, `token_prefix`, `scopes`, `client_id`/`client_name`, `notes`, `created_by_name`, `created_at_UTC`, `expires_at_UTC`, `last_used_at_UTC`, `revoked_at_UTC`. Never the token or its hash |
+| `POST` | `/admin/api-tokens` | Global `admin` | Body `{name, scopes: ("drift:read"\|"drift:check")[], clientId?, expiresAtUTC?, notes?}`. `expiresAtUTC` is full ISO 8601 in the future (`2027-01-31T00:00:00Z`), `null` = never. Returns the row plus `token` (`imp_…`), **the only time it is shown**. `409` for a duplicate active name or an archived client. Audited (the hash is left out of the snapshot) |
+| `POST` | `/admin/api-tokens/:id/revoke` | Global `admin` | Revoke; the token stops working at once. `409` when already revoked. Audited as `archive` |
+
+[↑ Back to TOC](#table-of-contents)
+
+### `ci`
+
+Routes for CI pipelines (`src/api/routes/ci.ts`), authenticated **only** by an API token: `Authorization: Bearer imp_…`. Projects are addressed by stable ID (for example `PROJ-01`).
+
+| Method | Path | Scope | Purpose |
+|---|---|---|---|
+| `GET` | `/ci/projects/:stableId/drift[?failOn=drift\|error]` | `drift:read` | The stored project report |
+| `POST` | `/ci/projects/:stableId/drift/check[?failOn=drift\|error]` | `drift:check` | Check every link now, then the report. At most one fresh check per project every 30 seconds; inside that window the call waits for a check still running and then returns the stored report with `throttled: true` |
+
+The answer is the project report above (without `checked_by_name`) plus `project`, `projectName`, `failOn` and `ok` (and `checked`, `throttled` on `POST`). With `failOn=drift` (default), `ok` is true only when `status` is `in_sync`. With `failOn=error`, warnings pass and `ok` is false when there is no release, the report is `truncated`, or any link has an error finding or is `error`, `no_release`, `unchecked` or stale.
+
+Errors: `401` for a missing, unknown, revoked or expired token (or a session cookie instead of a token); `403` for a missing scope; `404` for a project that does not exist, is archived or belongs to another client than the token's; `409 drift_check_disabled` while the drift check is off. `last_used_at_UTC` is updated at most once a minute.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## API-only by design
 
 Almost every route has a screen in the web UI. These routes intentionally have none:
@@ -689,6 +738,7 @@ Almost every route has a screen in the web UI. These routes intentionally have n
 | Routes | Why there is no UI |
 |---|---|
 | `GET` / `POST` / `PATCH /projects/:projectId/members`, `POST …/members/:id/archive`, `…/restore` | Legacy. Superseded by `/projects/:projectId/roles` and the **Project roles** tab on the project Overview; kept for API compatibility |
+| `GET` / `POST /ci/projects/:stableId/drift…` | For CI pipelines with an API token; the same report is on Project › **Drift** |
 | `GET /health`, `GET /openapi.json` | Machine use: health checks and the OpenAPI spec for tools |
 
 [↑ Back to TOC](#table-of-contents)
@@ -777,6 +827,20 @@ curl -s -b cookies.txt -H 'Content-Type: application/json' \
   -d '{"environmentId":3,"executionTargetId":1,"externalWorkflowId":"aB3dE5fG7hI9"}' \
   | jq '{id, workflow_name, last_execution_status, sync}'
 ```
+
+[↑ Back to TOC](#table-of-contents)
+
+### Run the drift check from CI
+
+Needs both adapters on, a design release and an API token with scope `drift:check` (Admin › **API tokens**). The token is read from a variable, never typed into the command line.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $IMP_TOKEN" \
+  "http://127.0.0.1:28601/api/v1/ci/projects/PROJ-01/drift/check?failOn=drift" \
+  | jq '{ok, status, release: .release.tag, counts}'
+```
+
+A pipeline step fails when `ok` is false, for example with `jq -e '.ok'`. See [`operations.md`](./operations.md#drift-check-in-ci) for a Forgejo Actions workflow.
 
 [↑ Back to TOC](#table-of-contents)
 

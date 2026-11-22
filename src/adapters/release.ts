@@ -161,7 +161,11 @@ export async function createRelease(opts: {
 
   // One release at a time per project, so a release built from newer state
   // never gets a lower version than one built from older state.
-  return serialized(creating, projectId, () => buildAndStore(opts, Number(target.id)));
+  const id = await serialized(creating, projectId, () => buildAndStore(opts, Number(target.id)));
+  // Phase 3: the drift baseline moved; re-check the project's links in the
+  // background. Loaded lazily: src/drift/run.ts imports this module.
+  void import("../drift/run.ts").then((m) => m.checkProjectInBackground(projectId)).catch(() => {});
+  return id;
 }
 
 const creating = new Map<number, Promise<unknown>>();

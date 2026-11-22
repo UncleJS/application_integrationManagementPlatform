@@ -83,6 +83,9 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [`git_target`](#git_target)
   - [`design_release`](#design_release)
   - [`design_release_file`](#design_release_file)
+- [Drift check (optional)](#drift-check-optional)
+  - [`flow_drift`](#flow_drift)
+  - [`api_token`](#api_token)
 - [Audit](#audit)
   - [`audit_entry`](#audit_entry)
 - [Quick-reference: which tables have what](#quick-reference-which-tables-have-what)
@@ -97,6 +100,7 @@ The schema starts from a **single baseline migration**, `0001_initial.sql`. It r
 | `0001_initial.sql` | the baseline design, access and audit schema |
 | `0002_execution_adapter.sql` | the optional execution adapter (Phase 1, link and observe): `platform_setting.execution_adapter_enabled` and the tables `execution_target`, `flow_implementation` and `execution_observation`. The core design tables do not change shape |
 | `0003_git_target.sql` | the optional Git target (Phase 2, version and snapshot): `platform_setting.git_target_enabled` and the tables `git_target`, `design_release` and `design_release_file`. The core design tables do not change shape |
+| `0004_drift_check.sql` | the optional drift check (Phase 3): the tables `flow_drift` and `api_token`. No new setting; the core design tables do not change shape |
 
 `scripts/migrate.ts` creates `schema_migrations` itself if it is missing (there is no `CREATE TABLE schema_migrations` in `0001`), applies the files in name order, runs each file in a transaction and records it by name. It runs inside the `imp-dev` container:
 
@@ -1205,6 +1209,79 @@ The exact files of a release, built once when the release is created, so a retri
 
 [↑ Back to TOC](#table-of-contents)
 
+## Drift check (optional)
+
+Added by `0004_drift_check.sql` for Phase 3 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-3-drift-check). `flow_drift` is only filled while both [`platform_setting`](#platform_setting)`.execution_adapter_enabled` and `.git_target_enabled` are on. See [`drift`](./api-reference.md#drift) and [`ci`](./api-reference.md#ci) in the API reference.
+
+```mermaid
+erDiagram
+  flow_implementation ||--o| flow_drift : "last check"
+  design_release |o--o{ flow_drift : "compared with"
+  app_user |o--o{ flow_drift : "checked by"
+  client |o--o{ api_token : "may restrict"
+  app_user |o--o{ api_token : "created by"
+  flow_drift {
+    integer id PK
+    integer flow_implementation_id FK
+    integer design_release_id FK
+    text status
+    jsonb findings_json
+    timestamptz checked_at_UTC
+  }
+  api_token {
+    integer id PK
+    varchar name
+    char token_sha256
+    text_array scopes
+    integer client_id FK
+    timestamptz revoked_at_UTC
+  }
+```
+
+### `flow_drift`
+
+The latest drift check of one flow implementation link: the linked workflow compared with the project's latest design release. A cache like `execution_observation`: replaced by every check, not audited.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `flow_implementation_id` | FK → flow_implementation | one row per link (`uk_flow_drift_impl`) |
+| `design_release_id` | FK → design_release NULL | the release compared with; NULL when the project has no release |
+| `release_version` | integer NULL | its version; older than the latest release = stale |
+| `workflow_version_id` | varchar(128) NULL | the workflow's version ID when checked |
+| `status` | text | `in_sync`, `drift`, `error` or `no_release` |
+| `error_count`, `warning_count`, `info_count` | integer | findings per severity |
+| `findings_json` | jsonb | `[{ severity, rule, message, entityRef, nodeName }]`, errors first; host and credential names only, never parameter values or secrets |
+| `message` | varchar(500) NULL | why the check failed (`error`) or could not compare (`no_release`) |
+| `checked_at_UTC` | timestamptz | |
+| `checked_by` | FK → app_user NULL | the user who ran **Check now**; NULL for sync, release and CI |
+| `checked_via` | text | `sync`, `manual`, `ci` or `release` |
+
+[↑ Back to TOC](#table-of-contents)
+
+### `api_token`
+
+Bearer tokens for CI. Managed by platform admins (`/admin/api-tokens`); they work only on the `/api/v1/ci/...` routes.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `name` | varchar(255) | unique among active tokens, case-insensitive (`uk_api_token_name_active`) |
+| `token_prefix` | varchar(16) | the first 12 characters, to tell tokens apart |
+| `token_sha256` | char(64) | SHA-256 of the token (`uk_api_token_sha`); the token itself is never stored and is left out of audit snapshots |
+| `scopes` | text[] | one or more of `drift:read`, `drift:check` |
+| `client_id` | FK → client NULL | only that client's projects; NULL = every client |
+| `notes` | text NULL | |
+| `created_by` | FK → app_user NULL | |
+| `created_at_UTC`, `updated_at_UTC` | timestamptz | |
+| `expires_at_UTC` | timestamptz NULL | NULL = never expires |
+| `last_used_at_UTC` | timestamptz NULL | updated at most once a minute (not audited) |
+| `revoked_at_UTC` | timestamptz NULL | revoked tokens stop working at once and are never restored |
+
+Create and revoke are audited (`create`, `archive`) with `project_id` NULL.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## Audit
 
 [↑ Back to TOC](#table-of-contents)
@@ -1239,7 +1316,7 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 | Generated column | `endpoint.stable_id_dotted` |
 | Env overlay | `endpoint_env_overlay`, `connection_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay` |
 | PII redaction (`redacted_at_UTC`) | `app_user`, `person` |
-| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `person_role_option` (code), `user_group` (name), `execution_target` (name), `git_target` (name) |
+| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `person_role_option` (code), `user_group` (name), `execution_target` (name), `git_target` (name), `api_token` (name, among active) |
 | One per project | `error_handling_policy` |
 | One active grant per principal and scope | `role_assignment` (`uk_role_assignment_active`) |
 | One integration manager per project | `role_assignment` (`uk_role_assignment_im_active`) |
@@ -1252,7 +1329,8 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 | One active link per (flow, environment) | `flow_implementation` (`uk_flow_implementation_env_active`) |
 | One active Git target per client, one default | `git_target` (`uk_git_target_client_active`) |
 | One release per (project, version) | `design_release` (`uk_design_release_version`) |
-| Cache, not audited | `execution_observation`; the `last_test_*`, `workflow_*` and `last_sync_*` columns of `execution_target`, `git_target` and `flow_implementation`; the `push_*`, `commit_sha` and `pushed_at_UTC` columns of `design_release` |
+| One drift result per link | `flow_drift` (`uk_flow_drift_impl`) |
+| Cache, not audited | `execution_observation`; the `last_test_*`, `workflow_*` and `last_sync_*` columns of `execution_target`, `git_target` and `flow_implementation`; the `push_*`, `commit_sha` and `pushed_at_UTC` columns of `design_release`; `flow_drift`; `api_token.last_used_at_UTC` |
 | No foreign keys | `audit_entry` |
 
 [↑ Back to TOC](#table-of-contents)

@@ -37,6 +37,27 @@ export interface WorkflowExport {
   definition: Record<string, unknown>;
 }
 
+/** What a workflow actually does, for the drift check (Phase 3). Normalised facts only: no parameter values, code or secrets. */
+export type DriftTriggerKind = "schedule" | "webhook" | "poll" | "manual" | "sub_workflow" | "other";
+export interface DriftFacts {
+  workflowId: string;
+  name: string;
+  active: boolean | null;
+  versionId: string | null;
+  triggers: { kind: DriftTriggerKind; nodeName: string; nodeType: string; cron: string | null; intervalText: string | null; webhookMethod: string | null }[];
+  /** Lower-cased host names (or IP literals) the workflow calls. */
+  hosts: { host: string; nodeName: string; nodeType: string; source: "url" | "parameter" }[];
+  /** Host-carrying parameters that could not be read (built from {{ }} expressions, or not a URL). */
+  unresolvedUrls: { nodeName: string; reason: "expression" | "invalid" }[];
+  credentials: { type: string; id: string | null; name: string | null; nodeName: string }[];
+  /** Field names set or renamed by Set / Edit Fields / Rename Keys nodes. */
+  fieldNames: string[];
+  /** Identifiers seen in node parameters (code, JSON bodies, expressions), lower-cased; for "mapping covered". */
+  textTokens: string[];
+  /** True when textTokens hit its cap, so "mapping covered" cannot be decided reliably. */
+  tokensTruncated?: boolean;
+}
+
 export interface ExecutionAdapter {
   readonly kind: EngineKind;
   testConnection(): Promise<{ ok: boolean; message: string }>;
@@ -51,6 +72,8 @@ export interface ExecutionAdapter {
   executionError(executionId: string): Promise<string | null>;
   /** Workflow definition for a design release (credential references only). */
   exportWorkflow(id: string): Promise<WorkflowExport>;
+  /** Normalised facts about a workflow for the drift check. */
+  describeForDrift(id: string): Promise<DriftFacts>;
   /** Link to a workflow in the engine's own UI. */
   workflowUrl(id: string): string;
   executionUrl(workflowId: string, executionId: string): string;

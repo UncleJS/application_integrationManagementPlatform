@@ -28,6 +28,7 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
   - [test.sh](#testsh)
   - [lock.sh](#locksh)
   - [forgejo-admin.sh](#forgejo-adminsh)
+  - [n8n-admin.sh](#n8n-adminsh)
   - [uninstall.sh](#uninstallsh)
   - [dev.sh (compatibility wrapper)](#devsh-compatibility-wrapper)
 - [Dev loop](#dev-loop)
@@ -48,6 +49,9 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
   - [Admin account and access token](#admin-account-and-access-token)
   - [Using it as a Git target from IMP](#using-it-as-a-git-target-from-imp)
   - [Data, backup and removal](#data-backup-and-removal)
+- [Drift check in CI](#drift-check-in-ci)
+  - [API token](#api-token)
+  - [Forgejo Actions example](#forgejo-actions-example)
 - [Backups](#backups)
   - [Logical backup (preferred)](#logical-backup-preferred)
   - [Volume snapshot (fast, version-locked)](#volume-snapshot-fast-version-locked)
@@ -227,6 +231,25 @@ Runs `scripts/seed-acme.ts` inside `imp-dev`. It logs in as the bootstrap admin 
 
 [↑ Back to TOC](#table-of-contents)
 
+### n8n-admin.sh
+
+`./scripts/n8n-admin.sh [--rotate-key] [--no-enable]` wires the optional bundled n8n into IMP automatically. It needs the pod running with n8n (`./scripts/install.sh --with-n8n`, then `./scripts/restart.sh`) and `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD` in `.env`. Steps:
+
+1. Owner credentials: `IMP_N8N_OWNER_EMAIL`, `IMP_N8N_OWNER_PASSWORD`, `IMP_N8N_OWNER_FIRST_NAME` and `IMP_N8N_OWNER_LAST_NAME` come from `.env.n8n`. Any that are missing are generated and appended there (`owner@imp.local`, a random password, `IMP` / `Owner`).
+2. It sets up the n8n owner on the first run and signs in on later runs, then creates a read-only n8n API key labelled `IMP` (scopes `workflow:read`, `workflow:list`, `execution:read`, `execution:list`) and saves it in `.env` as `IMP_SECRET_N8N_DEV`. A working existing key is kept.
+3. It restarts `imp-dev` only when the key the app has loaded differs from `.env`.
+4. Through IMP's API, signed in as the bootstrap admin (so the change is validated and audited), it creates, restores or updates the execution target **Bundled n8n** (`http://127.0.0.1:28604`, variable `IMP_SECRET_N8N_DEV`), runs the connection test, and switches the execution adapter on.
+
+Flags:
+
+- `--rotate-key` deletes the old `IMP` key in n8n, creates a new one and restarts `imp-dev`.
+- `--no-enable` sets everything up but leaves the execution adapter switch (Admin › Settings) as it is.
+- `-h`, `--help` prints the usage.
+
+The script is idempotent: re-running it changes nothing that is already in place. The work runs inside `imp-dev`; the helper `scripts/n8n-wire.ts` is piped in on stdin, so no image rebuild is needed. Secrets travel in environment variables and are never printed. `install.sh --with-n8n` prints a hint to run it. `uninstall.sh` leaves the `.env` and `.env.n8n` lines alone (the target and the setting live in the database and go with `--purge`). See [Bundled n8n container (optional)](#bundled-n8n-container-optional).
+
+[↑ Back to TOC](#table-of-contents)
+
 ### uninstall.sh
 
 `./scripts/uninstall.sh [--purge] [--remove-quadlets]`
@@ -341,7 +364,7 @@ The app never sees `POSTGRES_PASSWORD`, and the database container never sees th
 | Security | `IMP_LOGIN_MAX_ATTEMPTS=10` (failures per IP + email per 15 minutes) |
 | Bootstrap admin | `IMP_BOOTSTRAP_ADMIN_EMAIL=admin@example.com`, `IMP_BOOTSTRAP_ADMIN_PASSWORD` (at least 12 characters) |
 | Execution adapter (app, `.env`, optional) | `IMP_SECRET_<NAME>` (one per execution target, e.g. `IMP_SECRET_N8N_DEV`: the n8n API key), `IMP_EXECUTION_SYNC_MINUTES=15` (`0` = no background sync), `IMP_ADAPTER_TIMEOUT_MS=10000` |
-| n8n container (`.env.n8n`, optional) | `N8N_ENCRYPTION_KEY` (32+ random characters, keep it stable), `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_PASSWORD`. Must differ from `IMP_DB_NAME` / `IMP_DB_USER` |
+| n8n container (`.env.n8n`, optional) | `N8N_ENCRYPTION_KEY` (32+ random characters, keep it stable), `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_PASSWORD`, and for `n8n-admin.sh` `IMP_N8N_OWNER_EMAIL` (default `owner@imp.local`), `IMP_N8N_OWNER_PASSWORD` (8-64 characters, one digit, one capital), `IMP_N8N_OWNER_FIRST_NAME` (`IMP`), `IMP_N8N_OWNER_LAST_NAME` (`Owner`); missing owner values are generated and appended by the script. Database and role must differ from `IMP_DB_NAME` / `IMP_DB_USER` |
 | Forgejo container (`.env.forgejo`, optional) | `FORGEJO__database__NAME=forgejo`, `FORGEJO__database__USER=forgejo`, `FORGEJO__database__PASSWD`, `FORGEJO__security__SECRET_KEY` and `FORGEJO__security__INTERNAL_TOKEN` (32+ random characters each; keep `SECRET_KEY` stable), and for `forgejo-admin.sh` `FORGEJO_ADMIN_USER=imp-admin` (not `admin`, which Forgejo reserves), `FORGEJO_ADMIN_PASSWORD`, `FORGEJO_ADMIN_EMAIL`. Database and role must differ from the IMP and n8n ones. `FORGEJO__SECTION__KEY` variables are written into Forgejo's `app.ini` on every start |
 | Git target token (app, `.env`, optional) | `IMP_SECRET_<NAME>`, e.g. `IMP_SECRET_FORGEJO_DEV`: a Forgejo access token for IMP's Git target (see [Using it as a Git target from IMP](#using-it-as-a-git-target-from-imp)) |
 
@@ -356,7 +379,7 @@ Replace every `change-me…` placeholder before real use. The database connectio
 
 The `credential_location` rows are unchanged. To rotate the *name* of the env var (rare), edit the `credential_location` row in the UI or via REST and add the new variable to `.env`.
 
-To rotate an n8n API key, create a new key in n8n, put it in the same `IMP_SECRET_…` variable in `.env`, run `./scripts/restart.sh`, press **Test connection** on the target, then delete the old key in n8n. The n8n role password (`DB_POSTGRESDB_PASSWORD` in `.env.n8n`) is re-applied on every `imp-n8n` start, so a restart is enough. Never rotate `N8N_ENCRYPTION_KEY`.
+For the bundled n8n, run `./scripts/n8n-admin.sh --rotate-key`: it creates a new key, saves it in `.env`, restarts `imp-dev` and deletes the old `IMP` key in n8n. For any other n8n, create a new key in n8n, put it in the same `IMP_SECRET_…` variable in `.env`, run `./scripts/restart.sh`, press **Test connection** on the target, then delete the old key in n8n. The n8n role password (`DB_POSTGRESDB_PASSWORD` in `.env.n8n`) is re-applied on every `imp-n8n` start, so a restart is enough. Never rotate `N8N_ENCRYPTION_KEY`.
 
 To rotate a Forgejo access token, generate a new one (see [Admin account and access token](#admin-account-and-access-token)), put it in the same `IMP_SECRET_…` variable in `.env`, run `./scripts/restart.sh`, then delete the old token in Forgejo (**Settings › Applications**). The Forgejo role password (`FORGEJO__database__PASSWD` in `.env.forgejo`) is re-applied on every `imp-forgejo` start, so a restart is enough. Do not rotate `FORGEJO__security__SECRET_KEY`.
 
@@ -406,7 +429,7 @@ The tables come from migration `0002_execution_adapter.sql`, applied like every 
 
 ### Execution targets and API keys
 
-An execution target is one n8n instance. For each one:
+An execution target is one n8n instance. For the bundled n8n, `./scripts/n8n-admin.sh` does all of the following automatically (see [n8n-admin.sh](#n8n-adminsh)). For any other instance:
 
 1. In n8n, create an API key (**Settings → n8n API**).
 2. Put it in the app's `.env` under a name that starts with `IMP_SECRET_` and uses only `A–Z`, `0–9` and `_`, for example:
@@ -437,8 +460,10 @@ Per sync and link, IMP reads the workflow (name, active state, last change) and 
 
 For dev and self-hosting, IMP can run its own n8n in the pod. Production usually points at a customer-owned n8n instead.
 
-- **Enable:** `cp .env.n8n.example .env.n8n` and set `N8N_ENCRYPTION_KEY` to a stable random value of at least 32 characters (for example `openssl rand -hex 32`) and `DB_POSTGRESDB_PASSWORD`. Then run `./scripts/install.sh --with-n8n` and `./scripts/restart.sh`. n8n runs as `imp-n8n` in `imp-pod`, pinned to `docker.io/n8nio/n8n:2.46.5`.
-- **UI and public API:** `http://127.0.0.1:28604`, loopback only, published by the pod drop-in `quadlet/imp-pod.pod.d/50-imp-n8n.conf`. Create the owner account on the first visit, then an API key under **Settings → n8n API**. Put it in `.env` as, for example, `IMP_SECRET_N8N_DEV` and restart. In IMP the target's base URL is `http://127.0.0.1:28604` (same pod).
+- **Enable:** `cp .env.n8n.example .env.n8n` and set `N8N_ENCRYPTION_KEY` to a stable random value of at least 32 characters (for example `openssl rand -hex 32`) and `DB_POSTGRESDB_PASSWORD`. Then run `./scripts/install.sh --with-n8n` and `./scripts/restart.sh`, then `./scripts/n8n-admin.sh` to wire it into IMP (see below). n8n runs as `imp-n8n` in `imp-pod`, pinned to `docker.io/n8nio/n8n:2.46.5`.
+- **UI and public API:** `http://127.0.0.1:28604`, loopback only, published by the pod drop-in `quadlet/imp-pod.pod.d/50-imp-n8n.conf`.
+- **Wire it into IMP (main path):** `./scripts/n8n-admin.sh` sets up the owner, creates a read-only API key, saves it as `IMP_SECRET_N8N_DEV`, creates the **Bundled n8n** target, tests it and switches the adapter on (see [n8n-admin.sh](#n8n-adminsh)).
+- **Manual fallback (and for other n8n instances):** create the owner account on the first visit, then an API key under **Settings → n8n API**. Put it in `.env` as, for example, `IMP_SECRET_N8N_DEV` and restart. In IMP the target's base URL is `http://127.0.0.1:28604` (same pod).
 - **Data:** its own database `n8n` and role `n8n` on the shared `imp-postgres` (no superuser, and it cannot connect to the `imp` database), created or updated idempotently on every `imp-n8n` start by `/usr/local/bin/imp-ensure-n8n-db` in the `imp-postgres` image. Files live in the `imp-n8n-data` volume. Everything runs in UTC.
 - **Encryption key:** keep `N8N_ENCRYPTION_KEY` stable and backed up; losing or changing it makes every credential stored in n8n unreadable.
 - **Backup:** `pg_dump` of the `n8n` database (see [Logical backup](#logical-backup-preferred)).
@@ -507,6 +532,61 @@ For example `http://127.0.0.1:28605/imp-admin/acme-integrations.git`, with the t
 - **Backup:** both parts are needed: a `pg_dump` of the `forgejo` database (see [Logical backup](#logical-backup-preferred)) and an export of the `imp-forgejo-data` volume (see [Volume snapshot](#volume-snapshot-fast-version-locked)), taken together.
 - **Disable:** `./scripts/install.sh` without a flag leaves Forgejo as it is; `./scripts/install.sh --without-forgejo` removes its units and keeps its data. Run `./scripts/restart.sh` after either change.
 - **Uninstall:** `./scripts/uninstall.sh` removes the `imp-forgejo` container and the Forgejo image; only `--purge` deletes the `imp-forgejo-data` volume and the `forgejo` database.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Drift check in CI
+
+Phase 3 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-3-drift-check) compares each linked n8n workflow with the project's latest design release. It is on while both the execution adapter and the Git target are switched on (Admin › Settings); there is no extra setting and no extra container. Results are refreshed by the background sync (`IMP_EXECUTION_SYNC_MINUTES`), after each release and on **Check now**. A CI pipeline can run it too, over the token-only routes `GET|POST /api/v1/ci/projects/<PROJECT>/drift[/check]` ([API reference](./api-reference.md#ci)).
+
+[↑ Back to TOC](#table-of-contents)
+
+### API token
+
+Create a token under Admin › **API tokens** with scope `drift:check` (and `drift:read` if the pipeline only reads the report), restricted to the client whose repository runs the pipeline. The token is shown once; store it as a secret in the CI system (in Forgejo: repository **Settings › Actions › Secrets**, for example `IMP_TOKEN`). IMP keeps only its SHA-256. Revoke it under Admin › API tokens when the pipeline goes away; a revoked or expired token gets `401` at once.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Forgejo Actions example
+
+Forgejo Actions needs a `forgejo-runner` that runs jobs in containers; IMP does not install one. The runner must reach IMP's API, so set `IMP_URL` (repository **Settings › Actions › Variables**) to an address the job container can reach, not `127.0.0.1`. A workflow such as `.forgejo/workflows/imp-drift.yml` in the client's design repository (IMP does not commit it for you):
+
+```yaml
+# Fails the job when a linked n8n workflow drifts from the latest design release.
+name: imp-drift
+on:
+  push:
+    tags: ["*-v*"]          # every IMP release tag, e.g. PROJ-01-v3
+  schedule:
+    - cron: "17 6 * * *"    # and once a day, UTC
+  workflow_dispatch: {}
+jobs:
+  drift:
+    runs-on: docker
+    container:
+      image: docker.io/library/alpine:3.22
+    env:
+      PROJECT: PROJ-01
+    steps:
+      - name: Drift check
+        env:
+          IMP_URL: ${{ vars.IMP_URL }}
+          IMP_TOKEN: ${{ secrets.IMP_TOKEN }}
+        run: |
+          apk add --no-cache curl jq >/dev/null
+          curl -sS --fail-with-body -X POST \
+            -H "Authorization: Bearer ${IMP_TOKEN}" \
+            "${IMP_URL}/api/v1/ci/projects/${PROJECT}/drift/check?failOn=drift" > drift.json
+          jq '{ok, status, release: .release.tag, counts}' drift.json
+          jq -r '.items[] | select(.status != "in_sync") | "\(.flow_stable_id) \(.environment): \(.status)",
+                 (.findings[] | select(.severity != "info") | "  [\(.severity)] \(.rule): \(.message)")' drift.json
+          jq -e '.ok' drift.json >/dev/null
+```
+
+- `failOn=drift` (default) fails on any error or warning; `failOn=error` lets warnings pass.
+- A second run within 30 seconds of the last check of the same project waits for that check to finish and returns its stored report with `throttled: true` instead of checking again.
+- The step fails on HTTP errors as well: `401` (token), `403` (scope), `404` (project unknown, archived or of another client) and `409 drift_check_disabled` (an adapter is off).
+- Any CI system works the same way: one `POST` with the bearer token, then fail on `.ok == false`.
 
 [↑ Back to TOC](#table-of-contents)
 

@@ -56,7 +56,7 @@ async function loadRow(
   return row;
 }
 
-const SECRET_COLUMNS: Record<string, string[]> = { app_user: ["password_hash"] };
+const SECRET_COLUMNS: Record<string, string[]> = { app_user: ["password_hash"], api_token: ["token_sha256"] };
 
 // SQLSTATEs that mean "the input was not acceptable" → 422 with a generic
 // code (the raw server message is logged, never returned).

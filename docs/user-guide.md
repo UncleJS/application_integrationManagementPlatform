@@ -22,6 +22,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [3. Tour of the project shell](#3-tour-of-the-project-shell)
   - [3.1 Export the design](#31-export-the-design)
   - [3.2 Releases: design versions in Git](#32-releases-design-versions-in-git)
+  - [3.3 Drift: does n8n still match the design?](#33-drift-does-n8n-still-match-the-design)
 - [4. Filling in the model, tab by tab](#4-filling-in-the-model-tab-by-tab)
   - [4.1 People](#41-people)
   - [4.2 Systems](#42-systems)
@@ -44,6 +45,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [6.2 Using the map](#62-using-the-map)
 - [7. Flows — creating and configuring](#7-flows--creating-and-configuring)
   - [7.1 Implementation: linked n8n workflows](#71-implementation-linked-n8n-workflows)
+  - [7.2 Drift on a flow](#72-drift-on-a-flow)
 - [8. Audit](#8-audit)
 - [9. Archiving and restoring entities](#9-archiving-and-restoring-entities)
 - [10. Project-manager checklist (sign-off)](#10-project-manager-checklist-sign-off)
@@ -60,6 +62,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [14.6 Execution targets](#146-execution-targets)
   - [14.7 Settings: the Git target](#147-settings-the-git-target)
   - [14.8 Git targets](#148-git-targets)
+  - [14.9 API tokens for CI](#149-api-tokens-for-ci)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
 
@@ -191,6 +194,30 @@ A release is made:
 Each release shows its tag, its status (**pushed**, **pending** or **failed**), how it was made (**on approval**, **on lock** or **manual**), when (local time) and by whom, the note, the number of files, and, once pushed, the commit with a link to it and to the tag (for Forgejo, GitHub and GitLab). Automatic releases are pushed in the background; the tab refreshes itself while one is pending. When a push fails, the reason is shown and the integration manager can press **Retry push**; IMP also retries on its own every few minutes. A retry sends exactly the same files.
 
 What is committed, under `projects/<project ID>/` in the repository: the design as `design/design.yaml` and `design/design.json` (the same data as the JSON and YAML export), the documentation as `docs/design.md`, a `release.json` summary and, while the execution adapter is on ([7.1](#71-implementation-linked-n8n-workflows)), each linked n8n workflow as `workflows/<flow ID>.<environment>.json`. Credential values are never included, and values in a workflow that look like passwords, tokens or API keys, as well as webhook addresses, are replaced with `[redacted by IMP]`; code in Code nodes is committed as it is. An existing tag is never changed. If an older release is pushed after a newer one (for example a retried failure), it gets its tag but the branch keeps showing the newest release. Every release is recorded on the **Audit** tab.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 3.3 Drift: does n8n still match the design?
+
+The **Drift** tab compares every linked n8n workflow ([7.1](#71-implementation-linked-n8n-workflows)) with the project's **latest design release** ([3.2](#32-releases-design-versions-in-git)). It needs both optional adapters (n8n and Git publishing); otherwise the tab says so. Without a release there is nothing to compare with, and the tab asks you to release the design first.
+
+The top card shows the overall status (**in sync**, **drift**, **check failed**, **not checked** or **no release**), the release it compared with and its time (local time), and the number of errors, warnings and notes. Below it, one card per linked workflow: the flow (a link to its page), the environment, its status, **older release vN** when it was last checked against an earlier release, the counts, a link to the workflow in n8n, and when and how it was checked (**after sync**, **Check now**, **CI** or **after release**). **Show findings** lists each finding with its severity and rule.
+
+What is checked, for each linked workflow:
+
+| Rule | Severity | Meaning |
+|---|---|---|
+| `drift.host.undocumented` | error | the workflow calls a host that the design does not list for that environment (endpoint base URLs and host names, environment overrides, connectivity FQDNs, connection hosts) |
+| `drift.trigger.type` | error | the workflow's trigger is not the flow's trigger type (schedule, poll, webhook, on demand) |
+| `drift.trigger.schedule` | warning | both are cron schedules and they differ |
+| `drift.credential.undocumented` | warning | the workflow uses an n8n credential that is not documented on the flow's endpoints or connections (see [4.8](#48-credentials)) |
+| `drift.mapping.field` | warning | a target field of the flow's mappings does not appear in the workflow |
+| `drift.flow.not_in_release` | warning | the flow is linked but not in the latest release |
+| `drift.host.unused`, `drift.host.unresolved`, `drift.credential.unused`, `drift.workflow.changed`, `drift.workflow.inactive`, `drift.trigger.schedule` (interval) | note | for information only; notes never cause drift |
+
+A workflow **drifts** when it has any error or warning. IMP reads only the names of hosts and credentials from n8n, never parameter values or secrets.
+
+Results are refreshed after every sync of a link (every 15 minutes by default, and on **Refresh**), after every release, and when an editor or the integration manager presses **Check now**. A CI pipeline can run the same check with an API token ([14.9](#149-api-tokens-for-ci)).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -360,6 +387,7 @@ Form fields: Connection (optional), Endpoint (optional), **Secret type** (requir
 - **Env var name** names the variable that holds the secret. It must match `IMP_SYS_` followed by capitals, digits or underscores, for example `IMP_SYS_A_API_KEY`; anything else is refused. Store location is descriptive.
 - Attach the credential to an endpoint, a connection, or both. A credential can be documented at the endpoint, the connection or both; Completeness (`flow.credentials.documented`) looks for a location for each endpoint a flow uses.
 - The value itself is kept by whoever runs the integration, outside IMP. IMP only records where it lives.
+- **n8n credentials.** To document a credential that an n8n workflow uses, set **Store location** to `n8n:` followed by the credential's name in n8n (or its ID), for example `n8n:Billing API key`. The drift check ([3.3](#33-drift-does-n8n-still-match-the-design)) matches these against the credentials the linked workflow references.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -623,6 +651,12 @@ Viewers see the tab read-only: the cards, **Open in n8n** and **Show runs**.
 
 [↑ Back to TOC](#table-of-contents)
 
+### 7.2 Drift on a flow
+
+While both optional adapters are on, a flow with a linked workflow also has a **Drift** tab. It shows the same cards as the project's Drift tab ([3.3](#33-drift-does-n8n-still-match-the-design)), for this flow only and with the findings always listed. **Check now** (editors and the integration manager) checks this flow's links straight away.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## 8. Audit
 
 The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `lock`, `unlock`, `redact`, `login`, `logout` and `password_reset`. The **Changes** column counts the fields the write changed. Select a row to expand it and see a **Field / Before / After** table: the old value is tinted red and the new value green. Only changed fields are shown; tick **Show unchanged fields** to see the full record. A `create` has no before state and an action such as `run` may have no snapshot at all; the expanded row says so. Secrets (such as password hashes) are never stored in the audit trail. The same values are available through `GET /api/v1/projects/:projectId/audit`.
@@ -838,7 +872,7 @@ The switch is recorded in the audit log. Set up at least one execution target ([
 
 The **Execution targets** tab lists the n8n instances IMP may read from, usually one per environment (for example `n8n DEV` and `n8n PROD`). You can prepare targets while the execution adapter is off; a notice says so, and nobody else sees them until it is on.
 
-Before adding a target, the n8n API key has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_N8N_DEV`), and the app restarted. IMP never stores the key itself, only that name. See [operations.md → Execution adapter (n8n)](./operations.md#execution-adapter-n8n).
+Before adding a target, the n8n API key has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_N8N_DEV`), and the app restarted. IMP never stores the key itself, only that name. See [operations.md → Execution adapter (n8n)](./operations.md#execution-adapter-n8n). The bundled n8n of the pod can be wired in one step by running `./scripts/n8n-admin.sh` on the host; it creates the key, the **Bundled n8n** target and switches the adapter on.
 
 - **New target**: **Name** (e.g. `n8n DEV`), **Base URL** (the n8n address as browsers reach it, e.g. `https://n8n-dev.example.com`, without `/api`, a user name, a query or a fragment), **API key variable** (the `IMP_SECRET_…` name), **Client** (restrict the target to one client's projects, or **All clients**) and **Notes**. Press **Save**.
 - Each target shows its engine (`n8n`), the client it is restricted to, **key set** or **`IMP_SECRET_…` not set** (whether the variable exists in `.env`), the result of the last test, and how many workflows are linked to it.
@@ -867,6 +901,18 @@ Before adding a target, the access token has to be in the app's `.env` file unde
 - **Edit** changes the fields. **Archive** stops releases to the target; its client's projects fall back to the default target, if there is one. Tick **Show archived** to see archived targets and **Restore** them.
 
 Creating, editing, archiving and restoring a target is recorded in the audit log.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 14.9 API tokens for CI
+
+The **API tokens** tab manages tokens that let a CI pipeline read a project's drift report or run a drift check, over `/api/v1/ci/…`. A token works only there, never for signing in or for other screens.
+
+- **New token**: **Name**, **Scopes** (`drift:read` to read the stored report, `drift:check` to run a fresh check), **Client** (only that client's projects; **All clients** by default), **Expires** (your local time; empty = never) and **Notes**. Press **Create token**.
+- The token (`imp_…`) is shown **once**. Press **Copy** and store it as a secret in your CI, then **Done**. IMP keeps only a hash, so a lost token cannot be shown again: revoke it and create a new one.
+- Each token shows its first characters, scopes, client, when it was created and by whom, when it expires and when it was last used. **Revoke** stops it at once; tick **Show revoked** to see revoked tokens.
+
+Creating and revoking a token is recorded in the audit log. For a pipeline example, see [operations.md → Drift check in CI](./operations.md#drift-check-in-ci).
 
 [↑ Back to TOC](#table-of-contents)
 

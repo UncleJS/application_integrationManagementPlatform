@@ -202,3 +202,6 @@ fi
 if (( want_forgejo && ! forgejo_was_installed )); then
   log "after the pod is up, create the Forgejo admin with: ./scripts/forgejo-admin.sh"
 fi
+if (( want_n8n && ! n8n_was_installed )); then
+  log "after the pod is up, wire n8n into IMP (owner, API key, execution target) with: ./scripts/n8n-admin.sh"
+fi

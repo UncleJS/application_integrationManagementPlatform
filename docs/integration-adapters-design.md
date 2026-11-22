@@ -2,7 +2,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](../package.json)
-[![Status](https://img.shields.io/badge/status-phase_2_done-green.svg)](#summary)
+[![Status](https://img.shields.io/badge/status-phase_3_done-green.svg)](#summary)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![n8n](https://img.shields.io/badge/n8n-optional-EA4B71?logo=n8n&logoColor=white)](https://n8n.io)
 [![Forgejo](https://img.shields.io/badge/Forgejo-optional-FB923C?logo=forgejo&logoColor=white)](https://forgejo.org)
@@ -10,9 +10,9 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 and Phase 1 done (2026-11-22). Phases 2 to 4 are proposals, for decision |
-| **Date** | 2026-11-22 |
-| **Scope** | Product direction, architecture, database, adapters, phasing. Phase 0 and Phase 1 (execution adapter, link and observe) are implemented; Phases 2 to 4 are not. |
+| **Status** | Phases 0 to 3 done (Phase 3 on 2026-11-23). Phase 4 is a proposal, for decision |
+| **Date** | 2026-11-23 |
+| **Scope** | Product direction, architecture, database, adapters, phasing. Phases 0 to 3 (standalone IMP, link and observe, version and snapshot, drift check) are implemented; Phase 4 is not. |
 
 ## Table of Contents
 
@@ -184,7 +184,7 @@ An engine-neutral interface. n8n is the first implementation; others (Azure Logi
 | `getWorkflow(id)` | 1 | Name, active state, URL, last updated |
 | `listExecutions(id, since)` | 1 | Observed runs: status, start/end, error summary (shipped as `listExecutions(id, { limit })` plus `executionError(executionId)` for the error message of one failed run) |
 | `exportWorkflow(id)` | 2 | Workflow definition without secrets, for Git |
-| `describeForDrift(id)` | 3 | Normalised facts: triggers, hosts called, credentials referenced |
+| `describeForDrift(id)` | 3 | Normalised facts: triggers, hosts called, credentials referenced, field names (shipped; no parameter values, code or secrets are kept) |
 | `createDraft(spec)` | 4 | Create an inactive workflow skeleton |
 
 The n8n implementation uses n8n's public REST API (`/api/v1/workflows`, `/api/v1/executions`, `/api/v1/credentials`) with an API key per instance. Since Phase 1 the interface lives in `src/adapters/types.ts` and `src/adapters/execution.ts`, the n8n implementation in `src/adapters/n8n.ts`. Every call has a timeout (`IMP_ADAPTER_TIMEOUT_MS`, default 10000), a 5 MB response cap and follows no redirects.
@@ -274,7 +274,7 @@ sequenceDiagram
 
 ## Proposed adapter data model
 
-New tables only; the core design tables do not change. The execution tables below are as built in Phase 1 (`src/db/migrations/0002_execution_adapter.sql`; full columns in [`data-model.md`](./data-model.md)). The Git tables are still a proposal and their names are a starting point.
+New tables only; the core design tables do not change. The execution tables below are as built in Phase 1 (`src/db/migrations/0002_execution_adapter.sql`; full columns in [`data-model.md`](./data-model.md)). The Git tables are as built in Phase 2 (`0003_git_target.sql`), the drift tables in Phase 3 (`0004_drift_check.sql`).
 
 As built, an execution target is not tied to an environment: the environment is chosen per link (`flow_implementation.environment_id`), so one target per environment is a convention, not a constraint. A target may be restricted to one client.
 
@@ -288,6 +288,9 @@ erDiagram
   client ||--o{ git_target : "versioned in"
   project ||--o{ design_release : releases
   git_target ||--o{ design_release : stores
+  flow_implementation ||--o| flow_drift : "checked in"
+  design_release |o--o{ flow_drift : "baseline of"
+  client |o--o{ api_token : "may restrict"
 
   execution_target {
     integer id
@@ -321,6 +324,19 @@ erDiagram
     int version
     text commit_sha
     timestamp released_UTC
+  }
+  flow_drift {
+    integer flow_implementation_id
+    integer release_version
+    varchar status "in_sync, drift, error, no_release"
+    jsonb findings_json
+    timestamptz checked_at_UTC
+  }
+  api_token {
+    varchar name
+    char token_sha256 "hash only, never the token"
+    text scopes "drift:read, drift:check"
+    integer client_id "NULL = every client"
   }
 ```
 
@@ -388,7 +404,7 @@ Around 30 source and SQL files contained MariaDB-specific SQL. Effort: large.
 
 ## Phases
 
-Phase 0 is required. Everything after it is optional. Git phases do not need n8n, and Phase 1 does not need Git. Phases 0, 1 and 2 are done.
+Phase 0 is required. Everything after it is optional. Git phases do not need n8n, and Phase 1 does not need Git. Phases 0 to 3 are done.
 
 ```mermaid
 flowchart LR
@@ -409,7 +425,7 @@ flowchart LR
 | 0 Standalone IMP | — | Clear product, smaller attack surface, PostgreSQL base | L |
 | 1 Link and observe (done) | n8n | Design linked to implementation, real run evidence | S–M |
 | 2 Version and snapshot (done) | Git | Released, reviewable design history | M |
-| 3 Drift check | n8n + Git | Docs and implementation stay honest | M |
+| 3 Drift check (done) | n8n + Git | Docs and implementation stay honest | M |
 | 4 Generate and deploy | n8n + Git | Faster delivery with review gates | L |
 
 [↑ Back to TOC](#table-of-contents)
@@ -501,7 +517,38 @@ flowchart LR
 - Compare the design release with the workflow: trigger type and schedule, systems and hosts called, credentials referenced, mappings covered.
 - Show differences on the flow and in a project report; optionally run the check in CI.
 
-**Exit criteria:** a deliberate mismatch (e.g. an undocumented host in the workflow) is flagged.
+**Status: done, 2026-11-23.**
+
+**What shipped:**
+
+- **Switch.** No new setting: the drift check is on when both `executionAdapterEnabled` and `gitTargetEnabled` are on. Otherwise `GET /flows/:id/drift` and `GET /projects/:projectId/drift` return `{ "enabled": false, … }` and the check routes answer `409 drift_check_disabled`.
+- **Baseline.** The project's **latest design release**: its stored `design/design.json` and `release.json` (from `design_release_file`, so no Git round trip). The live design is not compared; release the design again after changing it.
+- **Facts.** `describeForDrift(id)` reads the raw n8n workflow and keeps only normalised facts (`src/adapters/driftFacts.ts`): triggers (schedule with cron or interval, legacy cron, webhook and form, manual, sub-workflow, polling), host names from `url`, `baseUrl`, `host` and `hostname` parameters (URLs built from expressions are reported as unresolved), credential references (type, ID, name), field names from Set and Rename Keys nodes, and identifier tokens from string parameters. Disabled nodes and sticky notes are ignored.
+- **Rules** (`src/drift/compare.ts`, pure):
+
+  | Rule | Severity | Meaning |
+  |---|---|---|
+  | `drift.host.undocumented` | error | The workflow calls a host the design does not document for this flow and environment (system base URL or endpoint override, hostname, IP, connectivity FQDN, connection hosts, proxies and gateways) |
+  | `drift.trigger.type` | error | No trigger node, or none that matches the design's trigger type; extra triggers are notes |
+  | `drift.trigger.schedule` | warning | The cron differs (a leading seconds field of `0` is ignored); an interval rule is a note |
+  | `drift.credential.undocumented` | warning | A credential that no credential location of the flow documents as `n8n:<name or ID>` |
+  | `drift.mapping.field` | warning | A mapping target field (or its last path segment) does not appear in the workflow |
+  | `drift.flow.not_in_release` | warning | The flow is linked but not in the latest release |
+  | `drift.host.unused`, `drift.host.unresolved`, `drift.credential.unused`, `drift.workflow.changed`, `drift.workflow.inactive` | info | Notes only; they never make a link drift |
+
+  Status per link: `in_sync` (no error or warning), `drift`, `error` (the workflow or the release could not be read) or `no_release`.
+- **Storage.** One row per link in `flow_drift` (a cache, not audited), refreshed after every successful sync (background or Refresh), in the background after every release, by **Check now**, and by CI. A result made against an older release is shown as stale.
+- **UI.** Flow › **Drift** tab and Project › **Drift** tab: status, release used, counts, findings, the time and source of the check (local time), and **Check now** for editors.
+- **CI.** Platform admins create **API tokens** (Admin › API tokens): `imp_` plus 32 random bytes, shown once, stored as SHA-256 only, scopes `drift:read` and `drift:check`, optionally restricted to one client, with an optional expiry; create and revoke are audited. Tokens work only on `GET /api/v1/ci/projects/:stableId/drift` and `POST …/drift/check` (at most one fresh check per project every 30 seconds), which are separate from the cookie routes. The answer has `ok`, false on any drift (or with `?failOn=error` only on errors). A Forgejo Actions example is in [`operations.md`](./operations.md#drift-check-in-ci).
+
+**Decisions taken:**
+
+- **Latest design release** is the baseline, not the live design, so the check compares against something reviewed and versioned.
+- **Credentials by naming convention.** The core model has no n8n credential column; a credential location with store location `n8n:<credential name>` (or `n8n:<ID>`) documents one.
+- **Store and refresh** results instead of checking on every page view, so the UI never waits on n8n.
+- **Isolated token routes.** API tokens never act as a user and cannot reach the cookie routes.
+
+**Exit criteria (met):** a workflow node calling an undocumented host is flagged as `drift.host.undocumented` (error) on the flow, in the project report and in the CI answer (`tests/drift-check.test.ts`).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -542,6 +589,7 @@ All of this was done in Phase 0 (2026-11-22).
 - Deployment beyond DEV requires an approved or locked project.
 - Removing the engine removes IMP's outbound calls to customer systems, the inbound webhook endpoint and the SSRF surface around `safeFetch`.
 - Adapter calls go only to configured n8n and Git URLs.
+- API tokens for CI (Phase 3) are stored as SHA-256 only, are shown once, carry narrow scopes, may be restricted to one client and expire or are revoked; they only reach the `/api/v1/ci/...` routes. Drift findings keep host names and credential names, never parameter values or secrets.
 - PostgreSQL: per-service roles, no published port, no superuser for applications.
 
 [↑ Back to TOC](#table-of-contents)

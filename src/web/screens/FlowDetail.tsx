@@ -7,6 +7,7 @@ import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, Sc
 import { FlowLinksPanel } from "../components/FlowLinksPanel.tsx";
 import { RaciPanel } from "../components/RaciPanel.tsx";
 import { ImplementationPanel } from "../components/ImplementationPanel.tsx";
+import { DriftReport } from "../components/DriftReport.tsx";
 import { usePlatformSettings } from "../platformSettings.ts";
 import { Tabs } from "../components/Tabs.tsx";
 import { EntityForm } from "../components/EntityForm.tsx";
@@ -35,7 +36,10 @@ export function FlowDetail(): JSX.Element {
   const canWrite = useCanWriteProject(projectId);
   const backToList = useBackToList(projectId ? `/projects/${projectId}/flows` : "/");
   // The Implementation tab exists only while the optional execution adapter is on.
-  const adapterOn = usePlatformSettings()?.executionAdapterEnabled === true;
+  const settings = usePlatformSettings();
+  const adapterOn = settings?.executionAdapterEnabled === true;
+  // The Drift tab needs both optional adapters (a linked workflow and a design release).
+  const driftOn = adapterOn && settings?.gitTargetEnabled === true;
 
   useEffect(() => {
     const ac = new AbortController();
@@ -92,6 +96,9 @@ export function FlowDetail(): JSX.Element {
         ) },
         { key: "implementation", label: "Implementation", hidden: !(adapterOn && flowId && flow.project_id != null), content: adapterOn && flowId && flow.project_id != null && (
           <ImplementationPanel flowId={Number(flowId)} projectId={Number(flow.project_id)} />
+        ) },
+        { key: "drift", label: "Drift", hidden: !(driftOn && flowId && flow.project_id != null), content: driftOn && flowId && flow.project_id != null && (
+          <DriftReport base={`/api/v1/flows/${flowId}/drift`} projectId={String(flow.project_id)} showFlow={false} />
         ) },
       ]} />
     </div>

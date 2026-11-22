@@ -12,6 +12,7 @@ import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Input, Loading, Pi
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
 import { SummaryLinks } from "./SummaryLinks.tsx";
+import type { PersonScope } from "../personFields.ts";
 
 // Opens the person's record on the People tab.
 const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people/${personId}`;
@@ -38,7 +39,15 @@ interface RaciRow {
   archived_at_UTC?: string | null;
 }
 
-interface PersonRow { id: number; full_name: string; archived_at_UTC?: string | null }
+interface PersonRow { id: number; full_name: string; scope_type?: PersonScope; archived_at_UTC?: string | null }
+
+// The person picker groups people by where they come from, like the roles picker.
+const PEOPLE_GROUP_ORDER: PersonScope[] = ["project", "client", "global"];
+const PEOPLE_GROUP: Record<PersonScope, string> = {
+  project: "This project", client: "From the client", global: "Global",
+};
+const byName = (a: PersonRow, b: PersonRow) =>
+  a.full_name.localeCompare(b.full_name, undefined, { sensitivity: "base" });
 
 export interface RaciPanelProps {
   projectId: string;
@@ -167,7 +176,7 @@ function RaciBody({ projectId, workItemType, workItemId, rows, loaded, loadErr, 
     api.get<PersonRow[]>(withPage(`/api/v1/projects/${projectId}/people`, ALL, 0), { signal: ac.signal })
       .then((r) => {
         if (ac.signal.aborted) return;
-        setPeople(r.filter((p) => p.archived_at_UTC == null).sort((a, b) => a.full_name.localeCompare(b.full_name)));
+        setPeople(r.filter((p) => p.archived_at_UTC == null).sort(byName));
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();
@@ -238,7 +247,14 @@ function RaciBody({ projectId, workItemType, workItemId, rows, loaded, loadErr, 
           <Select id={personSelectId} value={pickPerson} onChange={(e) => setPickPerson(e.target.value)}
             disabled={busy || people.length === 0}>
             <option value="">{people.length === 0 ? "No people in this project — add them on the People tab" : "Select a person…"}</option>
-            {people.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+            {PEOPLE_GROUP_ORDER.map((scope) => {
+              const group = people.filter((p) => (p.scope_type ?? "project") === scope);
+              return group.length === 0 ? null : (
+                <optgroup key={scope} label={PEOPLE_GROUP[scope]}>
+                  {group.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+                </optgroup>
+              );
+            })}
           </Select>
           <label htmlFor={roleSelectId} className="sr-only">RACI role</label>
           <Select id={roleSelectId} value={pickRole} onChange={(e) => setPickRole(e.target.value as RaciRole)} disabled={busy}>

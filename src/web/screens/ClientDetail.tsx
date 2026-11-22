@@ -59,7 +59,7 @@ export function ClientDetail(): JSX.Element {
   return (
     <div className="space-y-4">
       <Link to="/clients" className="text-sm text-foreground underline">← Clients</Link>
-      <ScreenHeader title={client.name} subtitle={`Client / System · ${client.code}`}
+      <ScreenHeader title={client.name} description="Projects and roles for this client." subtitle={`Client / System · ${client.code}`}
         actions={
           <div className="flex items-center gap-2">
             {myRole && <Pill>{roleLabel(myRole)}</Pill>}

@@ -23,7 +23,7 @@ export function Validate(): JSX.Element {
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title="Validate readiness" subtitle="Checks every required field + referential link, plus per-flow readiness gates."
+      <ScreenHeader title="Validate readiness" description="Checks every required field and link, plus per-flow readiness gates."
         actions={<Button onClick={run} disabled={busy}>{busy ? "Running…" : "Run check"}</Button>} />
       {err && <ErrorBox>{err}</ErrorBox>}
       {report && (

@@ -125,7 +125,7 @@ export function Users(): JSX.Element {
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title="Users" subtitle="Login users and their global role. Client and project roles are given on the client and project pages."
+      <ScreenHeader title="Users" description="Login users and their global role (client and project roles are set on those pages)."
         actions={
           <div className="flex items-center gap-2">
             <label htmlFor={searchId} className="sr-only">Search users</label>

@@ -70,7 +70,7 @@ export function ProjectOverview(): JSX.Element {
   if (!project) return <Loading />;
   return (
     <div className="space-y-4">
-      <ScreenHeader title={project.name} subtitle={project.stable_id} actions={<Pill tone={project.status === "approved" ? "success" : "warning"}>{project.status}</Pill>} />
+      <ScreenHeader title={project.name} description="Summary, owners and status of this project." subtitle={project.stable_id} actions={<Pill tone={project.status === "approved" ? "success" : "warning"}>{project.status}</Pill>} />
       <Card>
         <CardHeader>Description</CardHeader>
         <CardBody className="space-y-2 text-sm">

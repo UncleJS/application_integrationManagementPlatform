@@ -5,7 +5,7 @@
 // admin); grants inherited from the client are read-only.
 import React from "react";
 import { useParams } from "react-router-dom";
-import { ScreenHeader } from "../components/ui.tsx";
+import { Notice, ScreenHeader } from "../components/ui.tsx";
 import { RoleAssignmentsPanel } from "../components/RoleAssignmentsPanel.tsx";
 import { useProjectRole, useReloadMe } from "../access.ts";
 
@@ -20,10 +20,8 @@ export function ProjectAccess(): JSX.Element {
   return (
     <div className="space-y-3">
       <ScreenHeader title="Access"
-        subtitle={
-          "Editors change data and run flows; viewers are read-only. The integration manager (set on Overview) also manages this list. "
-          + (canManage ? "" : "You can view this list but not change it.")
-        } />
+        description="Who can edit or view this project: editors change data, viewers are read-only." />
+      {!canManage && <Notice>You can view this list but not change it. The integration manager (set on Overview) manages it.</Notice>}
       <RoleAssignmentsPanel scope="project" scopeId={projectId} canManage={canManage}
         grantableRoles={PROJECT_GRANTABLE} title="Project roles" onChanged={reloadMe} />
     </div>

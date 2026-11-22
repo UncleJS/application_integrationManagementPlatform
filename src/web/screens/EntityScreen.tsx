@@ -125,7 +125,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title={schema.label} subtitle={`/${schema.path}`} actions={
+      <ScreenHeader title={schema.label} description={schema.description} actions={
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1 text-xs text-foreground">
             <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />

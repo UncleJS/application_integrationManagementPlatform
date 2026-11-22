@@ -65,6 +65,7 @@ export function Home(): JSX.Element {
     <div className="w-full space-y-4">
       <ScreenHeader
         title="Home"
+        description="Your starting point: jump into projects or open the API docs."
         subtitle={me ? `Signed in as ${me.email} (${me.role})` : undefined}
         actions={
           <div className="flex gap-2">

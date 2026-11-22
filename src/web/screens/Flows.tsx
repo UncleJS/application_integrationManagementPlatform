@@ -87,7 +87,7 @@ export function Flows(): JSX.Element {
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title="Flows" subtitle="Pipelines the engine runs. Triggered by schedule, webhook, poll, or on-demand."
+      <ScreenHeader title="Flows" description="Integration pipelines, triggered by schedule, webhook, poll or on demand."
         actions={
           <div className="flex items-center gap-2">
             <label className="flex items-center gap-1 text-xs text-foreground">

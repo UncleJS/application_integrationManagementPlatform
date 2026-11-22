@@ -73,7 +73,7 @@ export function ClientList(): JSX.Element {
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title="Clients" subtitle="A client (Client / System) groups projects. Roles given on a client apply to every project in it."
+      <ScreenHeader title="Clients" description="Clients group projects; roles given on a client apply to every project in it."
         actions={
           <div className="flex items-center gap-2">
             <label className="flex items-center gap-1 text-xs text-foreground">

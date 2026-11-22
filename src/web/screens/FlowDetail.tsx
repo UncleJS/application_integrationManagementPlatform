@@ -120,7 +120,7 @@ export function FlowDetail(): JSX.Element {
   if (!flow) return <Loading />;
   return (
     <div className="space-y-3">
-      <ScreenHeader title={`${flow.stable_id} ${flow.name}`} subtitle={`trigger=${flow.trigger_type}${flow.trigger_cron ? ` cron=${flow.trigger_cron}` : ""}`}
+      <ScreenHeader title={`${flow.stable_id} ${flow.name}`} description="Steps, trigger and ownership of this flow." subtitle={`trigger=${flow.trigger_type}${flow.trigger_cron ? ` cron=${flow.trigger_cron}` : ""}`}
         actions={(
           <div className="flex items-center gap-2">
             <label htmlFor={envId} className="text-sm text-foreground">Environment</label>

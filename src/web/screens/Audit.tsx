@@ -39,7 +39,7 @@ export function Audit(): JSX.Element {
     <div className="space-y-3">
       <ScreenHeader
         title="Audit"
-        subtitle="Every write through the API; written atomically with the mutation it records. Select a row to see the values before and after the change. Times are shown in your local time zone."
+        description="Every change made through the API, with before and after values (times in your local zone)."
         actions={
           <label className="flex items-center gap-2 text-sm text-foreground">
             <input type="checkbox" checked={showUnchanged} onChange={(e) => setShowUnchanged(e.target.checked)} />

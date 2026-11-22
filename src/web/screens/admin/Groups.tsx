@@ -73,7 +73,7 @@ export function Groups(): JSX.Element {
   return (
     <div className="space-y-3">
       <ScreenHeader title="Groups"
-        subtitle="Give a client or project role to a group on the client page or the project Access tab; every member gets it."
+        description="Groups of users that receive client or project roles together."
         actions={
           <div className="flex items-center gap-2">
             <label className="flex items-center gap-1 text-xs text-foreground">

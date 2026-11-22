@@ -207,7 +207,7 @@ export function Raci(): JSX.Element {
   return (
     <div className="space-y-3">
       <ScreenHeader title="RACI"
-        subtitle="Who is Responsible, Accountable, Consulted and Informed for each work item. Read-only: assignments are edited on the Overview, Flow detail, Systems and Connections screens." />
+        description="Read-only view of who is Responsible, Accountable, Consulted and Informed for each work item." />
       {err && <ErrorBox>Could not load RACI: {err}</ErrorBox>}
       {!err && !model && <Loading />}
       {model && (

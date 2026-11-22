@@ -236,7 +236,7 @@ export function RelationshipMap(): JSX.Element {
 
   return (
     <div className="w-full space-y-4">
-      <ScreenHeader title="Relationship map" subtitle="Every active record in this project and how they link. Click a record to highlight its links; Ctrl+click (⌘+click) to open it." />
+      <ScreenHeader title="Relationship map" description="Every active record in this project and how they link." />
       {err && <ErrorBox>{err}</ErrorBox>}
       {data == null ? (err ? null : <Loading />) : graphNodes.length === 0 ? (
         <Empty>Nothing to map yet — add systems first.</Empty>

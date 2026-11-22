@@ -121,14 +121,26 @@ export function Pill({ tone, children }: { tone?: PillTone; children: React.Reac
 export const navItemCls = ({ isActive }: { isActive: boolean }, extra = "") =>
   `nav-item rounded-md px-2 py-1 ${isActive ? "nav-active font-semibold" : `text-foreground hover:bg-elevated ${extra}`}`;
 
-export function ScreenHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
+/** One-line "what this page is for" text under a page title. Truncates instead of wrapping. */
+export function PageDescription({ children }: { children: string }) {
+  return <p className="truncate text-sm text-foreground/80" title={children}>{children}</p>;
+}
+
+/**
+ * Page title block. `description` is the one-line purpose of the page (every
+ * page should have one); `subtitle` is an optional data line (code, id, …).
+ */
+export function ScreenHeader({ title, description, subtitle, actions }: {
+  title: string; description: string; subtitle?: string; actions?: React.ReactNode;
+}) {
   return (
-    <div className="mb-4 flex items-end justify-between">
-      <div>
+    <div className="mb-4 flex items-end justify-between gap-4">
+      <div className="min-w-0">
         <h1 className="text-xl font-semibold text-foreground">{title}</h1>
-        {subtitle && <p className="text-sm text-foreground">{subtitle}</p>}
+        <PageDescription>{description}</PageDescription>
+        {subtitle && <p className="text-xs text-foreground/70">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>
   );
 }

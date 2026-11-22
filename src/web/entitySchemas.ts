@@ -36,6 +36,7 @@ async function endpointSystemAddress(endpointId: unknown, side: "source" | "dest
 export interface EntityScreenSchema {
   path: string;                                   // route path under /projects/:projectId
   label: string;                                  // nav label
+  description: string;                            // one-line page description
   listUrl: (projectId: string) => string;         // GET list
   createUrl: (projectId: string) => string;       // POST create
   itemUrl?: (projectId: string, id: number) => string;
@@ -76,6 +77,7 @@ const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
 export const entityScreens: EntityScreenSchema[] = [
   {
     path: "people", label: "People",
+    description: "Contacts and owners involved in this project.",
     listUrl: (p) => `/api/v1/projects/${p}/people`,
     createUrl: (p) => `/api/v1/projects/${p}/people`,
     columns: [
@@ -98,6 +100,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "systems", label: "Systems",
+    description: "Applications and platforms that take part in this project's integrations.",
     listUrl: (p) => `/api/v1/projects/${p}/systems`,
     createUrl: (p) => `/api/v1/projects/${p}/systems`,
     itemUrl: projScopedItem("systems"),
@@ -144,6 +147,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "connections", label: "Connections",
+    description: "Network links between system hosts: ports, protocol and direction.",
     listUrl: (p) => `/api/v1/projects/${p}/connections`,
     createUrl: (p) => `/api/v1/projects/${p}/connections`,
     itemUrl: projScopedItem("connections"),
@@ -183,6 +187,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "mappings", label: "Mappings",
+    description: "How entities map between source and target endpoints, and how records are matched.",
     listUrl: (p) => `/api/v1/projects/${p}/mappings`,
     createUrl: (p) => `/api/v1/projects/${p}/mappings`,
     itemUrl: projScopedItem("mappings"),
@@ -210,6 +215,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "firewall-rules", label: "Firewall",
+    description: "Firewall rules needed between source and destination hosts, with their status.",
     listUrl: (p) => `/api/v1/projects/${p}/firewall-rules`,
     createUrl: (p) => `/api/v1/projects/${p}/firewall-rules`,
     itemUrl: projScopedItem("firewall-rules"),
@@ -237,6 +243,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "credential-locations", label: "Credentials",
+    description: "Where each secret is stored and how often it rotates (never the secret itself).",
     listUrl: (p) => `/api/v1/projects/${p}/credential-locations`,
     createUrl: (p) => `/api/v1/projects/${p}/credential-locations`,
     columns: [
@@ -260,6 +267,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "sor-entries", label: "SoR",
+    description: "Which system is the system of record for each entity, and how conflicts are resolved.",
     listUrl: (p) => `/api/v1/projects/${p}/sor-entries`,
     createUrl: (p) => `/api/v1/projects/${p}/sor-entries`,
     columns: [
@@ -278,6 +286,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "path-intermediaries", label: "Path",
+    description: "Components on the network path between systems, such as proxies and gateways.",
     listUrl: (p) => `/api/v1/projects/${p}/path-intermediaries`,
     createUrl: (p) => `/api/v1/projects/${p}/path-intermediaries`,
     columns: [
@@ -296,6 +305,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "functional-reqs", label: "Functional reqs",
+    description: "What the integration must do, as numbered functional requirements.",
     listUrl: (p) => `/api/v1/projects/${p}/functional-reqs`,
     createUrl: (p) => `/api/v1/projects/${p}/functional-reqs`,
     columns: [
@@ -313,6 +323,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "non-functional-reqs", label: "Non-functional",
+    description: "Quality targets such as performance, availability and security.",
     listUrl: (p) => `/api/v1/projects/${p}/non-functional-reqs`,
     createUrl: (p) => `/api/v1/projects/${p}/non-functional-reqs`,
     columns: [idCol, { key: "category", label: "Category" }, { key: "target", label: "Target" }, createdCol],
@@ -324,6 +335,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "business-rules", label: "Business rules",
+    description: "Business rules the integration has to enforce.",
     listUrl: (p) => `/api/v1/projects/${p}/business-rules`,
     createUrl: (p) => `/api/v1/projects/${p}/business-rules`,
     columns: [idCol, { key: "rule", label: "Rule" }, { key: "applies_to", label: "Applies to" }, { key: "conflict_policy", label: "Conflict policy" }, createdCol],

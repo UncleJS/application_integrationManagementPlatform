@@ -172,7 +172,7 @@ export function ProjectList(): JSX.Element {
     <div>
       <ScreenHeader
         title="Projects"
-        subtitle="Each project is one integration scope, grouped by client. Adding a new system/flow happens through the data — never through code."
+        description="Integration projects, one scope each, grouped by client."
         actions={
           <div className="flex items-center gap-2">
             <label htmlFor={filterId} className="text-xs text-foreground">Client</label>

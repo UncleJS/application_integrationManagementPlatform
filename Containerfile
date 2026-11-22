@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+#
 # IMP dev image: Bun on UBI 10 minimal. Source is baked in at build time
 # (no bind mounts); rebuild with ./scripts/build.sh after code changes.
 ARG UBI_IMAGE=registry.access.redhat.com/ubi10/ubi-minimal:10.3-1795196920

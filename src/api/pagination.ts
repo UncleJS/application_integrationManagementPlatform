@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { type TSchema, t } from "elysia";
 
 // Build a t.Union of t.Literal for a readonly string-tuple enum. Lets the
@@ -45,8 +45,8 @@ export function parsePagination(
 }
 
 // Returns a clause suitable for appending to a parameterized SQL string. The
-// numbers are integers we just clamped, so direct interpolation is safe — we
-// avoid placeholders here because MariaDB rejects ? for LIMIT in prepared form.
+// numbers are integers we just clamped, so direct interpolation is safe, and
+// it keeps the clause free of extra placeholders.
 export function pageClause(p: PageParams): string {
   return ` LIMIT ${p.limit} OFFSET ${p.offset}`;
 }

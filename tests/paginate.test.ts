@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Pure unit tests of the export pagination (issue 8): splitting rules for
 // paragraphs, fields and tables, heading keep-with-next, spaceBefore at the
 // page top, clipping of oversized rows and the page-height invariant.

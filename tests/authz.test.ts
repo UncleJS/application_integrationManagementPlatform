@@ -1,15 +1,15 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { describe, test, expect, beforeAll } from "bun:test";
 import {
-  adminClient, buildProject, clientFor, createUser, exec, q, setupIntegrationFile, upsertCrmCustomer, USER_PASSWORD,
+  adminClient, buildProject, clientFor, createUser, q, setupIntegrationFile, USER_PASSWORD,
   type BuiltProject, type TestClient,
 } from "./helpers.ts";
 
 // Users (global role → project role):
 //   admin          admin                       (bypasses membership)
-//   gEditor        global editor, P1 editor    (may run PROD)
-//   projEditor     global viewer, P1 editor    (may run DEV, not PROD)
+//   gEditor        global editor, P1 editor
+//   projEditor     global viewer, P1 editor
 //   viewer         global viewer, P1 viewer
 //   outsider       global editor, no membership of P1; owns P2
 const E = {
@@ -17,10 +17,9 @@ const E = {
   outsider: "outsider@test.local", member: "member@test.local",
 };
 
-let admin: TestClient, gEditor: TestClient, projEditor: TestClient, viewer: TestClient, outsider: TestClient;
+let admin: TestClient, projEditor: TestClient, viewer: TestClient, outsider: TestClient;
 let p1: BuiltProject;
 let p2: BuiltProject;
-let deadLetterId: number;
 
 beforeAll(async () => {
   await setupIntegrationFile();
@@ -30,7 +29,6 @@ beforeAll(async () => {
   await createUser(E.outsider, "editor");
   await createUser(E.member, "viewer");
   admin = await adminClient();
-  gEditor = await clientFor(E.gEditor, USER_PASSWORD);
   projEditor = await clientFor(E.projEditor, USER_PASSWORD);
   viewer = await clientFor(E.viewer, USER_PASSWORD);
   outsider = await clientFor(E.outsider, USER_PASSWORD);
@@ -40,20 +38,13 @@ beforeAll(async () => {
   await admin.post(`/api/v1/projects/${p1.projId}/members`, { email: E.viewer, role: "viewer" });
   // The outsider (a global editor) creates P2 and becomes its editor automatically.
   p2 = await buildProject(outsider, "Authz P2");
-
-  // One dead letter in P1 (billing stub rejects an email without '@').
-  await upsertCrmCustomer({ id: "c-bad", email: "bad", fullName: "Bad Mail", status: "A" });
-  const r = await admin.post(`/api/v1/flows/${p1.flow.id}/run?env=DEV&inline=true`);
-  expect(r.run.records_failed).toBe(1);
-  const dls = await admin.get<any[]>(`/api/v1/projects/${p1.projId}/dead-letter`);
-  deadLetterId = dls[0].id;
 });
 
 describe("non-member → 404", () => {
   test("project-level routes", async () => {
     for (const path of [
       `/api/v1/projects/${p1.projId}`, `/api/v1/projects/${p1.projId}/flows`, `/api/v1/projects/${p1.projId}/systems`,
-      `/api/v1/projects/${p1.projId}/members`, `/api/v1/projects/${p1.projId}/audit`, `/api/v1/projects/${p1.projId}/dead-letter`,
+      `/api/v1/projects/${p1.projId}/members`, `/api/v1/projects/${p1.projId}/audit`,
     ]) {
       expect({ path, status: (await outsider.call("GET", path)).status }).toEqual({ path, status: 404 });
     }
@@ -70,10 +61,7 @@ describe("non-member → 404", () => {
     ]) {
       expect({ path, status: (await outsider.call("GET", path)).status }).toEqual({ path, status: 404 });
     }
-    for (const path of [
-      `/api/v1/flows/${p1.flow.id}/run?env=DEV`, `/api/v1/flows/${p1.flow.id}/preflight`,
-      `/api/v1/dead-letter/${deadLetterId}/reprocess`, `/api/v1/systems/${p1.sysA.id}/archive`,
-    ]) {
+    for (const path of [`/api/v1/systems/${p1.sysA.id}/archive`, `/api/v1/flows/${p1.flow.id}/archive`]) {
       expect({ path, status: (await outsider.call("POST", path, {})).status }).toEqual({ path, status: 404 });
     }
     expect((await outsider.call("PATCH", `/api/v1/flows/${p1.flow.id}`, { name: "pwned" })).status).toBe(404);
@@ -126,63 +114,22 @@ describe("cross-project references", () => {
 describe("viewer → 403 on writes", () => {
   test("reads are allowed", async () => {
     expect((await viewer.call("GET", `/api/v1/flows/${p1.flow.id}`)).status).toBe(200);
-    expect((await viewer.call("GET", `/api/v1/projects/${p1.projId}/dead-letter`)).status).toBe(200);
+    expect((await viewer.call("GET", `/api/v1/projects/${p1.projId}/systems`)).status).toBe(200);
   });
-  test("run, preflight, reprocess and create are forbidden", async () => {
-    const before = await q("SELECT COUNT(*) AS n FROM job_queue WHERE flow_id = ?", [p1.flow.id]);
+  test("create, update and archive are forbidden", async () => {
     for (const [method, path, body] of [
-      ["POST", `/api/v1/flows/${p1.flow.id}/run?env=DEV&inline=true`, {}],
-      ["POST", `/api/v1/flows/${p1.flow.id}/preflight`, {}],
-      ["POST", `/api/v1/dead-letter/${deadLetterId}/reprocess?inline=true`, {}],
       ["POST", `/api/v1/projects/${p1.projId}/systems`, { name: "V", baseUrl: "http://v" }],
+      ["POST", `/api/v1/systems/${p1.sysA.id}/archive`, {}],
       ["POST", `/api/v1/projects/${p1.projId}/members`, { email: E.member, role: "viewer" }],
       ["PATCH", `/api/v1/flows/${p1.flow.id}`, { name: "renamed" }],
     ] as const) {
       expect({ path, status: (await viewer.call(method, path, body)).status }).toEqual({ path, status: 403 });
     }
-    const after = await q("SELECT COUNT(*) AS n FROM job_queue WHERE flow_id = ?", [p1.flow.id]);
-    expect(Number(after[0]!.n)).toBe(Number(before[0]!.n));
+    const [flow] = await q("SELECT name FROM flow WHERE id = ?", [p1.flow.id]);
+    expect(flow!.name).toBe("Customer sync");
   });
   test("a global viewer cannot create projects", async () => {
     expect((await viewer.call("POST", "/api/v1/projects", { name: "nope" })).status).toBe(403);
-  });
-});
-
-describe("PROD runs need the global admin/editor role", () => {
-  test("project editor with global viewer role: DEV ok, PROD 403", async () => {
-    const dev = await projEditor.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=DEV&inline=true`);
-    expect(dev.status).toBe(200);
-    const prod = await projEditor.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=PROD&inline=true`);
-    expect(prod.status).toBe(403);
-  });
-  test("global editor member and admin may run PROD", async () => {
-    const r = await gEditor.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=PROD`);
-    expect(r.status).toBe(202);
-    expect(r.body.queued).toBe(true);
-    const a = await admin.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=PROD`);
-    expect(a.status).toBe(202);
-  });
-  test("project editor with global viewer role cannot reprocess a PROD dead letter", async () => {
-    // The original run was DEV, but the reprocess runs in the dead letter's
-    // own environment (PROD): the guard must follow that.
-    const [prodEnv] = await q(
-      "SELECT id FROM environment WHERE project_id = ? AND code = 'PROD' AND archived_at_UTC IS NULL", [p1.projId],
-    );
-    expect(prodEnv).toBeDefined();
-    const [dl] = await q("SELECT * FROM dead_letter WHERE id = ?", [deadLetterId]);
-    const res = await exec(
-      `INSERT INTO dead_letter (idempotency_key, flow_run_id, flow_id, project_id, environment_id, source_pk,
-                                payload_json, error, retryable, created_at_UTC, updated_at_UTC)
-       VALUES (?, ?, ?, ?, ?, 'c-prod', '{"id":"c-prod"}', 'boom', TRUE, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
-      [`authz-prod-${Date.now()}`, dl!.flow_run_id, p1.flow.id, p1.projId, prodEnv!.id],
-    );
-    const prodDl = Number(res.insertId);
-    expect((await projEditor.call("POST", `/api/v1/dead-letter/${prodDl}/reprocess`, {})).status).toBe(403);
-    expect(await q("SELECT id FROM job_queue WHERE dead_letter_id = ?", [prodDl])).toEqual([]);
-    await exec("UPDATE dead_letter SET archived_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [prodDl]);
-  });
-  test("unknown environment → 404", async () => {
-    expect((await admin.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=NOPE`)).status).toBe(404);
   });
 });
 
@@ -200,7 +147,7 @@ describe("members API", () => {
     expect((await admin.call("POST", base, { email: E.member, role: "editor" })).status).toBe(409);
 
     expect((await member.call("GET", `/api/v1/projects/${p1.projId}`)).status).toBe(200);
-    expect((await member.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=DEV&inline=true`)).status).toBe(403);
+    expect((await member.call("PATCH", `/api/v1/flows/${p1.flow.id}`, { name: "Customer sync" })).status).toBe(403);
 
     // A project editor may not manage members; the integration manager may.
     expect((await projEditor.call("PATCH", `${base}/${m.id}`, { role: "editor" })).status).toBe(403);
@@ -210,7 +157,7 @@ describe("members API", () => {
     await admin.call("PUT", `/api/v1/projects/${p1.projId}/integration-manager`, { userId: projEditorId });
     const patched = await projEditor.patch(`${base}/${m.id}`, { role: "editor" });
     expect(patched.role).toBe("editor");
-    expect((await member.call("POST", `/api/v1/flows/${p1.flow.id}/run?env=DEV&inline=true`)).status).toBe(200);
+    expect((await member.call("PATCH", `/api/v1/flows/${p1.flow.id}`, { name: "Customer sync" })).status).toBe(200);
 
     const archived = await admin.post(`${base}/${m.id}/archive`);
     expect(archived.archived_at_UTC).not.toBeNull();

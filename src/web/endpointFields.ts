@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import type { FieldDef } from "./components/EntityForm.tsx";
 import { ENDPOINT_MECHANISM, ENDPOINT_PAGINATION_MODEL } from "../shared/enums.ts";
 
@@ -23,7 +23,7 @@ export const endpointFields: FieldDef[] = [
   { key: "idempotencyKeyJsonpath", label: "Idempotency key (JSONPath)", kind: "text" },
   {
     key: "versionJsonpath", label: "Version (JSONPath)", kind: "text", placeholder: "$.updatedAt",
-    help: "Webhook endpoints: where the record version lives. A redelivered record with a changed version is processed again.",
+    help: "Webhook endpoints: where the record version lives, so a redelivered record with a changed version is treated as new.",
   },
   { key: "notes", label: "Notes", kind: "textarea" },
 ];

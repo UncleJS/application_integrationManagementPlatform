@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Platform admin: platform-wide settings. The owning company is the
 // organisation of every global person (the platform's own users and contacts).
 import React, { useState } from "react";

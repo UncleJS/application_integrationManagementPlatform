@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Flow ↔ mapping / connection linking, exercised the way the web UI's
 // "Mappings & connections" panel (src/web/components/FlowLinksPanel.tsx) does:
 // link with an ordinal, reorder by re-posting ordinals, unlink (archive),
-// relink, and readiness flipping from blocked to ready.
+// relink, and completeness flipping from incomplete to complete.
 import { describe, test, expect, beforeAll } from "bun:test";
 import { adminClient, buildProject, setupIntegrationFile, type BuiltProject, type TestClient } from "./helpers.ts";
 
@@ -12,8 +12,8 @@ let p: BuiltProject;
 let flowId: number;
 let map2: any;
 
-async function readiness(): Promise<{ ready: boolean; reasons: string[] }> {
-  const r = await admin.post(`/api/v1/projects/${p.projId}/validate`);
+async function completeness(): Promise<{ complete: boolean; reasons: string[] }> {
+  const r = await admin.post(`/api/v1/projects/${p.projId}/completeness`);
   const f = r.flows.find((x: any) => x.flowId === flowId);
   expect(f).toBeDefined();
   return f;
@@ -43,21 +43,21 @@ beforeAll(async () => {
 });
 
 describe("flow linking", () => {
-  test("an unlinked flow is blocked with both reasons", async () => {
-    const f = await readiness();
-    expect(f.ready).toBe(false);
+  test("an unlinked flow is incomplete with both reasons", async () => {
+    const f = await completeness();
+    expect(f.complete).toBe(false);
     expect(f.reasons).toContain("flow has no mappings");
     expect(f.reasons).toContain("flow has no connections");
   });
 
-  test("linking a mapping and a connection makes it ready", async () => {
+  test("linking a mapping and a connection makes it complete", async () => {
     await admin.post(`/api/v1/flows/${flowId}/mappings`, { id: p.map.id, ordinal: 0 });
     await admin.post(`/api/v1/flows/${flowId}/mappings`, { id: map2.id, ordinal: 1 });
     await admin.post(`/api/v1/flows/${flowId}/connections`, { id: p.conn.id, ordinal: 0 });
     expect(await mappingOrder()).toEqual([[p.map.id, 0], [map2.id, 1]]);
     const conns = await admin.get<any[]>(`/api/v1/flows/${flowId}/connections`);
     expect(conns.map((r) => Number(r.connection_id))).toEqual([p.conn.id]);
-    expect((await readiness()).ready).toBe(true);
+    expect((await completeness()).complete).toBe(true);
   });
 
   test("re-posting ordinals reorders without duplicating links", async () => {
@@ -75,20 +75,13 @@ describe("flow linking", () => {
     expect(await mappingOrder()).toEqual([[map2.id, 0], [p.map.id, 1]]);
   });
 
-  test("unlinking the last connection blocks the flow again", async () => {
+  test("unlinking the last connection makes the flow incomplete again", async () => {
     await admin.post(`/api/v1/flows/${flowId}/connections/${p.conn.id}/archive`);
-    const f = await readiness();
-    expect(f.ready).toBe(false);
+    const f = await completeness();
+    expect(f.complete).toBe(false);
     expect(f.reasons).toContain("flow has no connections");
     await admin.post(`/api/v1/flows/${flowId}/connections`, { id: p.conn.id, ordinal: 0 });
-    expect((await readiness()).ready).toBe(true);
-  });
-
-  test("an inline run of the UI-linked flow succeeds", async () => {
-    const r = await admin.call("POST", `/api/v1/flows/${flowId}/run?env=DEV&inline=true`);
-    expect(r.status).toBe(200);
-    if (r.body.run.status !== "succeeded") console.error("run:", JSON.stringify(r.body.run));
-    expect(r.body.run.status).toBe("succeeded");
+    expect((await completeness()).complete).toBe(true);
   });
 });
 

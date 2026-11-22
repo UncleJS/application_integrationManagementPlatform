@@ -1,14 +1,12 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Design export, step 1: load every active design record of one project as
-// plain rows (issue 8). Runtime/engine tables (job_queue, flow_run*,
-// record_sync_log, dead_letter, reconciliation_report, preflight_report,
-// audit_entry, outbox_event) and secret/hash columns are never read.
+// plain rows (issue 8). Only design tables are read: the audit trail and
+// secret/hash columns never are.
 // Credential locations are metadata only (where a secret lives, not the secret).
-import type { RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db } from "../../db/client.ts";
 
-/** One DB row. Ids are numbers, DATETIME columns Date, BOOLEAN 0/1, JSON parsed. */
+/** One DB row. Ids are numbers, timestamptz columns Date, booleans true/false, jsonb parsed. */
 export type Row = Record<string, unknown>;
 
 /**
@@ -65,7 +63,7 @@ export interface Design {
  */
 export async function loadDesign(projectId: number): Promise<Design> {
   const run = async (sql: string, n = 1) =>
-    (await rawPool.query<RowDataPacket[]>(sql, Array(n).fill(projectId)))[0] as Row[];
+    db.query<Row>(sql, Array(n).fill(projectId));
   // Child rows scoped through their parent's project_id.
   const child = (cols: string, table: string, fk: string, parent: string, order: string) =>
     run(`SELECT ${cols} FROM ${table} l JOIN ${parent} p ON p.id = l.${fk}
@@ -89,7 +87,7 @@ export async function loadDesign(projectId: number): Promise<Design> {
            LEFT JOIN client c ON c.id = p.client_id
            LEFT JOIN app_user u ON u.id = p.locked_by_user_id
           WHERE p.id = ?`),
-    // Client options first, then project options (ENUM order), so a project label wins.
+    // Client options first, then project options ('client' sorts before 'project'), so a project label wins.
     run(`SELECT o.code, o.label FROM person_role_option o JOIN project p ON p.id = ?
           WHERE o.archived_at_UTC IS NULL AND (
                 (o.scope_type = 'client' AND o.client_id = p.client_id) OR
@@ -106,8 +104,8 @@ export async function loadDesign(projectId: number): Promise<Design> {
     own("work_item_type, work_item_id, role, person_id, notes", "raci_assignment", "work_item_type, work_item_id, id"),
 
     own(`id, stable_id, name, role, vendor, product, version, hosting, auth_method, base_url, hostname, ip_address,
-         api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes`, "`system`", "stable_id"),
-    child("l.system_id, l.person_id, l.responsibility, l.notes", "system_person", "system_id", "`system`", "l.system_id, l.responsibility, l.id"),
+         api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes`, `"system"`, "stable_id"),
+    child("l.system_id, l.person_id, l.responsibility, l.notes", "system_person", "system_id", `"system"`, "l.system_id, l.responsibility, l.id"),
     own(`id, system_id, stable_id_dotted, name, purpose, mechanism, operation, path_or_resource, auth_method_override,
          rate_limit_notes, pagination_model, delta_supported, delta_field, idempotency_key_jsonpath, version_jsonpath,
          webhook_secret_env_var, notes`, "endpoint", "system_stable_id, local_seq"),

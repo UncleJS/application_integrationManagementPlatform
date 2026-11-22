@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
 # Uninstall IMP: stop the services and remove everything this repo created or
 # used to build and run the pod — containers (incl. build/infra containers), the
 # pod, the repo's images and their dangling layers/build cache, base images
 # pulled for the repo (unless something else still uses them), repo networks
 # and secrets, and files the scripts wrote under $HOME.
 #
+# Units and containers left behind by older versions of the repo (listed in
+# LEGACY_* in common.sh, e.g. the removed stub services and the old MariaDB
+# container, image and volume) are cleaned up too.
+#
 # Volumes (data) and the installed Quadlet units are KEPT unless asked.
 #
 # Usage: ./scripts/uninstall.sh [--purge] [--remove-quadlets]
 #
 # Options:
-#   --purge            Also remove the named volumes and their data (MariaDB!).
+#   --purge            Also remove the named volumes and their data (the
+#                      PostgreSQL database!), including legacy MariaDB volumes.
 #   --remove-quadlets  Also remove the repo's units from ~/.config/containers/systemd/
 #                      and run systemctl --user daemon-reload.
 #   -h, --help         Show this help.
@@ -41,13 +46,16 @@ NAME_RE="^${PROJECT_NAME}-"
 
 # ── 1. Stop services, clear failed/leftover units ───────────────────────────
 "${IMP_SCRIPTS_DIR}/stop.sh" || warn "stop.sh reported an error; continuing"
-for u in "${STOP_UNITS[@]}" "${VOLUME_UNITS[@]}"; do
+for u in "${LEGACY_UNITS[@]}"; do
+  systemctl --user stop "${u}" >/dev/null 2>&1 || true
+done
+for u in "${STOP_UNITS[@]}" "${LEGACY_UNITS[@]}" "${VOLUME_UNITS[@]}"; do
   systemctl --user reset-failed "${u}" >/dev/null 2>&1 || true
 done
 
 # ── 2. Containers (app, build/intermediate, infra) and the pod ──────────────
 podman pod rm -f --ignore "${POD_NAME}" >/dev/null
-for c in "${PROJECT_CONTAINERS[@]}"; do
+for c in "${PROJECT_CONTAINERS[@]}" "${LEGACY_CONTAINERS[@]}"; do
   podman rm -f --ignore "${c}" >/dev/null
 done
 # Anything else labelled for this repo or named imp-*, including buildah
@@ -76,7 +84,7 @@ podman image prune -f --filter "label=${PROJECT_LABEL}" >/dev/null 2>&1 || true
 log "removed repo images and build layers"
 
 # ── 4. Base / third-party images pulled for the repo ────────────────────────
-for img in "${BASE_IMAGES[@]}"; do
+for img in "${BASE_IMAGES[@]}" "${LEGACY_IMAGES[@]}"; do
   podman image exists "${img}" || continue
   users="$(podman ps -a --external --filter "ancestor=${img}" --format '{{.Names}}' 2>/dev/null | paste -sd, -)"
   if [[ -n "${users}" ]]; then
@@ -123,7 +131,7 @@ if (( purge )); then
     systemctl --user reset-failed "${u}" >/dev/null 2>&1 || true
   done
   mapfile -t vols < <(
-    { printf '%s\n' "${PROJECT_VOLUMES[@]}"
+    { printf '%s\n' "${PROJECT_VOLUMES[@]}" "${LEGACY_VOLUMES[@]}"
       podman volume ls --filter "label=${PROJECT_LABEL}" --format '{{.Name}}' 2>/dev/null
     } | sed '/^$/d' | sort -u
   )
@@ -132,19 +140,25 @@ if (( purge )); then
   done
   log "removed volumes"
 else
-  kept+=("volumes: ${VOL_MARIADB}, ${VOL_WORKSPACE} (use --purge to delete data)")
+  kept+=("volumes: ${VOL_POSTGRES}, ${VOL_WORKSPACE} (use --purge to delete data)")
+  for v in "${LEGACY_VOLUMES[@]}"; do
+    if podman volume exists "${v}" 2>/dev/null; then kept+=("legacy volume ${v} (use --purge to delete data)"); fi
+  done
 fi
 
 # ── 8. Quadlet units (only with --remove-quadlets) ──────────────────────────
 if (( remove_quadlets )); then
   mapfile -t units < <(quadlet_files)
-  for u in "${units[@]}"; do
+  for u in "${units[@]}" "${LEGACY_QUADLET_FILES[@]}"; do
     rm -f "${QUADLET_DST}/${u}"
   done
   systemctl --user daemon-reload
   log "removed Quadlet units and reloaded systemd"
 else
   kept+=("Quadlet units in ${QUADLET_DST} (use --remove-quadlets to delete)")
+  for u in "${LEGACY_QUADLET_FILES[@]}"; do
+    [[ -e "${QUADLET_DST}/${u}" ]] && kept+=("legacy Quadlet unit ${QUADLET_DST}/${u} (use --remove-quadlets to delete)")
+  done
 fi
 
 # ── 9. Leftover check ───────────────────────────────────────────────────────
@@ -152,11 +166,16 @@ leftovers=()
 add_left() { local what="$1"; shift; local x; for x in "$@"; do [[ -n "$x" ]] && leftovers+=("${what}: ${x}"); done; return 0; }
 
 mapfile -t l < <({ podman ps -a --external --filter "name=${NAME_RE}" --format '{{.Names}}'
-                   podman ps -a --external --filter "label=${PROJECT_LABEL}" --format '{{.Names}}'; } 2>/dev/null | sort -u)
+                   podman ps -a --external --filter "label=${PROJECT_LABEL}" --format '{{.Names}}'
+                   for c in "${LEGACY_CONTAINERS[@]}"; do podman container exists "$c" && echo "$c"; done
+                 } 2>/dev/null | sort -u)
 add_left container "${l[@]}"
 mapfile -t l < <(podman pod ls --filter "name=^${POD_NAME}$" --format '{{.Name}}' 2>/dev/null)
 add_left pod "${l[@]}"
 mapfile -t l < <({ for i in "${PROJECT_IMAGES[@]}"; do podman image exists "$i" && echo "$i"; done
+                   for i in "${BASE_IMAGES[@]}" "${LEGACY_IMAGES[@]}"; do
+                     podman image exists "$i" && ! printf '%s\n' "${kept[@]}" | grep -qF "base image $i " && echo "$i"
+                   done
                    podman images -a -q --filter "label=${PROJECT_LABEL}"; } 2>/dev/null | sort -u)
 add_left image "${l[@]}"
 mapfile -t l < <(podman network ls --format '{{.Name}}' 2>/dev/null | grep -E "${NAME_RE}" || true)
@@ -165,12 +184,13 @@ mapfile -t l < <(podman secret ls --format '{{.Name}}' 2>/dev/null | grep -E "${
 add_left secret "${l[@]}"
 if (( purge )); then
   mapfile -t l < <({ podman volume ls --format '{{.Name}}' | grep -E "^(systemd-)?${PROJECT_NAME}-" || true
+                     for v in "${LEGACY_VOLUMES[@]}"; do podman volume exists "$v" && echo "$v"; done
                      podman volume ls --filter "label=${PROJECT_LABEL}" --format '{{.Name}}'; } 2>/dev/null | sort -u)
   add_left volume "${l[@]}"
 fi
 if (( remove_quadlets )); then
   mapfile -t units < <(quadlet_files)
-  for u in "${units[@]}"; do
+  for u in "${units[@]}" "${LEGACY_QUADLET_FILES[@]}"; do
     [[ -e "${QUADLET_DST}/${u}" ]] && add_left "quadlet unit" "${QUADLET_DST}/${u}"
   done
 fi

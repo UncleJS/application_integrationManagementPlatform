@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Links a flow to the mappings it executes and the connections it uses.
-// A flow is "ready" only when it has at least one of each (see
-// src/validate/readiness.ts), so this panel is what makes a UI-built flow
-// runnable. Unlinking archives the link row; re-linking reactivates it.
+// A flow is "complete" only when it has at least one of each (see
+// src/validate/completeness.ts), so this panel is what completes a UI-built
+// flow. Unlinking archives the link row; re-linking reactivates it.
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Select } from "./ui.tsx";
@@ -37,7 +37,7 @@ export const KINDS: Record<"mapping" | "connection", KindConfig> = {
     candidatesUrl: (p) => `/api/v1/projects/${p}/mappings`,
     unlinkUrl: (f, c) => `/api/v1/flows/${f}/mappings/${c}/archive`,
     label: (r) => `${r.stable_id} — ${r.entity ?? ""}`,
-    hint: "Mappings run in this order on every run.",
+    hint: "The documented order in which the mappings apply.",
   },
   connection: {
     title: "Connections",
@@ -48,7 +48,7 @@ export const KINDS: Record<"mapping" | "connection", KindConfig> = {
     candidatesUrl: (p) => `/api/v1/projects/${p}/connections`,
     unlinkUrl: (f, c) => `/api/v1/flows/${f}/connections/${c}/archive`,
     label: (r) => `${r.stable_id} — ${r.name ?? ""}`,
-    hint: "Connections supply credentials and are checked by preflight.",
+    hint: "Connections document the network path and credentials; the completeness check verifies them.",
   },
 };
 
@@ -135,7 +135,7 @@ export function LinkList({ kind, flowId, projectId, onChanged, canWrite }: {
       </div>
       {err && <ErrorBox>{err}</ErrorBox>}
       {links == null ? (err ? null : <Loading />) : links.length === 0 ? (
-        <Empty>No {kind.noun}s linked — the flow is not ready until at least one is linked.</Empty>
+        <Empty>No {kind.noun}s linked — the flow is incomplete until at least one is linked.</Empty>
       ) : (
         <ol className="zebra space-y-1">
           {links.map((l, i) => {

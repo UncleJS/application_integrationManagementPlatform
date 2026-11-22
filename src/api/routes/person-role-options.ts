@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Person role options: extra allowed values for project_person.role, defined
 // on a client (inherited by its projects) or on a single project. Built-in
 // roles live in code and can't be hidden; options can only be added,
@@ -8,8 +8,7 @@
 //   project scope -> read: project viewer; write: integration_manager, and
 //                    the project must be writable (not archived or locked)
 import { Elysia, t } from "elysia";
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db, type Queryable, type Row } from "../../db/client.ts";
 import type { Actor } from "../../repo/context.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { assertProjectWritable } from "../../repo/scope.ts";
@@ -20,7 +19,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../../shared/erro
 import { authPlugin, requireClientAdmin, requireClientRead, requireProjectManage, requireProjectRead } from "../auth.ts";
 import { numericParams, pageClause, paginationQuery, parsePagination } from "../pagination.ts";
 
-type Q = Pick<PoolConnection, "query">;
+type Q = Queryable;
 type ScopeType = "client" | "project";
 
 const ENTITY = "person_role_option";
@@ -43,7 +42,7 @@ const CLIENT: ScopeDef = {
   read: requireClientRead,
   write: requireClientAdmin,
   assertWritable: async (conn, clientId) => {
-    const [rows] = await conn.query<RowDataPacket[]>("SELECT archived_at_UTC FROM client WHERE id = ?", [clientId]);
+    const rows = await conn.query("SELECT archived_at_UTC FROM client WHERE id = ?", [clientId]);
     if (!rows[0]) throw new NotFoundError(`client #${clientId} not found`);
     if (rows[0].archived_at_UTC != null) throw new ConflictError("client is archived");
   },
@@ -60,8 +59,8 @@ const PROJECT: ScopeDef = {
     (await activeClientOptions(conn, projectId)).some((r) => String(r.code) === code),
 };
 
-async function loadOption(conn: Q, s: ScopeDef, parentId: number, id: number): Promise<RowDataPacket | undefined> {
-  const [rows] = await conn.query<RowDataPacket[]>(
+async function loadOption(conn: Q, s: ScopeDef, parentId: number, id: number): Promise<Row | undefined> {
+  const rows = await conn.query(
     `SELECT ${COLS} FROM person_role_option WHERE id = ? AND scope_type = ? AND ${s.col} = ?`,
     [id, s.type, parentId],
   );
@@ -107,9 +106,9 @@ function scopeRoutes(s: ScopeDef) {
             throw new ConflictError("role_code_inherited", { field: "code", code });
           }
         }
-        await conn.query<ResultSetHeader>(
-          `UPDATE person_role_option SET archived_at_UTC = ${archive ? "UTC_TIMESTAMP(6)" : "NULL"},
-                  updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+        await conn.exec(
+          `UPDATE person_role_option SET archived_at_UTC = ${archive ? "now()" : "NULL"},
+                  updated_at_UTC = now() WHERE id = ?`,
           [id],
         );
         return (await loadOption(conn, s, parentId, id))!;
@@ -125,7 +124,7 @@ function scopeRoutes(s: ScopeDef) {
       };
       const parentId = params[parent]!;
       await s.read(actor, parentId);
-      const [rows] = await rawPool.query<RowDataPacket[]>(
+      const rows = await db.query(
         `SELECT ${COLS} FROM person_role_option WHERE scope_type = ? AND ${s.col} = ?
           ORDER BY archived_at_UTC IS NOT NULL, sort_order, label, id${pageClause(parsePagination(query))}`,
         [s.type, parentId],
@@ -157,12 +156,12 @@ function scopeRoutes(s: ScopeDef) {
           if (await s.inheritedCode(conn, parentId, code)) {
             throw new ValidationError("role_code_inherited", { field: "code", code, source: "client" });
           }
-          const [res] = await conn.query<ResultSetHeader>(
+          const newId = await conn.insertReturningId(
             `INSERT INTO person_role_option (scope_type, ${s.col}, code, label, sort_order, created_at_UTC, updated_at_UTC)
-             VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+             VALUES (?, ?, ?, ?, ?, now(), now())`,
             [s.type, parentId, code, label, body.sortOrder ?? 0],
           );
-          return (await loadOption(conn, s, parentId, res.insertId))!;
+          return (await loadOption(conn, s, parentId, newId))!;
         },
       });
     }, {
@@ -193,8 +192,8 @@ function scopeRoutes(s: ScopeDef) {
           if (!(await loadOption(conn, s, parentId, id))) throw new NotFoundError(`${ENTITY} #${id} not found`);
           await s.assertWritable(conn, parentId);
           if (set.length > 0) {
-            await conn.query<ResultSetHeader>(
-              `UPDATE person_role_option SET ${set.join(", ")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+            await conn.exec(
+              `UPDATE person_role_option SET ${set.join(", ")}, updated_at_UTC = now() WHERE id = ?`,
               [...args, id],
             );
           }
@@ -223,7 +222,7 @@ export const personRoleOptionRoutes = new Elysia({ name: "person-role-options" }
   // /:optionId route, so "effective" never collides with an id.
   .get("/projects/:projectId/person-role-options/effective", async ({ params, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    return effectivePersonRoles(rawPool, params.projectId);
+    return effectivePersonRoles(db, params.projectId);
   }, {
     params: numericParams("projectId"),
     detail: { tags: ["people"], summary: "Allowed project_person roles: built-ins, then client options, then project options" },

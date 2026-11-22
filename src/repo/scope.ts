@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
-import type { Connection, Pool, RowDataPacket } from "mysql2/promise";
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
+import type { Queryable as Db } from "../db/client.ts";
 import { ConflictError, NotFoundError, ValidationError } from "../shared/errors.ts";
 
 // Project scoping. Every project-scoped row resolves to exactly one owning
@@ -8,7 +8,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../shared/errors.
 // (a) authorize by-id routes and (b) make sure FK inputs never point into a
 // different project (IDOR).
 
-type Queryable = Pick<Connection, "query"> | Pick<Pool, "query">;
+type Queryable = Pick<Db, "query">;
 
 interface ScopeDef {
   // SQL selecting `project_id` and `archived_at_UTC` (NULL when the table has none) for `?` = row id.
@@ -17,13 +17,13 @@ interface ScopeDef {
 
 function direct(table: string, archived = true): ScopeDef {
   return {
-    sql: `SELECT t.project_id AS project_id, ${archived ? "t.archived_at_UTC" : "NULL"} AS archived_at_UTC FROM \`${table}\` t WHERE t.id = ?`,
+    sql: `SELECT t.project_id AS project_id, ${archived ? "t.archived_at_UTC" : "NULL"} AS archived_at_UTC FROM "${table}" t WHERE t.id = ?`,
   };
 }
 function via(table: string, fk: string, parent: string, archived = true): ScopeDef {
   return {
     sql: `SELECT p.project_id AS project_id, ${archived ? "t.archived_at_UTC" : "NULL"} AS archived_at_UTC
-            FROM \`${table}\` t JOIN \`${parent}\` p ON p.id = t.\`${fk}\` WHERE t.id = ?`,
+            FROM "${table}" t JOIN "${parent}" p ON p.id = t."${fk}" WHERE t.id = ?`,
   };
 }
 
@@ -50,12 +50,6 @@ export const PROJECT_SCOPE = {
   assumption: direct("assumption"),
   risk: direct("risk"),
   glossary_term: direct("glossary_term"),
-  job_queue: direct("job_queue", false),
-  flow_run: direct("flow_run", false),
-  record_sync_log: direct("record_sync_log", false),
-  dead_letter: direct("dead_letter"),
-  reconciliation_report: direct("reconciliation_report", false),
-  preflight_report: direct("preflight_report", false),
   project_member: direct("project_member"),
   project_person_member: direct("project_person_member"),
   system_person: via("system_person", "system_id", "system"),
@@ -71,7 +65,7 @@ export const PROJECT_SCOPE = {
 
 export type ScopedTable = keyof typeof PROJECT_SCOPE;
 
-interface ScopeRow extends RowDataPacket {
+interface ScopeRow {
   project_id: number;
   archived_at_UTC: Date | null;
 }
@@ -83,7 +77,7 @@ export async function lookupScope(
 ): Promise<{ projectId: number; archived: boolean } | null> {
   const def = PROJECT_SCOPE[table];
   if (!def) throw new Error(`no project scope for table ${table}`);
-  const [rows] = await (q as Pool).query<ScopeRow[]>(def.sql, [id]);
+  const rows = await q.query<ScopeRow>(def.sql, [id]);
   const r = rows[0];
   // A central person (scope global/client) has no owning project: it is
   // reported as missing here, so by-id authorization (authorizeRow) gives 404
@@ -108,7 +102,7 @@ export interface PersonOnProject {
 export async function personOnProject(
   q: Queryable, projectId: number, personId: number, opts: { forUpdate?: boolean } = {},
 ): Promise<PersonOnProject | null> {
-  const [rows] = await (q as Pool).query<RowDataPacket[]>(
+  const rows = await q.query(
     `SELECT p.scope_type, p.project_id, p.archived_at_UTC,
             (SELECT m.id FROM project_person_member m
               WHERE m.project_id = ? AND m.person_id = p.id AND m.archived_at_UTC IS NULL
@@ -126,7 +120,7 @@ export async function personOnProject(
     return Number(r.project_id) === projectId ? { relation: "own", scopeType, archived, membershipId: null } : null;
   }
   if (r.membership_id != null) return { relation: "member", scopeType, archived, membershipId: Number(r.membership_id) };
-  if (Number(r.ever_member) === 1) return { relation: "former", scopeType, archived, membershipId: null };
+  if (Boolean(r.ever_member)) return { relation: "former", scopeType, archived, membershipId: null };
   return null;
 }
 
@@ -184,11 +178,11 @@ export function lockedMessage(state: Exclude<ProjectLockState, null>): string {
 
 // Writes into an archived project (or under an archived parent such as a
 // system) are rejected with 409. So are design edits in a locked or approved
-// project, unless `allowLocked` (runs, reprocessing, access management).
+// project, unless `allowLocked` (access management, e.g. project roles).
 export async function assertProjectWritable(
   conn: Queryable, projectId: number, opts: { allowLocked?: boolean } = {},
 ): Promise<void> {
-  const [rows] = await (conn as Pool).query<RowDataPacket[]>(
+  const rows = await conn.query(
     "SELECT archived_at_UTC, status, lock_level FROM project WHERE id = ?",
     [projectId],
   );

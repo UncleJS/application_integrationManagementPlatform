@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // People attached to a system, each with a role (Manager, SME, Backup SME).
 // A system can have any number of each, and one person can hold several roles.
 // Removing a person archives the link; adding them again creates a new link.

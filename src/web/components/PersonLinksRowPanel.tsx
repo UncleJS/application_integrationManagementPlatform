@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Summary lines under a People row: everything the person is linked to
 // (project roles, systems, connections, RACI). Each named item opens its
 // record. Project roles are managed here ("Manage roles"); the other links

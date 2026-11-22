@@ -1,0 +1,32 @@
+[Unit]
+Description=IMP PostgreSQL
+After=imp-pod-pod.service
+Requires=imp-pod-pod.service
+
+[Container]
+# Official PostgreSQL 18 plus the IMP first-init script (db/Containerfile),
+# built by ./scripts/build.sh.
+Image=localhost/imp-postgres:latest
+ContainerName=imp-postgres
+Pod=imp-pod.pod
+Label=io.imp.project=imp
+# PostgreSQL 18 images keep PGDATA under /var/lib/postgresql/18/docker; the
+# volume is mounted at the parent so major upgrades can use pg_upgrade --link.
+Volume=imp-postgres-data.volume:/var/lib/postgresql:Z
+# Own env file: POSTGRES_PASSWORD (superuser) and the IMP_DB_* app role only.
+# The app secrets in .env are never passed to this container.
+EnvironmentFile=@REPO_DIR@/.env.postgres
+# Server-wide UTC; the app role and every app connection use UTC too.
+Exec=-c timezone=UTC -c log_timezone=UTC
+# Port 5432 is never published; pod members connect over 127.0.0.1:5432.
+HealthCmd=pg_isready -U postgres -h 127.0.0.1
+HealthInterval=10s
+HealthRetries=10
+HealthStartPeriod=30s
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target

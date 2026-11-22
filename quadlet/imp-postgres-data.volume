@@ -1,0 +1,3 @@
+[Volume]
+VolumeName=imp-postgres-data
+Label=io.imp.project=imp

@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // New record of a project entity on its own page at `<path>/new`. Create opens
 // the new record's page; Cancel returns to the list it came from.
 import React from "react";

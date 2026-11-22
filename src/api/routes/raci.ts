@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { ValidationError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { ensureSingleAccountable } from "../../repo/raci.ts";
@@ -50,7 +49,7 @@ export const raciRoutes = new Elysia({ name: "raci" })
     if (query.workItemType) { sql += " AND ra.work_item_type = ?"; args.push(query.workItemType); }
     if (query.workItemId != null) { sql += " AND ra.work_item_id = ?"; args.push(query.workItemId); }
     sql += ` ORDER BY ra.created_at_UTC DESC, ra.id DESC${pageClause(parsePagination(query))}`;
-    const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
+    const rows = await db.query(sql, args);
     return rows;
   }, {
     params: projectIdParams,
@@ -77,12 +76,12 @@ export const raciRoutes = new Elysia({ name: "raci" })
         await assertSameProject(conn, itemTable, b.workItemId, projectId, { field: "workItemId" });
         await assertSameProject(conn, "person", b.personId, projectId, { field: "personId" });
         await ensureSingleAccountable(conn, b.workItemType, b.workItemId, b.role);
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO raci_assignment (project_id, work_item_type, work_item_id, role, person_id, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, now(), now())`,
           [projectId, b.workItemType, b.workItemId, b.role, b.personId, b.notes ?? null],
         );
-        return (await loadRow(conn, "raci_assignment", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "raci_assignment", newId)) as Row;
       },
     });
   }, { params: projectIdParams, body: raciBody, detail: { tags: ["raci"], summary: "Assign RACI (Accountable enforced unique by DB)" } })

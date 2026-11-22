@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Platform admin: login users. Create (with a temporary password shown once),
 // change global role, reset password, deactivate / restore, and see every
 // grant a user holds with where it comes from.

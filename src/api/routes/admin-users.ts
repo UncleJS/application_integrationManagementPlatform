@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, t } from "elysia";
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db, type Queryable, type Row } from "../../db/client.ts";
 import {
   MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, generateTempPassword, hashPassword,
 } from "../../auth/passwords.ts";
@@ -20,14 +19,14 @@ import { literalUnion, numericParams, pageClause, parsePagination } from "../pag
 const USER_COLS = `u.id, u.email, u.display_name, u.role, u.must_change_password, u.password_changed_at_UTC,
                    u.last_login_at_UTC, u.archived_at_UTC, u.created_at_UTC, u.updated_at_UTC`;
 
-type Q = Pick<PoolConnection, "query">;
+type Q = Pick<Queryable, "query">;
 
-async function loadUser(conn: Q, id: number): Promise<RowDataPacket | undefined> {
-  const [rows] = await conn.query<RowDataPacket[]>(`SELECT ${USER_COLS} FROM app_user u WHERE u.id = ?`, [id]);
+async function loadUser(conn: Q, id: number): Promise<Row | undefined> {
+  const rows = await conn.query(`SELECT ${USER_COLS} FROM app_user u WHERE u.id = ?`, [id]);
   return rows[0];
 }
 
-async function mustLoadUser(conn: Q, id: number): Promise<RowDataPacket> {
+async function mustLoadUser(conn: Q, id: number): Promise<Row> {
   const u = await loadUser(conn, id);
   if (!u) throw new NotFoundError(`user #${id} not found`);
   return u;
@@ -36,7 +35,7 @@ async function mustLoadUser(conn: Q, id: number): Promise<RowDataPacket> {
 // The last active admin can't be demoted or archived. Locks the admin rows so
 // two concurrent demotions can't both pass.
 async function assertNotLastAdmin(conn: Q, userId: number): Promise<void> {
-  const [rows] = await conn.query<RowDataPacket[]>(
+  const rows = await conn.query(
     "SELECT id FROM app_user WHERE role = 'admin' AND archived_at_UTC IS NULL FOR UPDATE",
   );
   if (rows.length <= 1 && rows.some((r) => Number(r.id) === userId)) {
@@ -57,11 +56,11 @@ export const adminUserRoutes = new Elysia({ name: "admin-users" })
     const args: unknown[] = [];
     if (query.includeArchived !== "true") where.push("u.archived_at_UTC IS NULL");
     if (query.q) {
-      where.push("(u.email LIKE ? OR u.display_name LIKE ?)");
+      where.push("(u.email ILIKE ? OR u.display_name ILIKE ?)");
       const like = `%${query.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
       args.push(like, like);
     }
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT ${USER_COLS} FROM app_user u${where.length ? ` WHERE ${where.join(" AND ")}` : ""}
         ORDER BY u.email ASC, u.id DESC${pageClause(parsePagination(query))}`,
       args,
@@ -83,12 +82,12 @@ export const adminUserRoutes = new Elysia({ name: "admin-users" })
     const user = await withAudit({
       actor, entityType: "app_user", action: "create", table: "app_user", requestId,
       run: async (conn) => {
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO app_user (email, display_name, password_hash, role, must_change_password, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, true, now(), now())`,
           [normEmail(body.email), body.displayName.trim(), hash, body.role],
         );
-        return mustLoadUser(conn, res.insertId);
+        return mustLoadUser(conn, newId);
       },
     });
     // The temporary password is returned once and never stored in clear.
@@ -104,7 +103,7 @@ export const adminUserRoutes = new Elysia({ name: "admin-users" })
   })
   .get("/admin/users/:userId", async ({ params, actor }) => {
     requireAdmin(actor);
-    return mustLoadUser(rawPool, params.userId);
+    return mustLoadUser(db, params.userId);
   }, { params: userParams, detail: { tags: ["admin"], summary: "Get a user (admin)" } })
   .patch("/admin/users/:userId", async ({ params, body, actor, requestId }) => {
     requireAdmin(actor);
@@ -123,7 +122,7 @@ export const adminUserRoutes = new Elysia({ name: "admin-users" })
         if (body.displayName !== undefined) { set.push("display_name = ?"); args.push(body.displayName.trim()); }
         if (body.role !== undefined) { set.push("role = ?"); args.push(body.role); }
         if (set.length) {
-          await conn.query(`UPDATE app_user SET ${set.join(", ")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`, [...args, id]);
+          await conn.exec(`UPDATE app_user SET ${set.join(", ")}, updated_at_UTC = now() WHERE id = ?`, [...args, id]);
         }
         return mustLoadUser(conn, id);
       },
@@ -147,8 +146,8 @@ export const adminUserRoutes = new Elysia({ name: "admin-users" })
       run: async (conn) => {
         const cur = await mustLoadUser(conn, id);
         if (cur.archived_at_UTC != null) throw new ConflictError(`user #${id} is archived`);
-        await conn.query(
-          `UPDATE app_user SET password_hash = ?, must_change_password = 1, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+        await conn.exec(
+          `UPDATE app_user SET password_hash = ?, must_change_password = true, updated_at_UTC = now() WHERE id = ?`,
           [hash, id],
         );
         await revokeUserSessions(conn, id);
@@ -170,8 +169,8 @@ export const adminUserRoutes = new Elysia({ name: "admin-users" })
         if (cur.archived_at_UTC != null) throw new ConflictError(`user #${id} is already archived`);
         if (actor.kind === "user" && actor.userId === id) throw new ConflictError("you cannot archive yourself");
         if (cur.role === "admin") await assertNotLastAdmin(conn, id);
-        await conn.query(
-          "UPDATE app_user SET archived_at_UTC = UTC_TIMESTAMP(6), updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [id],
+        await conn.exec(
+          "UPDATE app_user SET archived_at_UTC = now(), updated_at_UTC = now() WHERE id = ?", [id],
         );
         await revokeUserSessions(conn, id);
         return mustLoadUser(conn, id);
@@ -187,13 +186,13 @@ export const adminUserRoutes = new Elysia({ name: "admin-users" })
         const cur = await mustLoadUser(conn, id);
         if (cur.archived_at_UTC == null) throw new ConflictError(`user #${id} is not archived`);
         // Another active user with the same email trips uk_app_user_email_active -> 409.
-        await conn.query("UPDATE app_user SET archived_at_UTC = NULL, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [id]);
+        await conn.exec("UPDATE app_user SET archived_at_UTC = NULL, updated_at_UTC = now() WHERE id = ?", [id]);
         return mustLoadUser(conn, id);
       },
     });
   }, { params: userParams, detail: { tags: ["admin"], summary: "Restore an archived user (admin)" } })
   .get("/admin/users/:userId/access", async ({ params, actor }) => {
     requireAdmin(actor);
-    await mustLoadUser(rawPool, params.userId);
+    await mustLoadUser(db, params.userId);
     return userAccessSummary(params.userId);
   }, { params: userParams, detail: { tags: ["admin"], summary: "Every grant that applies to a user, with its source (admin)" } });

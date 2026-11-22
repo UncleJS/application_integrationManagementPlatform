@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Change your own password. Also the forced step after logging in with a
 // temporary password: until it is done the API refuses everything else.
 import React, { useEffect, useId, useState } from "react";

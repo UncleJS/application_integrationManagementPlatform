@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
 # Seed the sample "ACME Sync" project through the public REST API (inside imp-dev).
 #
 # Usage: ./scripts/seed.sh [--backfill]
 #
 #   --backfill   Create nothing; fill demo hostnames/IPs into ACME Sync projects
-#                seeded before migration 0007 (only empty or old-seed values).
+#                seeded by older IMP versions (only empty or old-seed values).
 #
 # Options:
 #   -h, --help   Show this help.

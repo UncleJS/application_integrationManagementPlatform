@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Clients ("Client / System"): the groups that projects belong to. Everyone
 // sees the clients they have a role in (admins see all); admins create,
 // archive and restore them.

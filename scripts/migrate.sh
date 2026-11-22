@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
 # Apply pending DB migrations (scripts/migrate.ts) inside imp-dev.
 # Migrations also run automatically each time imp-dev starts.
 #

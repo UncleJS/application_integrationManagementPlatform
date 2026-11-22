@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Fields of a person (contact). Shared by the project People tab
 // (entitySchemas.ts) and the central directories (global and per client).
 import type { FieldDef } from "./components/EntityForm.tsx";

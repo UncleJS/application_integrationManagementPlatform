@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
 # Stop the IMP services and pod via systemctl --user.
 # Containers are removed by systemd on stop; images and volumes are kept.
 #

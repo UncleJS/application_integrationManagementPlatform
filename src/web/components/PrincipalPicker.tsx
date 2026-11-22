@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Search-and-pick a login user or a group from the lightweight directory
 // endpoints (/directory/users, /directory/groups). The search runs as you
 // type (debounced) and the matches show as a list right under the box;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
 # Regenerate bun.lock without touching the host toolchain: copies package.json,
 # bunfig.toml and the current bun.lock into a throwaway container made from the
 # imp-dev image, runs `bun install` there, and copies the resulting bun.lock

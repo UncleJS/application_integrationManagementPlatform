@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
-import type { Connection, Pool, RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../db/client.ts";
-import { PDF_EXPORT_ROLES } from "../shared/enums.ts";
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
+import { db, type Queryable as Db, type Row } from "../db/client.ts";
+import { EXPORT_ROLES } from "../shared/enums.ts";
 import type { Actor } from "./context.ts";
 
 // Shared role-based access SQL. src/api/auth.ts, /auth/me and the admin
@@ -15,7 +14,7 @@ import type { Actor } from "./context.ts";
 // and at the project's client scope (client_admin counts as
 // integration_manager). Grants at the scope of an archived client are ignored.
 
-type Queryable = Pick<Connection, "query"> | Pick<Pool, "query">;
+type Queryable = Pick<Db, "query">;
 
 export type EffectiveProjectRole = "integration_manager" | "editor" | "viewer";
 export type EffectiveClientRole = "client_admin" | "editor" | "viewer";
@@ -89,17 +88,17 @@ export function effectiveClientRoleSql(userId: number): { sql: string; params: u
   };
 }
 
-export async function effectiveProjectRank(userId: number, projectId: number, q: Queryable = rawPool): Promise<number> {
+export async function effectiveProjectRank(userId: number, projectId: number, q: Queryable = db): Promise<number> {
   const e = effectiveProjectRoleSql(userId);
-  const [rows] = await (q as Pool).query<RowDataPacket[]>(
+  const rows = await q.query(
     `SELECT e.rnk FROM (${e.sql}) e WHERE e.project_id = ?`, [...e.params, projectId],
   );
   return Number(rows[0]?.rnk ?? 0);
 }
 
-export async function effectiveClientRank(userId: number, clientId: number, q: Queryable = rawPool): Promise<number> {
+export async function effectiveClientRank(userId: number, clientId: number, q: Queryable = db): Promise<number> {
   const e = effectiveClientRoleSql(userId);
-  const [rows] = await (q as Pool).query<RowDataPacket[]>(
+  const rows = await q.query(
     `SELECT e.rnk FROM (${e.sql}) e WHERE e.client_id = ?`, [...e.params, clientId],
   );
   return Number(rows[0]?.rnk ?? 0);
@@ -110,19 +109,19 @@ export async function effectiveClientRank(userId: number, clientId: number, q: Q
 export async function managesAnything(userId: number): Promise<boolean> {
   const e = effectiveProjectRoleSql(userId);
   const c = effectiveClientRoleSql(userId);
-  const [rows] = await rawPool.query<RowDataPacket[]>(
+  const rows = await db.query(
     `SELECT (EXISTS (SELECT 1 FROM (${e.sql}) e WHERE e.rnk >= 3)
           OR EXISTS (SELECT 1 FROM (${c.sql}) c WHERE c.rnk >= 3)) AS ok`,
     [...e.params, ...c.params],
   );
-  return Number(rows[0]?.ok ?? 0) === 1;
+  return Boolean(rows[0]?.ok);
 }
 
 // Every active grant that applies to a user, with where it comes from
 // (direct, or through a group). Used by GET /admin/users/:id/access.
-export async function userAccessSummary(userId: number): Promise<RowDataPacket[]> {
+export async function userAccessSummary(userId: number): Promise<Row[]> {
   const g = userGrantsSql(userId);
-  const [rows] = await rawPool.query<RowDataPacket[]>(
+  const rows = await db.query(
     `SELECT g.id AS assignment_id,
             CASE g.principal_type WHEN 'group' THEN 'group' ELSE 'direct' END AS source,
             g.group_id, ug.name AS group_name, g.scope_type,
@@ -138,13 +137,13 @@ export async function userAccessSummary(userId: number): Promise<RowDataPacket[]
   return rows;
 }
 
-// PDF export (issue 9): true when user `?` is linked (person.user_id) to an
-// active, non-redacted person that holds one of PDF_EXPORT_ROLES on the
+// Design export (PDF/JSON/YAML, issue 9): true when user `?` is linked (person.user_id) to an
+// active, non-redacted person that holds one of EXPORT_ROLES on the
 // project in an active project_person row. The person is the project's own
 // row, or a central person with an active membership on the project.
 // `projectCol` is the SQL expression for the project id (a column or `?`).
-export function canExportPdfSql(userId: number, projectCol: string): { sql: string; params: unknown[] } {
-  const roles = PDF_EXPORT_ROLES.map(() => "?").join(", ");
+export function canExportSql(userId: number, projectCol: string): { sql: string; params: unknown[] } {
+  const roles = EXPORT_ROLES.map(() => "?").join(", ");
   return {
     sql: `EXISTS (SELECT 1 FROM project_person pp JOIN person pe ON pe.id = pp.person_id
                    WHERE pp.project_id = ${projectCol} AND pp.archived_at_UTC IS NULL AND pp.role IN (${roles})
@@ -152,13 +151,13 @@ export function canExportPdfSql(userId: number, projectCol: string): { sql: stri
                      AND ((pe.scope_type = 'project' AND pe.project_id = pp.project_id)
                        OR (pe.scope_type <> 'project' AND EXISTS (SELECT 1 FROM project_person_member m
                              WHERE m.project_id = pp.project_id AND m.person_id = pe.id AND m.archived_at_UTC IS NULL))))`,
-    params: [...PDF_EXPORT_ROLES, userId],
+    params: [...EXPORT_ROLES, userId],
   };
 }
 
-export async function canExportPdf(actor: Actor, projectId: number, q: Queryable = rawPool): Promise<boolean> {
+export async function canExport(actor: Actor, projectId: number, q: Queryable = db): Promise<boolean> {
   if (actor.kind === "system" || actor.role === "admin") return true;
-  const e = canExportPdfSql(actor.userId, "?");
-  const [rows] = await (q as Pool).query<RowDataPacket[]>(`SELECT ${e.sql} AS ok`, [projectId, ...e.params]);
-  return Number(rows[0]?.ok ?? 0) === 1;
+  const e = canExportSql(actor.userId, "?");
+  const rows = await q.query(`SELECT ${e.sql} AS ok`, [projectId, ...e.params]);
+  return Boolean(rows[0]?.ok);
 }

@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Platform admin area: users, groups, the global people directory and settings. Only platform admins get in.
 import React from "react";
 import { NavLink, Outlet } from "react-router-dom";

@@ -1,12 +1,12 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Allowed values for project_person.role in one project: the built-in roles
 // (code), then the active options of the project's client, then the active
 // options of the project itself. A code appears once (the first layer wins).
-import type { Connection, Pool, RowDataPacket } from "mysql2/promise";
+import type { Queryable as Db, Row } from "../db/client.ts";
 import { PROJECT_PERSON_ROLE, PROJECT_PERSON_ROLE_LABEL } from "../shared/enums.ts";
 
-type Queryable = Pick<Connection, "query"> | Pick<Pool, "query">;
+type Queryable = Pick<Db, "query">;
 
 export type PersonRoleSource = "builtin" | "client" | "project";
 export interface EffectivePersonRole { code: string; label: string; source: PersonRoleSource }
@@ -18,8 +18,8 @@ export function isBuiltinPersonRole(code: string): boolean {
 }
 
 // Active options of a project's client (none when the project has no client).
-export async function activeClientOptions(conn: Queryable, projectId: number): Promise<RowDataPacket[]> {
-  const [rows] = await (conn as Pool).query<RowDataPacket[]>(
+export async function activeClientOptions(conn: Queryable, projectId: number): Promise<Row[]> {
+  const rows = await conn.query(
     `SELECT o.code, o.label FROM person_role_option o JOIN project p ON p.client_id = o.client_id
       WHERE p.id = ? AND o.scope_type = 'client' AND o.archived_at_UTC IS NULL
       ORDER BY o.sort_order, o.label, o.id`,
@@ -33,13 +33,13 @@ export async function effectivePersonRoles(conn: Queryable, projectId: number): 
     code, label: PROJECT_PERSON_ROLE_LABEL[code], source: "builtin" as const,
   }));
   const seen = new Set<string>(PROJECT_PERSON_ROLE);
-  const [projectRows] = await (conn as Pool).query<RowDataPacket[]>(
+  const projectRows = await conn.query(
     `SELECT code, label FROM person_role_option
       WHERE scope_type = 'project' AND project_id = ? AND archived_at_UTC IS NULL
       ORDER BY sort_order, label, id`,
     [projectId],
   );
-  const layers: [PersonRoleSource, RowDataPacket[]][] = [
+  const layers: [PersonRoleSource, Row[]][] = [
     ["client", await activeClientOptions(conn, projectId)],
     ["project", projectRows],
   ];
@@ -56,9 +56,9 @@ export async function effectivePersonRoles(conn: Queryable, projectId: number): 
 
 export async function isAllowedPersonRole(conn: Queryable, projectId: number, code: string): Promise<boolean> {
   if (isBuiltinPersonRole(code)) return true;
-  const [rows] = await (conn as Pool).query<RowDataPacket[]>(
+  const rows = await conn.query(
     `SELECT 1 FROM person_role_option o
-      WHERE o.code = ? AND o.archived_at_UTC IS NULL
+      WHERE lower(o.code) = lower(?) AND o.archived_at_UTC IS NULL
         AND ((o.scope_type = 'project' AND o.project_id = ?)
           OR (o.scope_type = 'client' AND o.client_id = (SELECT p.client_id FROM project p WHERE p.id = ?)))
       LIMIT 1`,

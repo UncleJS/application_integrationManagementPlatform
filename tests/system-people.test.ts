@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // People on a system with roles (manager, sme, backup_sme), exercised the way
 // the Systems "Manage people" panel (src/web/components/SystemPeoplePanel.tsx)
 // does: add several per role, change a role, remove (archive), re-add.

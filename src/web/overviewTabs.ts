@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Entity lists shown as tabs on the project Overview page instead of as
 // top-level project tabs. Their record pages stay at `<path>/new` and
 // `<path>/:id`; the old list URL `<path>` redirects to the Overview tab.

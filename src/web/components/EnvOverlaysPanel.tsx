@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Per-environment overrides (overlays) of an endpoint or a connection: one
 // line per project environment, showing the values that differ in that
 // environment or "inherits default". Saving upserts the environment's overlay

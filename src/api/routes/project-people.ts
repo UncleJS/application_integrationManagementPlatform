@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // /projects/:projectId/people — the people a project uses: its own
 // project-scoped rows plus central people (global / client contacts) that
 // have an active membership. Own rows are created and edited here; central
@@ -7,8 +7,7 @@
 // (/people, /clients/:clientId/people). Membership, search and promotion live
 // in people-directory.ts.
 import { Elysia, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import type { Actor } from "../../repo/context.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { assertProjectWritable } from "../../repo/scope.ts";
@@ -38,7 +37,7 @@ const ENTITY = "person";
 
 // Loads a person for a write through the project route: 404 when it isn't
 // on the project, 409 central_person when it is a central contact.
-async function ownForWrite(conn: Parameters<typeof loadPersonOnProject>[0], projectId: number, id: number): Promise<RowDataPacket> {
+async function ownForWrite(conn: Parameters<typeof loadPersonOnProject>[0], projectId: number, id: number): Promise<Row> {
   const cur = await loadPersonOnProject(conn, projectId, id);
   if (!cur) throw new NotFoundError(`person #${id} not found`);
   if (cur.scope_type !== "project") throw centralPersonError(id, String(cur.scope_type));
@@ -57,8 +56,8 @@ const setArchived = (archive: boolean) => async (ctx: unknown) => {
       if (archive && cur.archived_at_UTC != null) throw new ConflictError(`person #${id} is already archived`);
       if (!archive && cur.archived_at_UTC == null) throw new ConflictError(`person #${id} is not archived`);
       await assertProjectWritable(conn, projectId);
-      await conn.query<ResultSetHeader>(
-        `UPDATE person SET archived_at_UTC = ${archive ? "UTC_TIMESTAMP(6)" : "NULL"}, updated_at_UTC = UTC_TIMESTAMP(6)
+      await conn.exec(
+        `UPDATE person SET archived_at_UTC = ${archive ? "now()" : "NULL"}, updated_at_UTC = now()
           WHERE id = ? AND scope_type = 'project' AND project_id = ?`,
         [id, projectId],
       );
@@ -74,7 +73,7 @@ export const projectPeopleRoutes = new Elysia({ name: "project-people" })
     const query = (ctx as unknown as { query: { limit?: string; offset?: string } }).query;
     await requireProjectRead(actor, params.projectId!);
     const s = projectPeopleListSql(params.projectId!);
-    const [rows] = await rawPool.query<RowDataPacket[]>(`${s.sql}${pageClause(parsePagination(query))}`, s.params);
+    const rows = await db.query(`${s.sql}${pageClause(parsePagination(query))}`, s.params);
     return rows;
   }, {
     params: listParams, query: paginationQuery,
@@ -83,7 +82,7 @@ export const projectPeopleRoutes = new Elysia({ name: "project-people" })
   .get("/projects/:projectId/people/:id", async (ctx) => {
     const { params, actor } = ctx as unknown as Ctx;
     await requireProjectRead(actor, params.projectId!);
-    const r = await loadPersonOnProject(rawPool, params.projectId!, params.id!);
+    const r = await loadPersonOnProject(db, params.projectId!, params.id!);
     if (!r) throw new NotFoundError(`person #${params.id} not found`);
     return r;
   }, { params: itemParams, detail: { tags, summary: "Get one person (own row, or a central person that is or was a member)" } })
@@ -97,12 +96,12 @@ export const projectPeopleRoutes = new Elysia({ name: "project-people" })
         await assertProjectWritable(conn, projectId);
         const row: Record<string, unknown> = { ...pickCols(body, PEOPLE_COLS), scope_type: "project", project_id: projectId };
         const cols = Object.keys(row);
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO person (${cols.map(safeCol).join(",")}, created_at_UTC, updated_at_UTC)
-           VALUES (${cols.map(() => "?").join(",")}, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (${cols.map(() => "?").join(",")}, now(), now())`,
           cols.map((c) => row[c]),
         );
-        return (await loadPersonOnProject(conn, projectId, res.insertId))!;
+        return (await loadPersonOnProject(conn, projectId, newId))!;
       },
     });
   }, { params: listParams, body: peopleBody, detail: { tags, summary: "Create a project-scoped person" } })
@@ -120,8 +119,8 @@ export const projectPeopleRoutes = new Elysia({ name: "project-people" })
         await assertProjectWritable(conn, projectId);
         const cols = Object.keys(set);
         if (cols.length > 0) {
-          await conn.query<ResultSetHeader>(
-            `UPDATE person SET ${cols.map((c) => `${safeCol(c)} = ?`).join(",")}, updated_at_UTC = UTC_TIMESTAMP(6)
+          await conn.exec(
+            `UPDATE person SET ${cols.map((c) => `${safeCol(c)} = ?`).join(",")}, updated_at_UTC = now()
               WHERE id = ? AND scope_type = 'project' AND project_id = ?`,
             [...cols.map((c) => set[c]), id, projectId],
           );

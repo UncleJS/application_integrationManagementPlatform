@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
-import { NotFoundError } from "../../shared/errors.ts";
+import { db, type Row } from "../../db/client.ts";
+import { NotFoundError, PayloadTooLargeError, ValidationError } from "../../shared/errors.ts";
+import { buildTransformForMapping } from "../../mapping/load.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { assertParentWritable, assertProjectWritable, assertSameProject } from "../../repo/scope.ts";
@@ -52,6 +52,11 @@ const FIELD_RULE_COLS: Record<string, string> = {
   transformArgs: "transform_args", required: "required", defaultIfEmpty: "default_if_empty", notes: "notes",
 };
 
+// Mapping preview: a sample source record run through the active rules.
+// record is validated in the handler: t.Record lets Elysia coerce a string into an object.
+const previewBody = t.Object({ record: t.Unknown() });
+const PREVIEW_MAX_BYTES = 64 * 1024;
+
 // field_rule has no project_id; scope through its parent mapping.
 const FIELD_RULE_SCOPE = "mapping_id IN (SELECT id FROM data_mapping WHERE project_id = ?)";
 
@@ -59,7 +64,7 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
   .use(authPlugin())
   .get("/projects/:projectId/mappings", async ({ params, query, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM data_mapping WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.projectId],
     );
@@ -67,7 +72,7 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
   }, { params: projectIdParams, query: paginationQuery, detail: { tags: ["mappings"], summary: "List mappings" } })
   .get("/mappings/:id", async ({ params, actor }) => {
     await authorizeRow(actor, "data_mapping", params.id, "read");
-    const r = await loadRow(rawPool, "data_mapping", params.id);
+    const r = await loadRow(db, "data_mapping", params.id);
     if (!r) throw new NotFoundError(`data_mapping #${params.id} not found`);
     return r;
   }, { params: idParams, detail: { tags: ["mappings"], summary: "Get mapping" } })
@@ -83,15 +88,15 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
         await assertSameProject(conn, "endpoint", b.targetEndpointId, projectId, { field: "targetEndpointId" });
         const stableId = await issueProjectScopedStableId(conn, projectId, "mapping");
         const enumLookups = b.enumLookupsJson != null ? JSON.stringify(b.enumLookupsJson) : null;
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO data_mapping (project_id, stable_id, entity, source_endpoint_id, target_endpoint_id, direction, unique_key_strategy, source_unique_field, target_unique_field, unmapped_field_policy, enum_lookups_json, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [projectId, stableId, b.entity, b.sourceEndpointId, b.targetEndpointId,
             b.direction ?? "one_way", b.uniqueKeyStrategy ?? "source_field",
             b.sourceUniqueField ?? null, b.targetUniqueField ?? null,
             b.unmappedFieldPolicy ?? "ignore", enumLookups, b.notes ?? null],
         );
-        return (await loadRow(conn, "data_mapping", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "data_mapping", newId)) as Row;
       },
     });
   }, { params: projectIdParams, body: mappingBody, detail: { tags: ["mappings"], summary: "Create mapping (auto-issues MAP-NN)" } })
@@ -118,10 +123,29 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
     const projectId = await authorizeRow(actor, "data_mapping", id, "write");
     return setArchived({ actor, requestId, table: "data_mapping", entityType: "data_mapping", id, projectId, archive: false });
   }, { params: idParams, detail: { tags: ["mappings"], summary: "Restore mapping" } })
+  .post("/mappings/:id/preview", async ({ params, body, actor }) => {
+    await authorizeRow(actor, "data_mapping", params.id, "read");
+    // Read-only: no withAudit, no writes, so it also works on locked projects.
+    const record = (body as Static<typeof previewBody>).record as Record<string, unknown>;
+    if (record === null || typeof record !== "object" || Array.isArray(record)) {
+      throw new ValidationError("record must be a JSON object");
+    }
+    if (new TextEncoder().encode(JSON.stringify(record)).length > PREVIEW_MAX_BYTES) {
+      throw new PayloadTooLargeError("preview record exceeds 64 KiB");
+    }
+    const built = await buildTransformForMapping(params.id);
+    const r = built.apply(record);
+    return r.ok
+      ? { ok: true, out: r.out, warnings: built.warnings }
+      : { ok: false, errors: r.errors, warnings: built.warnings };
+  }, {
+    params: idParams, body: previewBody,
+    detail: { tags: ["mappings"], summary: "Preview a mapping: run a sample record through its active field rules (writes nothing)" },
+  })
   .get("/mappings/:id/field-rules", async ({ params, query, actor }) => {
     await authorizeRow(actor, "data_mapping", params.id, "read");
     // Rules apply in ordinal order; that is the meaningful list order here.
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM field_rule WHERE mapping_id = ? ORDER BY ordinal ASC, id ASC${pageClause(parsePagination(query))}`,
       [params.id],
     );
@@ -136,14 +160,14 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
       run: async (conn) => {
         await assertParentWritable(conn, "data_mapping", mappingId);
         const args = b.transformArgs != null ? JSON.stringify(b.transformArgs) : null;
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO field_rule (mapping_id, ordinal, source_field, source_type, target_field, target_type, transform, transform_args, required, default_if_empty, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [mappingId, b.ordinal ?? 0, b.sourceField, b.sourceType ?? null,
             b.targetField, b.targetType ?? null, b.transform ?? "copy", args,
             !!b.required, b.defaultIfEmpty ?? null, b.notes ?? null],
         );
-        return (await loadRow(conn, "field_rule", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "field_rule", newId)) as Row;
       },
     });
   }, { params: idParams, body: fieldRuleBody, detail: { tags: ["field-rules"], summary: "Add a field rule to a mapping" } })

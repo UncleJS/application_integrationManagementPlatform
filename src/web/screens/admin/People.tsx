@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Platform admin: the global people directory. Contacts here can be added to
 // any project (People tab → Add from directory); edits show on every project
 // that uses them. While an owning company is set (Admin > Settings), it is

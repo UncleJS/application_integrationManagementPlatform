@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
-# Install IMP: check prerequisites, build the image, pull the MariaDB image,
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# Install IMP: check prerequisites, build the images (imp-dev and imp-postgres),
 # render the repo's Quadlet units into ~/.config/containers/systemd/ and run
 # systemctl --user daemon-reload. Does not start anything (use start.sh).
 #
 # Usage: ./scripts/install.sh [--no-build]
 #
 # Options:
-#   --no-build   Skip the image build (only (re)install the Quadlet units).
+#   --no-build   Skip the image builds (only (re)install the Quadlet units).
 #   -h, --help   Show this help.
 #
-# Requires a repo-local .env (cp .env.example .env). Quadlet units reference it
-# via EnvironmentFile=; @REPO_DIR@ in quadlet/* is replaced with this checkout's path.
+# Requires the repo-local env files .env (app; cp .env.example .env) and
+# .env.postgres (database; cp .env.postgres.example .env.postgres). Quadlet
+# units reference them via EnvironmentFile=; @REPO_DIR@ in quadlet/* is replaced with this checkout's path.
 set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -41,13 +42,35 @@ esac
 if (( do_build )); then
   "${IMP_SCRIPTS_DIR}/build.sh"
 fi
-if ! podman image exists "${IMAGE_MARIADB}"; then
-  log "pulling ${IMAGE_MARIADB}"
-  podman pull "${IMAGE_MARIADB}"
-fi
+for img in "${PROJECT_IMAGES[@]}"; do
+  podman image exists "${img}" || warn "image ${img} not found — run ./scripts/build.sh before start.sh"
+done
 
 # ── Quadlet units ───────────────────────────────────────────────────────────
 mkdir -p "${QUADLET_DST}"
+# Units an older version of the repo installed but that are gone from quadlet/
+# (LEGACY_* in common.sh): stop them and remove the stale unit files.
+for u in "${LEGACY_UNITS[@]}"; do
+  if systemctl --user is-active --quiet "${u}" 2>/dev/null; then
+    log "stopping legacy unit ${u}"
+    systemctl --user stop "${u}" >/dev/null 2>&1 || warn "could not stop ${u}"
+  fi
+  systemctl --user reset-failed "${u}" >/dev/null 2>&1 || true
+done
+for c in "${LEGACY_CONTAINERS[@]}"; do
+  podman rm -f --ignore "${c}" >/dev/null 2>&1 || true
+done
+for u in "${LEGACY_QUADLET_FILES[@]}"; do
+  if [[ -e "${QUADLET_DST}/${u}" ]]; then
+    rm -f "${QUADLET_DST}/${u}"
+    log "removed legacy unit ${QUADLET_DST}/${u}"
+  fi
+done
+for v in "${LEGACY_VOLUMES[@]}"; do
+  if podman volume exists "${v}" 2>/dev/null; then
+    log "kept legacy volume ${v} (old MariaDB data; ./scripts/uninstall.sh --purge removes it)"
+  fi
+done
 mapfile -t units < <(quadlet_files)
 (( ${#units[@]} > 0 )) || die "no Quadlet units found in ${QUADLET_SRC}"
 for u in "${units[@]}"; do

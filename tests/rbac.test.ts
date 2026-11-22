@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Clients, groups and role assignments: effective roles from direct, group and
 // inherited client grants; the one-integration-manager rule; who may grant;
 // 404 for invisible scopes and 403 for insufficient roles.
@@ -204,7 +204,10 @@ describe("integration manager", () => {
     expect(appointed.person_id).toBeGreaterThan(0);
     const [person] = await q("SELECT user_id, email FROM person WHERE id = ?", [appointed.person_id]);
     expect(Number(person!.user_id)).toBe(ID.im);
-    const active = await q("SELECT COUNT(*) AS n FROM role_assignment WHERE im_project_active = ?", [p1]);
+    const active = await q(
+      "SELECT COUNT(*)::int AS n FROM role_assignment WHERE project_id = ? AND role = 'integration_manager' AND archived_at_UTC IS NULL",
+      [p1],
+    );
     expect(Number(active[0]!.n)).toBe(1);
     expect((await admin.get(`/api/v1/projects/${p1}`)).im_user_id).toBe(ID.im);
 

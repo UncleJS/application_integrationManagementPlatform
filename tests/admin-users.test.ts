@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // User management: onboarding with a temporary password, the forced password
 // change, admin password reset, deactivation ending sessions, the last-admin
 // guard, and admin-only access.
@@ -19,7 +19,7 @@ describe("admin users", () => {
   test("create → forced password change → normal access", async () => {
     const created = await admin.post("/api/v1/admin/users", { email: "New.User@Test.local", displayName: "New User", role: "editor" });
     expect(created.user.email).toBe("new.user@test.local");
-    expect(created.user.must_change_password).toBe(1);
+    expect(created.user.must_change_password).toBe(true);
     expect(created.user.password_hash).toBeUndefined();
     expect(typeof created.tempPassword).toBe("string");
     expect(created.tempPassword.length).toBeGreaterThanOrEqual(12);

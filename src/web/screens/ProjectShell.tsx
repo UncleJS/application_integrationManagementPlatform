@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import React, { useEffect, useState } from "react";
 import { NavLink, Outlet, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
@@ -31,8 +31,7 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "environments", label: "Environments" },
   { to: "glossary", label: "Glossary" },
   { to: "flows", label: "Flows" },
-  { to: "validate", label: "Validate" },
-  { to: "dead-letter", label: "Dead-letter" },
+  { to: "completeness", label: "Completeness" },
   { to: "raci", label: "RACI" },
   { to: "people", label: "People" },
   { to: "map", label: "Map" },
@@ -91,7 +90,7 @@ export function ProjectShell(): JSX.Element {
               <LockControls project={project} role={role} lock={lock} me={me}
                 onChanged={(p) => { setProject(p); setVersion((v) => v + 1); }} />
             )}
-            {Number(project.can_export_pdf) === 1 && <ExportPdfButton project={project} />}
+            {project.can_export === true && <ExportButtons project={project} />}
           </span>
         )}
       </div>
@@ -119,7 +118,7 @@ function lockTooltip(p: any): string {
 }
 
 // Lock / Unlock for integration managers and admins, and "Back to draft" for
-// an approved project. Runs and access management keep working while locked.
+// an approved project. Access management keeps working while locked.
 function LockControls({ project, role, lock, me, onChanged }: {
   project: any; role: ProjectRole | null; lock: ProjectLockState; me: Me; onChanged: (p: any) => void;
 }): JSX.Element | null {
@@ -172,47 +171,65 @@ function LockControls({ project, role, lock, me, onChanged }: {
   );
 }
 
-// Download the project's full design as a PDF built by the API
-// (GET /projects/:id/export.pdf). Shown only when the project row says
-// can_export_pdf: admins, or a Product owner / Project manager / Integration
-// developer person linked to the user (issue 9). The API checks again.
-function ExportPdfButton({ project }: { project: any }): JSX.Element {
-  const [busy, setBusy] = useState(false);
+// Download the project's full design built by the API
+// (GET /projects/:id/export.pdf | .json | .yaml). Shown only when the project
+// row says can_export: admins, or a Product owner / Project manager /
+// Integration developer person linked to the user (issue 9). The API checks again.
+const EXPORT_FORMATS = [
+  { ext: "pdf", label: "PDF", title: "Download the full project design as a printable PDF" },
+  { ext: "json", label: "JSON", title: "Download the full project design as JSON data" },
+  { ext: "yaml", label: "YAML", title: "Download the full project design as YAML data" },
+] as const;
+
+function ExportButtons({ project }: { project: any }): JSX.Element {
   const [err, setErr] = useState<string | null>(null);
+  return (
+    <span className="flex flex-wrap items-center gap-1" role="group" aria-label="Export design">
+      {err && <span className="text-xs text-danger" role="alert">{err}</span>}
+      <span className="text-xs text-foreground/70">Export</span>
+      {EXPORT_FORMATS.map((f) => (
+        <ExportButton key={f.ext} url={`/api/v1/projects/${project.id}/export.${f.ext}`} label={f.label} title={f.title}
+          fallbackName={`${project.stable_id ?? "project"}-design.${f.ext}`} onError={setErr} />
+      ))}
+    </span>
+  );
+}
+
+// One download button: fetches `url` with the session cookie and saves the
+// response under the filename from Content-Disposition (else `fallbackName`).
+function ExportButton({ url, label, title, fallbackName, onError }: {
+  url: string; label: string; title: string; fallbackName: string; onError: (msg: string | null) => void;
+}): JSX.Element {
+  const [busy, setBusy] = useState(false);
 
   async function download() {
-    setBusy(true); setErr(null);
+    setBusy(true); onError(null);
     try {
-      const r = await fetch(`/api/v1/projects/${project.id}/export.pdf`, { credentials: "include" });
+      const r = await fetch(url, { credentials: "include" });
       if (!r.ok) {
         let msg = `Export failed (${r.status})`;
         try { const body = await r.json(); if (body?.error) msg = `${msg}: ${body.error}`; } catch { /* not JSON */ }
         throw Object.assign(new Error(msg), { status: r.status });
       }
       const blob = await r.blob();
-      const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1]
-        ?? `${project.stable_id ?? "project"}-design.pdf`;
-      const url = URL.createObjectURL(blob);
+      const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+      const href = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url; a.download = name; a.style.display = "none";
+      a.href = href; a.download = name; a.style.display = "none";
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
     } catch (e) {
-      setErr(errorMessage(e));
+      onError(errorMessage(e));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <>
-      {err && <span className="text-xs text-danger" role="alert">{err}</span>}
-      <Button variant="secondary" onClick={download} disabled={busy}
-        title="Download the full project design as a PDF">
-        {busy ? "Exporting…" : "Export PDF"}
-      </Button>
-    </>
+    <Button variant="secondary" onClick={download} disabled={busy} title={title} aria-label={`Export ${label}`}>
+      {busy ? "Exporting…" : label}
+    </Button>
   );
 }

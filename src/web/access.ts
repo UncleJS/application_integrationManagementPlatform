@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Who-may-do-what helpers for the UI. They only hide or show controls; the
 // API enforces every rule again on the server.
 import React, { useContext } from "react";
@@ -45,7 +45,7 @@ export const ReloadMeContext = React.createContext<() => void>(() => {});
 export const ProjectRoleContext = React.createContext<ProjectRole | null>(null);
 
 // Why the current project is locked for design edits (from the project row's
-// lock_state), or null. Runs, reprocessing and access management still work.
+// lock_state), or null. Access management still works.
 export type ProjectLockState = "admin" | "integration_manager" | "approved" | null;
 export const ProjectLockContext = React.createContext<ProjectLockState>(null);
 export const LOCK_LABEL: Record<Exclude<ProjectLockState, null>, string> = {

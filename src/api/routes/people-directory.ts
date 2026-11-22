@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Central people directory and project membership.
 //   global contacts  /people                    read: any user; write: platform admin
 //   client contacts  /clients/:clientId/people  read: anyone who sees the client; write: client_admin
@@ -9,8 +9,7 @@
 //   POST /projects/:projectId/people/members/:id/archive remove (links stay)
 //   POST /projects/:projectId/people/:id/promote        own person -> client / global contact
 import { Elysia, t } from "elysia";
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db, type Queryable, type Row } from "../../db/client.ts";
 import type { Actor } from "../../repo/context.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { assertProjectWritable } from "../../repo/scope.ts";
@@ -27,7 +26,7 @@ import { pickCols, safeCol } from "../crud.ts";
 import { numericParams, pageClause, parsePagination } from "../pagination.ts";
 import { peopleBody, peoplePatchBody } from "./project-people.ts";
 
-type Q = Pick<PoolConnection, "query">;
+type Q = Queryable;
 type Ctx = {
   params: Record<string, number>; body: Record<string, unknown>; query: Record<string, string | undefined>;
   actor: Actor; requestId: string | null; set: { status?: number | string };
@@ -67,7 +66,7 @@ const CLIENT: ScopeDef = {
   read: (actor, clientId) => requireClientRead(actor, clientId!),
   write: (actor, clientId) => requireClientAdmin(actor, clientId!),
   assertWritable: async (conn, clientId) => {
-    const [rows] = await conn.query<RowDataPacket[]>("SELECT archived_at_UTC FROM client WHERE id = ?", [clientId]);
+    const rows = await conn.query("SELECT archived_at_UTC FROM client WHERE id = ?", [clientId]);
     if (!rows[0]) throw new NotFoundError(`client #${clientId} not found`);
     if (rows[0].archived_at_UTC != null) throw new ConflictError("client is archived");
   },
@@ -76,12 +75,12 @@ const CLIENT: ScopeDef = {
 
 // Directory row: the person columns plus the number of projects that
 // currently use it.
-const DIR_SELECT = `p.*, (SELECT COUNT(*) FROM project_person_member m
+const DIR_SELECT = `p.*, (SELECT COUNT(*)::int FROM project_person_member m
                            WHERE m.person_id = p.id AND m.archived_at_UTC IS NULL) AS member_project_count`;
 
-async function loadDirPerson(q: Q, s: ScopeDef, parentId: number | null, id: number): Promise<RowDataPacket | undefined> {
+async function loadDirPerson(q: Q, s: ScopeDef, parentId: number | null, id: number): Promise<Row | undefined> {
   const w = s.where(parentId);
-  const [rows] = await q.query<RowDataPacket[]>(`SELECT ${DIR_SELECT} FROM person p WHERE p.id = ? AND ${w.sql}`, [id, ...w.params]);
+  const rows = await q.query(`SELECT ${DIR_SELECT} FROM person p WHERE p.id = ? AND ${w.sql}`, [id, ...w.params]);
   if (rows[0]) rows[0].member_project_count = Number(rows[0].member_project_count);
   return rows[0];
 }
@@ -108,8 +107,8 @@ function scopeRoutes(s: ScopeDef) {
         await s.assertWritable(conn, parentId);
         // Restoring a global person next to another active one of the same
         // user trips uk_person_global_user_active -> 409.
-        await conn.query<ResultSetHeader>(
-          `UPDATE person SET archived_at_UTC = ${archive ? "UTC_TIMESTAMP(6)" : "NULL"}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+        await conn.exec(
+          `UPDATE person SET archived_at_UTC = ${archive ? "now()" : "NULL"}, updated_at_UTC = now() WHERE id = ?`,
           [id],
         );
         return (await loadDirPerson(conn, s, parentId, id))!;
@@ -131,7 +130,7 @@ function scopeRoutes(s: ScopeDef) {
         sql += " AND (LOWER(p.full_name) LIKE ? OR LOWER(COALESCE(p.email, '')) LIKE ?)";
         args.push(likeArg(query.q), likeArg(query.q));
       }
-      const [rows] = await rawPool.query<RowDataPacket[]>(
+      const rows = await db.query(
         `${sql} ORDER BY p.archived_at_UTC IS NOT NULL, p.full_name, p.id${pageClause(parsePagination(query))}`, args,
       );
       for (const r of rows) r.member_project_count = Number(r.member_project_count);
@@ -157,12 +156,12 @@ function scopeRoutes(s: ScopeDef) {
           // Global people belong to the owning company (Admin > Settings) while one is set.
           if (s.type === "global") { const org = await ownerOrg(conn); if (org) row.org = org; }
           const cols = Object.keys(row);
-          const [res] = await conn.query<ResultSetHeader>(
+          const newId = await conn.insertReturningId(
             `INSERT INTO person (${cols.map(safeCol).join(",")}, created_at_UTC, updated_at_UTC)
-             VALUES (${cols.map(() => "?").join(",")}, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+             VALUES (${cols.map(() => "?").join(",")}, now(), now())`,
             cols.map((c) => row[c]),
           );
-          return (await loadDirPerson(conn, s, parentId, res.insertId))!;
+          return (await loadDirPerson(conn, s, parentId, newId))!;
         },
       });
     }, {
@@ -174,7 +173,7 @@ function scopeRoutes(s: ScopeDef) {
       const { params, actor } = ctx as unknown as Ctx;
       const parentId = parentOf(params);
       await s.read(actor, parentId);
-      const r = await loadDirPerson(rawPool, s, parentId, params.id!);
+      const r = await loadDirPerson(db, s, parentId, params.id!);
       if (!r) throw new NotFoundError(`person #${params.id} not found`);
       return r;
     }, { params: itemParams, detail: { tags, summary: `Get one ${s.type} contact` } })
@@ -193,8 +192,8 @@ function scopeRoutes(s: ScopeDef) {
           if (s.type === "global" && "org" in set) { const org = await ownerOrg(conn); if (org) set.org = org; }
           const cols = Object.keys(set);
           if (cols.length > 0) {
-            await conn.query<ResultSetHeader>(
-              `UPDATE person SET ${cols.map((c) => `${safeCol(c)} = ?`).join(",")}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+            await conn.exec(
+              `UPDATE person SET ${cols.map((c) => `${safeCol(c)} = ?`).join(",")}, updated_at_UTC = now() WHERE id = ?`,
               [...cols.map((c) => set[c]), id],
             );
           }
@@ -212,9 +211,9 @@ function scopeRoutes(s: ScopeDef) {
       const { params, actor } = ctx as unknown as Ctx;
       const parentId = parentOf(params);
       await s.read(actor, parentId);
-      if (!(await loadDirPerson(rawPool, s, parentId, params.id!))) throw new NotFoundError(`person #${params.id} not found`);
+      if (!(await loadDirPerson(db, s, parentId, params.id!))) throw new NotFoundError(`person #${params.id} not found`);
       const v = visibleProjectsFilter(actor, "pr.id");
-      const [rows] = await rawPool.query<RowDataPacket[]>(
+      const rows = await db.query(
         `SELECT pr.id AS project_id, pr.stable_id, pr.name, pr.client_id, m.id AS membership_id
            FROM project_person_member m JOIN project pr ON pr.id = m.project_id
           WHERE m.person_id = ? AND m.archived_at_UTC IS NULL AND ${v.sql}
@@ -228,7 +227,7 @@ function scopeRoutes(s: ScopeDef) {
 // ── Project side: search, add, remove, promote ───────────────────────────────
 
 async function projectClientId(q: Q, projectId: number): Promise<number | null> {
-  const [rows] = await q.query<RowDataPacket[]>("SELECT client_id FROM project WHERE id = ?", [projectId]);
+  const rows = await q.query("SELECT client_id FROM project WHERE id = ?", [projectId]);
   if (!rows[0]) throw new NotFoundError(`project #${projectId} not found`);
   return rows[0].client_id == null ? null : Number(rows[0].client_id);
 }
@@ -250,12 +249,12 @@ export interface DirectoryCandidate {
 // linked to an own person of the project. A global person linked to an
 // active user is offered once, as the user (with its personId).
 export async function directoryCandidates(projectId: number, q: string | undefined, limit: number): Promise<DirectoryCandidate[]> {
-  const clientId = await projectClientId(rawPool, projectId);
+  const clientId = await projectClientId(db, projectId);
   const like = q ? likeArg(q) : null;
   const pArgs: unknown[] = [clientId ?? 0, projectId];
   let pWhere = "";
   if (like) { pWhere = " AND (LOWER(p.full_name) LIKE ? OR LOWER(COALESCE(p.email, '')) LIKE ?)"; pArgs.push(like, like); }
-  const [people] = await rawPool.query<RowDataPacket[]>(
+  const people = await db.query(
     `SELECT p.id, p.scope_type, p.full_name, p.email, p.org FROM person p
       WHERE p.archived_at_UTC IS NULL AND p.redacted_at_UTC IS NULL
         AND (p.scope_type = 'global' OR (p.scope_type = 'client' AND p.client_id = ?))
@@ -270,9 +269,9 @@ export async function directoryCandidates(projectId: number, q: string | undefin
   const uArgs: unknown[] = [projectId, projectId];
   let uWhere = "";
   if (like) { uWhere = " AND (LOWER(u.display_name) LIKE ? OR LOWER(u.email) LIKE ?)"; uArgs.push(like, like); }
-  const [users] = await rawPool.query<RowDataPacket[]>(
+  const users = await db.query(
     `SELECT u.id, u.display_name, u.email, gp.id AS person_id FROM app_user u
-       LEFT JOIN person gp ON gp.global_user_active = u.id
+       LEFT JOIN person gp ON gp.user_id = u.id AND gp.scope_type = 'global' AND gp.archived_at_UTC IS NULL
       WHERE u.archived_at_UTC IS NULL AND u.redacted_at_UTC IS NULL
         AND NOT EXISTS (SELECT 1 FROM person op WHERE op.scope_type = 'project' AND op.project_id = ?
                            AND op.user_id = u.id AND op.archived_at_UTC IS NULL)
@@ -324,7 +323,7 @@ const projectRoutes = new Elysia({ name: "people-directory:project" })
         await assertProjectWritable(conn, projectId);
         let personId: number;
         if (b.userId != null) {
-          const [own] = await conn.query<RowDataPacket[]>(
+          const own = await conn.query(
             `SELECT id FROM person WHERE scope_type = 'project' AND project_id = ? AND user_id = ? AND archived_at_UTC IS NULL LIMIT 1`,
             [projectId, b.userId],
           );
@@ -332,7 +331,7 @@ const projectRoutes = new Elysia({ name: "people-directory:project" })
           personId = (await findOrCreateGlobalPersonForUser(conn, b.userId, { actor, requestId, projectId })).personId;
         } else {
           personId = b.personId!;
-          const [rows] = await conn.query<RowDataPacket[]>(
+          const rows = await conn.query(
             "SELECT scope_type, project_id, client_id, archived_at_UTC FROM person WHERE id = ? FOR UPDATE", [personId],
           );
           const p = rows[0];
@@ -368,17 +367,17 @@ const projectRoutes = new Elysia({ name: "people-directory:project" })
       actor, entityType: "project_person_member", entityId: id, action: "archive", table: "project_person_member",
       projectId, requestId,
       run: async (conn) => {
-        const [rows] = await conn.query<RowDataPacket[]>(
+        const rows = await conn.query(
           "SELECT archived_at_UTC FROM project_person_member WHERE id = ? AND project_id = ?", [id, projectId],
         );
         if (!rows[0]) throw new NotFoundError(`membership #${id} not found`);
         if (rows[0].archived_at_UTC != null) throw new ConflictError(`membership #${id} is already archived`);
         await assertProjectWritable(conn, projectId);
-        await conn.query(
-          "UPDATE project_person_member SET archived_at_UTC = UTC_TIMESTAMP(6), updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?",
+        await conn.exec(
+          "UPDATE project_person_member SET archived_at_UTC = now(), updated_at_UTC = now() WHERE id = ?",
           [id],
         );
-        const [after] = await conn.query<RowDataPacket[]>("SELECT * FROM project_person_member WHERE id = ?", [id]);
+        const after = await conn.query("SELECT * FROM project_person_member WHERE id = ?", [id]);
         return after[0]!;
       },
     });
@@ -392,7 +391,7 @@ const projectRoutes = new Elysia({ name: "people-directory:project" })
     const id = params.id!;
     const scope = (body as { scope: "client" | "global" }).scope;
     await requireProjectWrite(actor, projectId);
-    const clientId = await projectClientId(rawPool, projectId);
+    const clientId = await projectClientId(db, projectId);
     if (scope === "global") {
       requireAdmin(actor);
     } else {
@@ -408,13 +407,14 @@ const projectRoutes = new Elysia({ name: "people-directory:project" })
         if (cur.archived_at_UTC != null) throw new ConflictError(`person #${id} is archived`);
         await assertProjectWritable(conn, projectId);
         if (scope === "global" && cur.user_id != null) {
-          const [dup] = await conn.query<RowDataPacket[]>(
-            "SELECT id FROM person WHERE global_user_active = ? FOR UPDATE", [cur.user_id],
+          const dup = await conn.query(
+            "SELECT id FROM person WHERE user_id = ? AND scope_type = 'global' AND archived_at_UTC IS NULL FOR UPDATE",
+            [cur.user_id],
           );
           if (dup[0]) throw new ConflictError("duplicate_user_person", { personId: Number(dup[0].id), userId: Number(cur.user_id) });
         }
-        await conn.query<ResultSetHeader>(
-          `UPDATE person SET scope_type = ?, project_id = NULL, client_id = ?, org = COALESCE(?, org), updated_at_UTC = UTC_TIMESTAMP(6)
+        await conn.exec(
+          `UPDATE person SET scope_type = ?, project_id = NULL, client_id = ?, org = COALESCE(?::text, org), updated_at_UTC = now()
             WHERE id = ? AND scope_type = 'project' AND project_id = ?`,
           [scope, scope === "client" ? clientId : null, scope === "global" ? await ownerOrg(conn) : null, id, projectId],
         );

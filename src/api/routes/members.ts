@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, t } from "elysia";
-import type { RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Queryable, type Row } from "../../db/client.ts";
 import type { Actor } from "../../repo/context.ts";
 import { ConflictError, ForbiddenError, NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
@@ -22,18 +21,18 @@ const MEMBER_SELECT = `SELECT m.id, m.project_id, m.user_id, u.email, u.display_
                          FROM role_assignment m JOIN app_user u ON u.id = m.user_id`;
 const MEMBER_WHERE = "m.principal_type = 'user' AND m.scope_type = 'project'";
 
-type Q = { query: typeof rawPool.query };
+type Q = Pick<Queryable, "query">;
 
-async function loadMember(conn: Q, id: number, projectId: number): Promise<RowDataPacket | undefined> {
-  const [rows] = await conn.query<RowDataPacket[]>(
+async function loadMember(conn: Q, id: number, projectId: number): Promise<Row | undefined> {
+  const rows = await conn.query(
     `${MEMBER_SELECT} WHERE ${MEMBER_WHERE} AND m.id = ? AND m.project_id = ?`, [id, projectId],
   );
   return rows[0];
 }
 
 // Full role_assignment row, as the shared grant helpers expect.
-async function loadGrant(conn: Q, id: number, projectId: number): Promise<RowDataPacket> {
-  const [rows] = await conn.query<RowDataPacket[]>(
+async function loadGrant(conn: Q, id: number, projectId: number): Promise<Row> {
+  const rows = await conn.query(
     `SELECT * FROM role_assignment m WHERE ${MEMBER_WHERE} AND m.id = ? AND m.project_id = ? FOR UPDATE`, [id, projectId],
   );
   if (!rows[0]) throw new NotFoundError(`project member #${id} not found`);
@@ -41,7 +40,7 @@ async function loadGrant(conn: Q, id: number, projectId: number): Promise<RowDat
 }
 
 // Archiving / restoring the integration manager needs admin or client_admin.
-async function assertMayTouchIm(actor: Actor, projectId: number, row: RowDataPacket): Promise<void> {
+async function assertMayTouchIm(actor: Actor, projectId: number, row: Row): Promise<void> {
   if (row.role === "integration_manager" && !(await isClientAdminOfProject(actor, projectId))) {
     throw new ForbiddenError("only a platform admin or client_admin may change the integration manager");
   }
@@ -54,7 +53,7 @@ export const memberRoutes = new Elysia({ name: "members" })
   .get("/projects/:projectId/members", async ({ params, query, actor }) => {
     await requireProjectRead(actor, params.projectId);
     const includeArchived = query.archived === "true";
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `${MEMBER_SELECT} WHERE ${MEMBER_WHERE} AND m.project_id = ?${includeArchived ? "" : " AND m.archived_at_UTC IS NULL"}
        ORDER BY m.created_at_UTC DESC, m.id DESC${pageClause(parsePagination(query))}`,
       [params.projectId],
@@ -68,8 +67,8 @@ export const memberRoutes = new Elysia({ name: "members" })
   .post("/projects/:projectId/members", async ({ params, body, actor, requestId }) => {
     const projectId = params.projectId;
     await requireProjectManage(actor, projectId);
-    const [users] = await rawPool.query<RowDataPacket[]>(
-      "SELECT id FROM app_user WHERE email = ? AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1",
+    const users = await db.query(
+      "SELECT id FROM app_user WHERE lower(email) = lower(?) AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1",
       [body.email],
     );
     const userId = users[0]?.id as number | undefined;
@@ -80,7 +79,7 @@ export const memberRoutes = new Elysia({ name: "members" })
         id: await insertGrant(conn, actor, { principalType: "user", userId, scopeType: "project", projectId, role: body.role }),
       }),
     });
-    return (await loadMember(rawPool, created.id, projectId))!;
+    return (await loadMember(db, created.id, projectId))!;
   }, {
     params: projectIdParams,
     body: t.Object({ email: t.String({ minLength: 3, maxLength: 255 }), role: literalUnion(PROJECT_MEMBER_ROLE) }),
@@ -99,7 +98,7 @@ export const memberRoutes = new Elysia({ name: "members" })
         await updateGrantRole(conn, row, body.role);
       },
     });
-    return (await loadMember(rawPool, id, projectId))!;
+    return (await loadMember(db, id, projectId))!;
   }, {
     params: memberParams,
     body: t.Object({ role: literalUnion(PROJECT_MEMBER_ROLE) }),
@@ -108,20 +107,20 @@ export const memberRoutes = new Elysia({ name: "members" })
   .post("/projects/:projectId/members/:id/archive", async ({ params, actor, requestId }) => {
     const { projectId, id } = params;
     await requireProjectManage(actor, projectId);
-    await assertMayTouchIm(actor, projectId, await loadGrant(rawPool, id, projectId));
+    await assertMayTouchIm(actor, projectId, await loadGrant(db, id, projectId));
     await withAudit({
       actor, entityType: "role_assignment", entityId: id, action: "archive", table: "role_assignment", projectId, requestId,
       run: async (conn) => setGrantArchived(conn, await loadGrant(conn, id, projectId), true),
     });
-    return (await loadMember(rawPool, id, projectId))!;
+    return (await loadMember(db, id, projectId))!;
   }, { params: memberParams, detail: { tags: ["members"], summary: "Remove (archive) a project member" } })
   .post("/projects/:projectId/members/:id/restore", async ({ params, actor, requestId }) => {
     const { projectId, id } = params;
     await requireProjectManage(actor, projectId);
-    await assertMayTouchIm(actor, projectId, await loadGrant(rawPool, id, projectId));
+    await assertMayTouchIm(actor, projectId, await loadGrant(db, id, projectId));
     await withAudit({
       actor, entityType: "role_assignment", entityId: id, action: "restore", table: "role_assignment", projectId, requestId,
       run: async (conn) => setGrantArchived(conn, await loadGrant(conn, id, projectId), false),
     });
-    return (await loadMember(rawPool, id, projectId))!;
+    return (await loadMember(db, id, projectId))!;
   }, { params: memberParams, detail: { tags: ["members"], summary: "Restore a project member" } });

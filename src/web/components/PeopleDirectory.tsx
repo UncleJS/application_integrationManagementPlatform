@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Central contacts (people shared between projects): the list, New and record
 // pages of one directory. A directory is either global (/api/v1/people) or one
 // client's (/api/v1/clients/:clientId/people). Projects pick these people on

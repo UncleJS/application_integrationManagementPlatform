@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // One client: details (editable by admins and client admins), its projects,
 // who holds a role on it, and its people directory (contacts shared by its projects).
 import React, { useCallback, useEffect, useState } from "react";

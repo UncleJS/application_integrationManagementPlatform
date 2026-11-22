@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { assertNetFields } from "../../shared/net.ts";
 import { withAudit } from "../../repo/withAudit.ts";
@@ -43,7 +42,7 @@ const systemPersonPatch = t.Object({
   notes: t.Optional(t.Union([t.String(), t.Null()])),
 });
 
-const SYSTEM_PERSON_SCOPE = "system_id IN (SELECT id FROM `system` WHERE project_id = ?)";
+const SYSTEM_PERSON_SCOPE = "system_id IN (SELECT id FROM system WHERE project_id = ?)";
 
 const SYSTEM_COLS: Record<string, string> = {
   name: "name", role: "role", vendor: "vendor", product: "product", version: "version",
@@ -60,7 +59,7 @@ const systemPersonParams = numericParams("systemId", "linkId");
 // the link's project, and the link must belong to the system in the URL.
 async function authorizeSystemPerson(actor: Parameters<typeof authorizeRow>[0], systemId: number, linkId: number): Promise<number> {
   const projectId = await authorizeRow(actor, "system_person", linkId, "write");
-  const [rows] = await rawPool.query<RowDataPacket[]>(
+  const rows = await db.query(
     "SELECT system_id FROM system_person WHERE id = ?", [linkId],
   );
   if (!rows[0] || Number(rows[0].system_id) !== systemId) {
@@ -73,15 +72,15 @@ export const systemRoutes = new Elysia({ name: "systems" })
   .use(authPlugin())
   .get("/projects/:projectId/systems", async ({ params, query, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM \`system\` WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
+    const rows = await db.query(
+      `SELECT * FROM system WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.projectId],
     );
     return rows;
   }, { params: projectIdParams, query: paginationQuery, detail: { tags: ["systems"], summary: "List systems in project" } })
   .get("/systems/:systemId", async ({ params, actor }) => {
     await authorizeRow(actor, "system", params.systemId, "read");
-    const r = await loadRow(rawPool, "system", params.systemId);
+    const r = await loadRow(db, "system", params.systemId);
     if (!r) throw new NotFoundError(`system #${params.systemId} not found`);
     return r;
   }, { params: systemIdParams, detail: { tags: ["systems"], summary: "Get system" } })
@@ -95,16 +94,16 @@ export const systemRoutes = new Elysia({ name: "systems" })
       run: async (conn) => {
         await assertProjectWritable(conn, projectId);
         const stableId = await issueProjectScopedStableId(conn, projectId, "system");
-        const [res] = await conn.query<ResultSetHeader>(
-          `INSERT INTO \`system\` (project_id, stable_id, name, role, vendor, product, version, hosting, auth_method, base_url, hostname, ip_address, api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+        const newId = await conn.insertReturningId(
+          `INSERT INTO system (project_id, stable_id, name, role, vendor, product, version, hosting, auth_method, base_url, hostname, ip_address, api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes, created_at_UTC, updated_at_UTC)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [
             projectId, stableId, b.name, b.role ?? "both", b.vendor ?? null, b.product ?? null, b.version ?? null,
             b.hosting ?? null, b.authMethod ?? null, b.baseUrl ?? null, b.hostname ?? null, b.ipAddress ?? null, b.apiDocUrl ?? null,
             b.rateLimitNotes ?? null, !!b.sandboxAvailable, b.sorFor ?? null, b.notes ?? null,
           ],
         );
-        return (await loadRow(conn, "system", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "system", newId)) as Row;
       },
     });
   }, { params: projectIdParams, body: systemBody, detail: { tags: ["systems"], summary: "Create system (auto-issues SYS-A/B/C…)" } })
@@ -128,7 +127,7 @@ export const systemRoutes = new Elysia({ name: "systems" })
   }, { params: systemIdParams, detail: { tags: ["systems"], summary: "Restore system" } })
   .get("/systems/:systemId/people", async ({ params, query, actor }) => {
     await authorizeRow(actor, "system", params.systemId, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT sp.*, p.full_name, p.email, p.phone FROM system_person sp JOIN person p ON p.id = sp.person_id
         WHERE sp.system_id = ? AND sp.archived_at_UTC IS NULL ORDER BY sp.created_at_UTC DESC, sp.id DESC${pageClause(parsePagination(query))}`,
       [params.systemId],
@@ -144,12 +143,12 @@ export const systemRoutes = new Elysia({ name: "systems" })
       run: async (conn) => {
         await assertParentWritable(conn, "system", systemId);
         await assertSameProject(conn, "person", b.personId, projectId, { field: "personId" });
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO system_person (system_id, person_id, responsibility, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, now(), now())`,
           [systemId, b.personId, b.responsibility, b.notes ?? null],
         );
-        return (await loadRow(conn, "system_person", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "system_person", newId)) as Row;
       },
     });
   }, { params: systemIdParams, body: systemPersonBody, detail: { tags: ["systems"], summary: "Attach a person to a system with a role (manager, sme, backup_sme)" } })

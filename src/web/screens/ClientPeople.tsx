@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // One client's people directory: contacts shared by every project of the
 // client. The list is the People tab of the client page; New and the record
 // open on their own pages under /clients/:clientId/people.

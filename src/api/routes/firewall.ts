@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
@@ -39,7 +38,7 @@ export const firewallRoutes = new Elysia({ name: "firewall" })
   .use(authPlugin())
   .get("/projects/:projectId/firewall-rules", async ({ params, query, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM firewall_rule WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.projectId],
     );
@@ -47,7 +46,7 @@ export const firewallRoutes = new Elysia({ name: "firewall" })
   }, { params: projectIdParams, query: paginationQuery, detail: { tags: ["firewall"], summary: "List firewall rules" } })
   .get("/firewall-rules/:id", async ({ params, actor }) => {
     await authorizeRow(actor, "firewall_rule", params.id, "read");
-    const r = await loadRow(rawPool, "firewall_rule", params.id);
+    const r = await loadRow(db, "firewall_rule", params.id);
     if (!r) throw new NotFoundError(`firewall_rule #${params.id} not found`);
     return r;
   }, { params: idParams, detail: { tags: ["firewall"], summary: "Get firewall rule" } })
@@ -60,14 +59,14 @@ export const firewallRoutes = new Elysia({ name: "firewall" })
       run: async (conn) => {
         await assertProjectWritable(conn, projectId);
         const stableId = await issueProjectScopedStableId(conn, projectId, "firewall_rule");
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO firewall_rule (project_id, stable_id, source_host, source_cidr, dest_host, dest_cidr, ports, protocol, device, change_ref, status, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [projectId, stableId, b.sourceHost ?? null, b.sourceCidr ?? null,
             b.destHost ?? null, b.destCidr ?? null, b.ports ?? null, b.protocol ?? "tcp",
             b.device ?? null, b.changeRef ?? null, b.status ?? "requested", b.notes ?? null],
         );
-        return (await loadRow(conn, "firewall_rule", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "firewall_rule", newId)) as Row;
       },
     });
   }, { params: projectIdParams, body: fwBody, detail: { tags: ["firewall"], summary: "Create firewall rule (auto-issues FW-NN)" } })
@@ -91,7 +90,7 @@ export const firewallRoutes = new Elysia({ name: "firewall" })
   }, { params: idParams, detail: { tags: ["firewall"], summary: "Restore firewall rule" } })
   .get("/firewall-rules/:id/connections", async ({ params, query, actor }) => {
     await authorizeRow(actor, "firewall_rule", params.id, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT l.*, c.stable_id, c.name FROM firewall_rule_connection l JOIN connection c ON c.id = l.connection_id
         WHERE l.firewall_rule_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.created_at_UTC DESC, l.id DESC${pageClause(parsePagination(query))}`,
       [params.id],
@@ -117,7 +116,7 @@ export const firewallRoutes = new Elysia({ name: "firewall" })
   }, { params: numericParams("id", "connectionId"), detail: { tags: ["firewall"], summary: "Unlink (archive) a connection from a firewall rule" } })
   .get("/firewall-rules/:id/flows", async ({ params, query, actor }) => {
     await authorizeRow(actor, "firewall_rule", params.id, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT l.*, f.stable_id, f.name FROM firewall_rule_flow l JOIN flow f ON f.id = l.flow_id
         WHERE l.firewall_rule_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.created_at_UTC DESC, l.id DESC${pageClause(parsePagination(query))}`,
       [params.id],

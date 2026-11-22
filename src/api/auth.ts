@@ -1,19 +1,18 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia } from "elysia";
-import type { RowDataPacket } from "mysql2";
 import { SESSION_COOKIE, loadActor } from "../auth/sessions.ts";
-import { rawPool } from "../db/client.ts";
+import { db } from "../db/client.ts";
 import { ForbiddenError, NotFoundError, UnauthorizedError } from "../shared/errors.ts";
 import type { Actor } from "../repo/context.ts";
 import { type ScopedTable, lookupScope } from "../repo/scope.ts";
 import {
-  canExportPdf, clientRoleFromRank, effectiveClientRank, effectiveClientRoleSql, effectiveProjectRank, effectiveProjectRoleSql,
+  canExport, clientRoleFromRank, effectiveClientRank, effectiveClientRoleSql, effectiveProjectRank, effectiveProjectRoleSql,
   projectRoleFromRank, rankRole,
 } from "../repo/rbac.ts";
 
 // Plugin that decorates every downstream route with an `actor` derived from
-// the session cookie. Routes that don't need auth (login, webhooks) are
+// the session cookie. Routes that don't need auth (login) are
 // mounted BEFORE this plugin.
 //   `as: 'global'` so the derive propagates to sibling .use() plugins inside
 //   the same group.
@@ -73,7 +72,7 @@ export function requireAdmin(actor: Actor): void {
 // Non-existent projects are null for everyone, so callers turn both cases
 // into the same 404.
 export async function projectRoleOf(actor: Actor, projectId: number): Promise<ProjectRole | null> {
-  const [p] = await rawPool.query<RowDataPacket[]>("SELECT id FROM project WHERE id = ?", [projectId]);
+  const p = await db.query("SELECT id FROM project WHERE id = ?", [projectId]);
   if (!p[0]) return null;
   if (actor.kind === "system" || actor.role === "admin") return "integration_manager";
   return projectRoleFromRank(await effectiveProjectRank(actor.userId, projectId));
@@ -96,19 +95,19 @@ export const requireProjectWrite = (actor: Actor, projectId: number) => requireP
 export const requireProjectManage = (actor: Actor, projectId: number) =>
   requireProjectRole(actor, projectId, "integration_manager");
 
-// Design PDF export (issue 9): project read access (else 404), then a
+// Design export (PDF / JSON / YAML, issue 9): project read access (else 404), then a
 // Product owner / Project manager / Integration developer person role on the
 // project, or platform admin (else 403).
 export async function requireProjectExport(actor: Actor, projectId: number): Promise<void> {
   await requireProjectRead(actor, projectId);
-  if (!(await canExportPdf(actor, projectId))) {
-    throw new ForbiddenError("PDF export needs the Product owner, Project manager or Integration developer role on this project");
+  if (!(await canExport(actor, projectId))) {
+    throw new ForbiddenError("Design export requires the Product owner, Project manager or Integration developer role on this project");
   }
 }
 
 // Owning project of a project-scoped row; 404 if the row doesn't exist.
 export async function projectIdFor(table: ScopedTable, id: number): Promise<number> {
-  const s = await lookupScope(rawPool, table, id);
+  const s = await lookupScope(db, table, id);
   if (!s) throw new NotFoundError(`${table} #${id} not found`);
   return s.projectId;
 }
@@ -124,7 +123,7 @@ export async function authorizeRow(
   id: number,
   mode: "read" | "write",
 ): Promise<number> {
-  const s = await lookupScope(rawPool, table, id);
+  const s = await lookupScope(db, table, id);
   if (!s) throw new NotFoundError(`${table} #${id} not found`);
   const role = await projectRoleOf(actor, s.projectId);
   if (!role) throw new NotFoundError(`${table} #${id} not found`);
@@ -137,7 +136,7 @@ export async function authorizeRow(
 // SQL fragment restricting `project` rows (aliased by `col`) to the ones the
 // actor may see (direct, group and client-inherited grants).
 export function visibleProjectsFilter(actor: Actor, col = "id"): { sql: string; params: unknown[] } {
-  if (actor.kind === "system" || actor.role === "admin") return { sql: "1=1", params: [] };
+  if (actor.kind === "system" || actor.role === "admin") return { sql: "TRUE", params: [] };
   const e = effectiveProjectRoleSql(actor.userId);
   return { sql: `${col} IN (SELECT e.project_id FROM (${e.sql}) e)`, params: e.params };
 }
@@ -149,13 +148,13 @@ export function visibleProjectsFilter(actor: Actor, col = "id"): { sql: string; 
 // the client's projects, null when the client is invisible (or missing).
 // Admin and system actors are client_admin everywhere.
 export async function clientRoleOf(actor: Actor, clientId: number): Promise<ClientRole | "member" | null> {
-  const [c] = await rawPool.query<RowDataPacket[]>("SELECT id FROM client WHERE id = ?", [clientId]);
+  const c = await db.query("SELECT id FROM client WHERE id = ?", [clientId]);
   if (!c[0]) return null;
   if (actor.kind === "system" || actor.role === "admin") return "client_admin";
   const role = clientRoleFromRank(await effectiveClientRank(actor.userId, clientId));
   if (role) return role;
   const e = effectiveProjectRoleSql(actor.userId);
-  const [rows] = await rawPool.query<RowDataPacket[]>(
+  const rows = await db.query(
     `SELECT 1 FROM project p JOIN (${e.sql}) e ON e.project_id = p.id WHERE p.client_id = ? LIMIT 1`,
     [...e.params, clientId],
   );
@@ -179,7 +178,7 @@ export async function requireClientAdmin(actor: Actor, clientId: number): Promis
 // client (the people who may appoint integration managers).
 export async function isClientAdminOfProject(actor: Actor, projectId: number): Promise<boolean> {
   if (actor.kind === "system" || actor.role === "admin") return true;
-  const [rows] = await rawPool.query<RowDataPacket[]>("SELECT client_id FROM project WHERE id = ?", [projectId]);
+  const rows = await db.query("SELECT client_id FROM project WHERE id = ?", [projectId]);
   const clientId = rows[0]?.client_id;
   if (clientId == null) return false;
   return (await effectiveClientRank(actor.userId, Number(clientId))) >= 3;
@@ -188,7 +187,7 @@ export async function isClientAdminOfProject(actor: Actor, projectId: number): P
 // SQL fragment restricting `client` rows (aliased by `col`) to the visible
 // ones: a client-scope grant, or a visible project inside the client.
 export function visibleClientsFilter(actor: Actor, col = "id"): { sql: string; params: unknown[] } {
-  if (actor.kind === "system" || actor.role === "admin") return { sql: "1=1", params: [] };
+  if (actor.kind === "system" || actor.role === "admin") return { sql: "TRUE", params: [] };
   const c = effectiveClientRoleSql(actor.userId);
   const e = effectiveProjectRoleSql(actor.userId);
   return {

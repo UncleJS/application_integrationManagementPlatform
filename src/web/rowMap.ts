@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Form field keys are camelCase (matching the API body). DB rows come back
 // snake_case. These helpers translate row → initial form values without each
 // entity having to declare an explicit mapping.

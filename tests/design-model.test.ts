@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Pure unit tests of the design export model (issue 8): buildDocument() on a
 // hand-made Design, no database.
 import { describe, test, expect } from "bun:test";

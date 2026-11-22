@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // New project, on its own page. ?clientId=<id> (from a client page or a
 // filtered project list) fixes the client instead of offering a picker.
 import React, { useMemo, useState } from "react";

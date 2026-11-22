@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // RACI list/assign/archive, exercised the way the web RaciPanel
 // (src/web/components/RaciPanel.tsx) uses the API: list filtered by work item,
 // person name/email joined in, single Accountable enforced.

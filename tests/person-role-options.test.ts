@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Person role options: the allowed values of project_person.role are the
 // built-in roles + the client's options + the project's own options. Covers
 // who may manage each layer, locks, duplicates, inherited codes, the merged

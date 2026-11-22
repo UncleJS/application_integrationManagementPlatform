@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Per-environment overlays on endpoints and connections: upsert, list, remove
 // (archive), upsert again. An overlay is only reachable through its own parent,
 // and a locked project refuses changes.

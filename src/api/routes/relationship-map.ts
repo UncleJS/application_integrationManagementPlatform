@@ -1,11 +1,10 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Relationship map: every active entity of a project as a node, and every
 // link between them (FK columns and link tables) as an edge. Read-only; the
 // web Map tab draws it as a Mermaid flowchart.
 import { Elysia } from "elysia";
-import type { RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { authPlugin, requireProjectRead } from "../auth.ts";
 import { projectIdParams } from "../pagination.ts";
 
@@ -30,34 +29,34 @@ const short = (s: unknown, n = 60) => {
 };
 
 export async function buildRelationshipMap(projectId: number): Promise<{ nodes: MapNode[]; edges: MapEdge[] }> {
-  const q = async (sql: string) => (await rawPool.query<RowDataPacket[]>(sql, [projectId]))[0];
-  const q2 = async (sql: string) => (await rawPool.query<RowDataPacket[]>(sql, [projectId, projectId]))[0];
+  const q = (sql: string) => db.query(sql, [projectId]);
+  const q2 = (sql: string) => db.query(sql, [projectId, projectId]);
   const nodes: MapNode[] = [];
   const edges: MapEdge[] = [];
-  const add = (type: MapNodeType, r: RowDataPacket, stableId: string | null, label: string, tab: string) =>
+  const add = (type: MapNodeType, r: Row, stableId: string | null, label: string, tab: string) =>
     nodes.push({ key: key(type, r.id), type, id: Number(r.id), stableId, label, tab });
 
   const [
     systems, endpoints, connections, mappings, flows, sors, creds, fws, paths, people,
     frs, nfrs, brs,
   ] = await Promise.all([
-    q("SELECT id, stable_id, name FROM `system` WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
-    q("SELECT id, system_id, stable_id_dotted, name FROM endpoint WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id_dotted"),
-    q("SELECT id, stable_id, name, source_endpoint_id, dest_endpoint_id FROM connection WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
-    q("SELECT id, stable_id, entity, source_endpoint_id, target_endpoint_id FROM data_mapping WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
-    q("SELECT id, stable_id, name, trigger_endpoint_id FROM flow WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
-    q("SELECT id, entity, system_id FROM system_of_record WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY entity"),
+    q("SELECT id, stable_id, name FROM system WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
+    q("SELECT id, system_id, stable_id_dotted, name FROM endpoint WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id_dotted, id"),
+    q("SELECT id, stable_id, name, source_endpoint_id, dest_endpoint_id FROM connection WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
+    q("SELECT id, stable_id, entity, source_endpoint_id, target_endpoint_id FROM data_mapping WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
+    q("SELECT id, stable_id, name, trigger_endpoint_id FROM flow WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
+    q("SELECT id, entity, system_id FROM system_of_record WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY entity, id"),
     q("SELECT id, secret_type, store_location, connection_id, endpoint_id FROM credential_location WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
-    q("SELECT id, stable_id, dest_host, ports FROM firewall_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
+    q("SELECT id, stable_id, dest_host, ports FROM firewall_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
     q("SELECT id, component, host FROM path_intermediary WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
     // Own people and central people with an active membership.
     q2(`SELECT id, full_name FROM person WHERE archived_at_UTC IS NULL AND (
           (scope_type = 'project' AND project_id = ?) OR id IN
           (SELECT person_id FROM project_person_member WHERE project_id = ? AND archived_at_UTC IS NULL))
-        ORDER BY full_name`),
-    q("SELECT id, stable_id, statement FROM functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
-    q("SELECT id, stable_id, category FROM non_functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
-    q("SELECT id, stable_id, rule FROM business_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
+        ORDER BY full_name, id`),
+    q("SELECT id, stable_id, statement FROM functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
+    q("SELECT id, stable_id, category FROM non_functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
+    q("SELECT id, stable_id, rule FROM business_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
   ]);
 
   for (const r of systems) add("system", r, r.stable_id, short(r.name), open("systems", r.id));
@@ -98,21 +97,21 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
   // Link tables, scoped through their parent's project_id.
   const [flowMaps, flowConns, flowDeps, fwConns, fwFlows, pathTargets, sysPeople, connPeople] = await Promise.all([
     q(`SELECT l.flow_id, l.mapping_id, l.ordinal FROM flow_mapping l JOIN flow f ON f.id = l.flow_id
-        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL`),
+        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
     q(`SELECT l.flow_id, l.connection_id, l.ordinal FROM flow_connection l JOIN flow f ON f.id = l.flow_id
-        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL`),
+        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
     q(`SELECT l.flow_id, l.depends_on_flow_id FROM flow_dependency l JOIN flow f ON f.id = l.flow_id
-        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL`),
+        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
     q(`SELECT l.firewall_rule_id, l.connection_id FROM firewall_rule_connection l JOIN firewall_rule f ON f.id = l.firewall_rule_id
-        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL`),
+        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
     q(`SELECT l.firewall_rule_id, l.flow_id FROM firewall_rule_flow l JOIN firewall_rule f ON f.id = l.firewall_rule_id
-        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL`),
+        WHERE f.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
     q(`SELECT l.path_intermediary_id, l.target_type, l.target_id FROM path_intermediary_target l
-        JOIN path_intermediary p ON p.id = l.path_intermediary_id WHERE p.project_id = ? AND l.archived_at_UTC IS NULL`),
-    q(`SELECT l.system_id, l.person_id, l.responsibility FROM system_person l JOIN \`system\` s ON s.id = l.system_id
-        WHERE s.project_id = ? AND l.archived_at_UTC IS NULL`),
+        JOIN path_intermediary p ON p.id = l.path_intermediary_id WHERE p.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
+    q(`SELECT l.system_id, l.person_id, l.responsibility FROM system_person l JOIN system s ON s.id = l.system_id
+        WHERE s.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
     q(`SELECT l.connection_id, l.person_id, l.responsibility FROM connection_person l JOIN connection c ON c.id = l.connection_id
-        WHERE c.project_id = ? AND l.archived_at_UTC IS NULL`),
+        WHERE c.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
   ]);
 
   for (const r of flowMaps) edges.push({ from: key("flow", r.flow_id), to: key("data_mapping", r.mapping_id), label: `step ${r.ordinal}` });
@@ -121,7 +120,7 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
   for (const r of fwConns) edges.push({ from: key("firewall_rule", r.firewall_rule_id), to: key("connection", r.connection_id), label: "allows" });
   for (const r of fwFlows) edges.push({ from: key("firewall_rule", r.firewall_rule_id), to: key("flow", r.flow_id), label: "allows" });
   for (const r of pathTargets) {
-    // target_type is ENUM('connection','endpoint','flow'), all node types here.
+    // target_type is one of ('connection','endpoint','flow'), all node types here.
     edges.push({ from: key("path_intermediary", r.path_intermediary_id), to: key(r.target_type as MapNodeType, r.target_id), label: "on path" });
   }
   for (const r of sysPeople) {

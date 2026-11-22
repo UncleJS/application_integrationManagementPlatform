@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import React from "react";
 import type { ColumnDef } from "./components/EntityTable.tsx";
 import type { FieldDef } from "./components/EntityForm.tsx";
@@ -397,7 +397,7 @@ export const entityScreens: EntityScreenSchema[] = [
   },
   {
     path: "error-handling", label: "Error handling", singularLabel: "Error-handling policy",
-    description: "How failed records are retried, what happens on partial failure, dead-lettering and alerts. One active policy per project.",
+    description: "The documented error policy of the integration: how failed records are retried, what happens on partial failure, dead-lettering and alerts. One active policy per project.",
     listUrl: (p) => `/api/v1/projects/${p}/error-handling`,
     createUrl: (p) => `/api/v1/projects/${p}/error-handling`,
     columns: [
@@ -414,7 +414,8 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "retryBackoff", label: "Retry backoff", kind: "select", options: opts(ERROR_RETRY_BACKOFF) },
       { key: "retryBaseMs", label: "Retry base delay (ms)", kind: "number", placeholder: "1000" },
       { key: "partialFailure", label: "On partial failure", kind: "select", options: opts(ERROR_PARTIAL_FAILURE) },
-      { key: "deadLetterEnabled", label: "Dead-letter queue", kind: "boolean", placeholder: "Enabled", defaultValue: true },
+      { key: "deadLetterEnabled", label: "Dead-letter queue", kind: "boolean", placeholder: "Enabled", defaultValue: true,
+        help: "Documents whether the integration keeps records that keep failing in a dead-letter queue." },
       { key: "alertThreshold", label: "Alert threshold (failures)", kind: "number", placeholder: "1" },
       { key: "notificationTarget", label: "Notification target", kind: "text", placeholder: "e.g. #integration-alerts or ops@example.com" },
       { key: "notes", label: "Notes", kind: "textarea" },

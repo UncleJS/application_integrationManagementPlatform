@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // PDF renderer of the design export (issue 8): measures every Block with the
 // real fonts, lets paginate() place the pieces, then draws the title page,
 // the contents and the content pages with pdfkit. Wrapping is done here
@@ -13,7 +13,7 @@ import type { Block, Cell, DocModel, Fragment, MeasuredBlock, Page } from "./typ
 
 type Doc = InstanceType<typeof PDFDocument>;
 
-export const LICENSE_LINE = "© 2026 Jaco Steyn — CC-BY-NC-SA-4.0";
+export const LICENSE_LINE = "© 2026 UncleJS — Licensed under AGPL-3.0-or-later";
 
 // ---- Page geometry (PDF points) ------------------------------------------
 const PAGE_W = 595.28;         // A4 portrait

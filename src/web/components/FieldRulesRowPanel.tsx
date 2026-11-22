@@ -1,33 +1,37 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Field rules of a mapping: one line per target field, saying which source
 // field feeds it and how the value is transformed. Shown as a sub-line under
 // each mapping row, with a window to add, edit, archive and restore rules.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { rowToFormValues } from "../rowMap.ts";
-import { Button, Card, CardBody, CardHeader, ErrorBox, Pill } from "./ui.tsx";
+import { Button, Card, CardBody, CardHeader, ErrorBox, Notice, Pill, Textarea } from "./ui.tsx";
 import { EntityTable, type ColumnDef } from "./EntityTable.tsx";
 import { EntityForm, type FieldDef } from "./EntityForm.tsx";
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
 import { SummaryLinks } from "./SummaryLinks.tsx";
+import { KNOWN_TRANSFORMS } from "../../mapping/transform.ts";
 
 const ALL = 1000; // API max page size.
 
-// Mirrors KNOWN_TRANSFORMS in src/engine/transform.ts (not imported: the
-// engine module pulls in the database client).
-const TRANSFORMS: { value: string; label: string }[] = [
-  { value: "copy", label: "copy — value as is" },
-  { value: "trim", label: "trim — strip surrounding spaces" },
-  { value: "upper", label: "upper — UPPER CASE" },
-  { value: "lower", label: "lower — lower case" },
-  { value: "constant", label: "constant — fixed value (args.value)" },
-  { value: "concat", label: "concat — join fields (args.parts, args.sep)" },
-  { value: "coerce", label: "coerce — convert type (args.type)" },
-  { value: "enum_lookup", label: "enum_lookup — map codes (args.table)" },
-  { value: "json_path", label: "json_path — read a nested value (args.path)" },
-];
+// What each transform does, shown next to its name in the select.
+const TRANSFORM_HINTS: Record<string, string> = {
+  copy: "value as is",
+  trim: "strip surrounding spaces",
+  upper: "UPPER CASE",
+  lower: "lower case",
+  constant: "fixed value (args.value)",
+  concat: "join fields (args.parts, args.sep)",
+  coerce: "convert type (args.type)",
+  enum_lookup: "map codes (args.table)",
+  json_path: "read a nested value (args.path)",
+};
+const TRANSFORMS: { value: string; label: string }[] = KNOWN_TRANSFORMS.map((t) => ({
+  value: t,
+  label: TRANSFORM_HINTS[t] ? `${t} — ${TRANSFORM_HINTS[t]}` : t,
+}));
 
 const fieldRuleFields: FieldDef[] = [
   { key: "ordinal", label: "Order", kind: "number", placeholder: "0", help: "Rules are applied in ascending order." },
@@ -136,6 +140,7 @@ function ManageBody({ mappingId, rows, onReload, canWrite }: {
   const [showArchived, setShowArchived] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
 
   async function setArchived(id: number, archive: boolean) {
     setBusy(id); setErr(null);
@@ -201,12 +206,19 @@ function ManageBody({ mappingId, rows, onReload, canWrite }: {
           Show archived
           {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
         </label>
-        {canWrite && (
-          <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>
-            {creating ? "Cancel" : "New field rule"}
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => setPreviewing((v) => !v)}>
+            {previewing ? "Hide preview" : "Preview"}
           </Button>
-        )}
+          {canWrite && (
+            <Button onClick={() => { setCreating((c) => !c); setEditing(null); }}>
+              {creating ? "Cancel" : "New field rule"}
+            </Button>
+          )}
+        </div>
       </div>
+
+      {previewing && <PreviewCard mappingId={mappingId} rows={rows} />}
 
       {err && <ErrorBox>{err}</ErrorBox>}
 
@@ -263,5 +275,88 @@ function ManageBody({ mappingId, rows, onReload, canWrite }: {
         emptyText={showArchived ? "No field rules." : canWrite ? "No active field rules. Click 'New field rule' to add one." : "No active field rules."}
       />
     </div>
+  );
+}
+
+interface PreviewResult { ok: boolean; out?: Record<string, unknown>; errors?: string[]; warnings?: string[] }
+
+// A sample source record with one empty value per source field the active
+// rules read, as a starting point for the preview.
+function sampleSkeleton(rows: FieldRuleRow[] | null): string {
+  const keys = new Set<string>();
+  for (const r of rows ?? []) {
+    if (r.archived_at_UTC != null) continue;
+    if (r.source_field && r.source_field !== "*") keys.add(r.source_field);
+    const args = r.transform_args;
+    const parsed = typeof args === "string" ? (() => { try { return JSON.parse(args); } catch { return null; } })() : args;
+    if (r.transform === "concat" && parsed && Array.isArray((parsed as { parts?: unknown }).parts)) {
+      for (const part of (parsed as { parts: unknown[] }).parts) keys.add(String(part));
+    }
+  }
+  const o: Record<string, string> = {};
+  for (const k of keys) o[k] = "";
+  return JSON.stringify(o, null, 2);
+}
+
+// Runs a sample record through the mapping's active rules on the server.
+// Read-only, so viewers and locked projects can use it too.
+function PreviewCard({ mappingId, rows }: { mappingId: number; rows: FieldRuleRow[] | null }): JSX.Element {
+  const skeleton = useMemo(() => sampleSkeleton(rows), [rows]);
+  const [sample, setSample] = useState<string | null>(null); // null: show the skeleton
+  const [result, setResult] = useState<PreviewResult | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const text = sample ?? skeleton;
+
+  async function run() {
+    setErr(null); setResult(null);
+    let record: unknown;
+    try { record = JSON.parse(text); } catch (e) {
+      setErr(`Invalid JSON: ${(e as Error).message}`);
+      return;
+    }
+    if (record == null || typeof record !== "object" || Array.isArray(record)) {
+      setErr("The sample record must be a JSON object.");
+      return;
+    }
+    setRunning(true);
+    try {
+      setResult(await api.post<PreviewResult>(`/api/v1/mappings/${mappingId}/preview`, { record: record as Record<string, unknown> }));
+    } catch (e) { setErr(errorMessage(e)); }
+    finally { setRunning(false); }
+  }
+
+  return (
+    <Card>
+      <CardHeader>Preview</CardHeader>
+      <CardBody className="space-y-2">
+        <label className="block text-xs text-foreground" htmlFor={`preview-${mappingId}`}>
+          Sample source record (JSON). Nothing is saved.
+        </label>
+        <Textarea id={`preview-${mappingId}`} rows={8} className="font-mono text-xs" spellCheck={false}
+          value={text} onChange={(e) => setSample(e.target.value)} />
+        <div className="flex justify-end">
+          <Button disabled={running} onClick={() => void run()}>{running ? "Running…" : "Run preview"}</Button>
+        </div>
+        {err && <ErrorBox>{err}</ErrorBox>}
+        {result && !result.ok && (
+          <ErrorBox>
+            <div className="font-semibold">The record does not pass the rules:</div>
+            <ul className="ml-4 list-disc">{(result.errors ?? []).map((m, i) => <li key={i}>{m}</li>)}</ul>
+          </ErrorBox>
+        )}
+        {result?.ok && (
+          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-elevated p-2 font-mono text-xs text-foreground">
+            {JSON.stringify(result.out ?? {}, null, 2)}
+          </pre>
+        )}
+        {result && (result.warnings?.length ?? 0) > 0 && (
+          <Notice>
+            <div className="font-semibold">Warnings</div>
+            <ul className="ml-4 list-disc">{result.warnings!.map((m, i) => <li key={i}>{m}</li>)}</ul>
+          </Notice>
+        )}
+      </CardBody>
+    </Card>
   );
 }

@@ -13,6 +13,9 @@ import { rowToFormValues } from "../rowMap.ts";
 import { canWriteProject, isClientAdmin, useMe, useReloadMe } from "../access.ts";
 import { useProjectFields, withClientId } from "./projectFields.ts";
 import { PeopleRolesTab, ProjectRolesTab } from "./ProjectAccess.tsx";
+import { EntityScreen } from "./EntityScreen.tsx";
+import { entityScreens } from "../entitySchemas.ts";
+import { OVERVIEW_ENTITY_TABS } from "../overviewTabs.ts";
 
 interface ProjectRow {
   id: number;
@@ -37,6 +40,11 @@ const COUNT_ENTITIES = [
 const COUNT_LIMIT = 1000;
 
 interface CountCell { active: number; capped: boolean; error?: string }
+
+// Risks, assumptions and open questions: entity lists shown as Overview tabs.
+const overviewEntitySchemas = OVERVIEW_ENTITY_TABS
+  .map((p) => entityScreens.find((es) => es.path === p))
+  .filter((es): es is NonNullable<typeof es> => es != null);
 
 export function ProjectOverview(): JSX.Element {
   const { projectId } = useParams();
@@ -83,6 +91,19 @@ export function ProjectOverview(): JSX.Element {
 
   // ?edit=1 (the list's Edit button): open the Description tab in edit mode,
   // then drop the flag so a reload or Close doesn't reopen the form.
+  const activeTab = params.get("tab");
+  const prevTab = React.useRef(activeTab);
+  useEffect(() => {
+    if (prevTab.current === activeTab) return;
+    prevTab.current = activeTab;
+    if (!params.has("archived") && !params.has("offset")) return;
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("archived"); next.delete("offset");
+      return next;
+    }, { replace: true });
+  }, [activeTab, params, setParams]);
+
   const wantsEdit = params.get("edit") === "1";
   useEffect(() => {
     if (!wantsEdit || !project) return;
@@ -184,6 +205,9 @@ export function ProjectOverview(): JSX.Element {
         ) },
         { key: "access", label: "Project roles", content: <ProjectRolesTab projectId={String(project.id)} /> },
         { key: "people-roles", label: "People roles", content: <PeopleRolesTab projectId={String(project.id)} /> },
+        ...overviewEntitySchemas.map((es) => ({
+          key: es.path, label: es.label, content: <EntityScreen key={es.path} schema={es} embedded />,
+        })),
       ]} />
     </div>
   );

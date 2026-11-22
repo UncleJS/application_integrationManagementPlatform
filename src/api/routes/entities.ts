@@ -5,6 +5,8 @@ import { crudRoutes } from "../crud.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { isAllowedPersonRole } from "../../repo/personRoles.ts";
 import { ValidationError } from "../../shared/errors.ts";
+import { literalUnion } from "../pagination.ts";
+import { ERROR_PARTIAL_FAILURE, ERROR_RETRY_BACKOFF } from "../../shared/enums.ts";
 
 // Generic CRUD for entities that don't need special stable-id issuance.
 // Adding a new sub-entity to the platform is, by design, just a new entry here
@@ -69,9 +71,9 @@ const pathBody = t.Object({
 
 const errorHandlingBody = t.Object({
   retryMax: t.Optional(t.Integer({ minimum: 0 })),
-  retryBackoff: t.Optional(t.Union([t.Literal("fixed"), t.Literal("linear"), t.Literal("exponential")])),
+  retryBackoff: t.Optional(literalUnion(ERROR_RETRY_BACKOFF)),
   retryBaseMs: t.Optional(t.Integer({ minimum: 0 })),
-  partialFailure: t.Optional(t.Union([t.Literal("continue"), t.Literal("halt"), t.Literal("rollback")])),
+  partialFailure: t.Optional(literalUnion(ERROR_PARTIAL_FAILURE)),
   deadLetterEnabled: t.Optional(t.Boolean()),
   alertThreshold: t.Optional(t.Integer({ minimum: 0 })),
   notificationTarget: t.Optional(t.String({ maxLength: 255 })),

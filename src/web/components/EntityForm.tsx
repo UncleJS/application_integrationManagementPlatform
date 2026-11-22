@@ -24,6 +24,8 @@ export interface FieldDef {
   render?: (ctx: EntityFormContext) => React.ReactNode;
   // Shown only when editing an existing row (e.g. server-issued IDs).
   editOnly?: boolean;
+  // Starting value in create mode (e.g. a checkbox whose DB default is true).
+  defaultValue?: unknown;
   // Called after the user changes this field. The returned values fill other
   // fields, but only fields that are still empty (user input is never
   // overwritten). Errors are ignored.
@@ -74,7 +76,11 @@ export function EntityForm({
   context?: EntityFormContext;
 }) {
   const formId = useId();
-  const [values, setValues] = useState<Record<string, unknown>>(() => ({ ...(initial ?? {}) }));
+  const [values, setValues] = useState<Record<string, unknown>>(() => {
+    const v: Record<string, unknown> = { ...(initial ?? {}) };
+    if (initial == null) for (const f of fields) if (f.defaultValue !== undefined) v[f.key] = f.defaultValue;
+    return v;
+  });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const editing = initial != null;

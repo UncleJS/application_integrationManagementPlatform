@@ -10,8 +10,8 @@ import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { assertParentWritable, assertProjectWritable, assertSameProject } from "../../repo/scope.ts";
 import { authPlugin, authorizeRow, requireProjectRead, requireProjectWrite } from "../auth.ts";
 import { loadRow, patchSchema, pickCols, setArchived, updateRow, upsertOverlay } from "../crud.ts";
-import { idParams, literalUnion, paginationQuery, parsePagination, pageClause, projectIdParams } from "../pagination.ts";
-import { CONNECTION_PROTOCOL, CONNECTION_DIRECTION } from "../../shared/enums.ts";
+import { idParams, literalUnion, numericParams, paginationQuery, parsePagination, pageClause, projectIdParams } from "../pagination.ts";
+import { CONNECTION_PROTOCOL, CONNECTION_DIRECTION, CONNECTION_PERSON_SIDE } from "../../shared/enums.ts";
 
 const connBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -45,9 +45,40 @@ const overlayBody = t.Object({
 const connectionPersonBody = t.Object({
   personId: t.Integer({ minimum: 1 }),
   responsibility: t.String({ minLength: 1, maxLength: 64 }),
-  side: t.Union([t.Literal("source"), t.Literal("destination"), t.Literal("network"), t.Literal("both")]),
+  side: literalUnion(CONNECTION_PERSON_SIDE),
   notes: t.Optional(t.String()),
 });
+
+// null responsibility / side are ignored (both columns are NOT NULL).
+const connectionPersonPatch = t.Object({
+  responsibility: t.Optional(t.Union([t.String({ minLength: 1, maxLength: 64 }), t.Null()])),
+  side: t.Optional(t.Union([literalUnion(CONNECTION_PERSON_SIDE), t.Null()])),
+  notes: t.Optional(t.Union([t.String(), t.Null()])),
+});
+
+// Owning-project check for the connection's child tables (no project_id column).
+const CONNECTION_PERSON_SCOPE = "connection_id IN (SELECT id FROM connection WHERE project_id = ?)";
+const CONNECTION_OVERLAY_SCOPE = CONNECTION_PERSON_SCOPE;
+
+const connectionPersonParams = numericParams("id", "linkId");
+const connectionOverlayParams = numericParams("id", "overlayId");
+
+type Actor = Parameters<typeof authorizeRow>[0];
+
+// Resolve a child row of a connection for a write: the caller must be able to
+// write the row's project, and the row must belong to the connection in the URL.
+async function authorizeConnectionChild(
+  actor: Actor, table: "connection_person" | "connection_env_overlay", connectionId: number, childId: number,
+): Promise<number> {
+  const projectId = await authorizeRow(actor, table, childId, "write");
+  const [rows] = await rawPool.query<RowDataPacket[]>(
+    `SELECT connection_id FROM ${table} WHERE id = ?`, [childId],
+  );
+  if (!rows[0] || Number(rows[0].connection_id) !== connectionId) {
+    throw new NotFoundError(`${table} #${childId} not found on connection #${connectionId}`);
+  }
+  return projectId;
+}
 
 const CONN_COLS: Record<string, string> = {
   name: "name", sourceEndpointId: "source_endpoint_id", destEndpointId: "dest_endpoint_id",
@@ -127,7 +158,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
   .get("/connections/:id/overlays", async ({ params, query, actor }) => {
     await authorizeRow(actor, "connection", params.id, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM connection_env_overlay WHERE connection_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
+      `SELECT * FROM connection_env_overlay WHERE connection_id = ? AND archived_at_UTC IS NULL ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.id],
     );
     return rows;
@@ -148,6 +179,14 @@ export const connectionRoutes = new Elysia({ name: "connections" })
       },
     });
   }, { params: idParams, body: overlayBody, detail: { tags: ["connections"], summary: "Upsert env overlay for connection" } })
+  .post("/connections/:id/overlays/:overlayId/archive", async ({ params, actor, requestId }) => {
+    const projectId = await authorizeConnectionChild(actor, "connection_env_overlay", params.id, params.overlayId);
+    await assertParentWritable(rawPool, "connection", params.id);
+    return setArchived({
+      actor, requestId, table: "connection_env_overlay", entityType: "connection_env_overlay", id: params.overlayId, projectId,
+      archive: true, scopeSql: CONNECTION_OVERLAY_SCOPE,
+    });
+  }, { params: connectionOverlayParams, detail: { tags: ["connections"], summary: "Remove (archive) an env overlay from a connection" } })
   .post("/connections/:id/people", async ({ params, body, actor, requestId }) => {
     const connectionId = params.id;
     const projectId = await authorizeRow(actor, "connection", connectionId, "write");
@@ -170,8 +209,27 @@ export const connectionRoutes = new Elysia({ name: "connections" })
     await authorizeRow(actor, "connection", params.id, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
       `SELECT cp.*, p.full_name, p.email FROM connection_person cp JOIN person p ON p.id = cp.person_id
-        WHERE cp.connection_id = ? ORDER BY cp.created_at_UTC DESC, cp.id DESC${pageClause(parsePagination(query))}`,
+        WHERE cp.connection_id = ? AND cp.archived_at_UTC IS NULL ORDER BY cp.created_at_UTC DESC, cp.id DESC${pageClause(parsePagination(query))}`,
       [params.id],
     );
     return rows;
-  }, { params: idParams, query: paginationQuery, detail: { tags: ["connections"], summary: "List people attached to a connection" } });
+  }, { params: idParams, query: paginationQuery, detail: { tags: ["connections"], summary: "List people attached to a connection" } })
+  .patch("/connections/:id/people/:linkId", async ({ params, body, actor, requestId }) => {
+    const projectId = await authorizeConnectionChild(actor, "connection_person", params.id, params.linkId);
+    const set = pickCols(body as Record<string, unknown>, { responsibility: "responsibility", side: "side", notes: "notes" });
+    if (set.responsibility === null) delete set.responsibility;
+    if (set.side === null) delete set.side;
+    return updateRow({
+      actor, requestId, table: "connection_person", entityType: "connection_person", id: params.linkId, projectId, set,
+      scopeSql: CONNECTION_PERSON_SCOPE,
+      beforeWrite: async (conn) => { await assertParentWritable(conn, "connection", params.id); },
+    });
+  }, { params: connectionPersonParams, body: connectionPersonPatch, detail: { tags: ["connections"], summary: "Change a person's responsibility, side or notes on a connection" } })
+  .post("/connections/:id/people/:linkId/archive", async ({ params, actor, requestId }) => {
+    const projectId = await authorizeConnectionChild(actor, "connection_person", params.id, params.linkId);
+    await assertParentWritable(rawPool, "connection", params.id);
+    return setArchived({
+      actor, requestId, table: "connection_person", entityType: "connection_person", id: params.linkId, projectId,
+      archive: true, scopeSql: CONNECTION_PERSON_SCOPE,
+    });
+  }, { params: connectionPersonParams, detail: { tags: ["connections"], summary: "Remove (archive) a person from a connection" } });

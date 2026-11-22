@@ -12,6 +12,7 @@ import { EntityForm } from "./EntityForm.tsx";
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
 import { SummaryLinks } from "./SummaryLinks.tsx";
+import { EnvOverlaysPanel } from "./EnvOverlaysPanel.tsx";
 
 interface SystemRow {
   id: number;
@@ -32,10 +33,13 @@ interface EndpointRow {
 }
 
 
-function endpointLabel(r: EndpointRow): string {
-  const id = r.stable_id_dotted ?? (r.system_stable_id && r.local_seq != null
+function endpointId(r: EndpointRow): string {
+  return r.stable_id_dotted ?? (r.system_stable_id && r.local_seq != null
     ? `${r.system_stable_id}.E${r.local_seq}` : `#${r.id}`);
-  return `${id} — ${r.name}`;
+}
+
+function endpointLabel(r: EndpointRow): string {
+  return `${endpointId(r)} — ${r.name}`;
 }
 
 export function EndpointsRowPanel({
@@ -124,6 +128,7 @@ export function EndpointsRowPanel({
       >
         <EndpointsManageBody
           systemId={system.id}
+          projectId={projectId}
           rows={rows}
           onReload={afterMutate}
           initialEditId={editId}
@@ -135,9 +140,10 @@ export function EndpointsRowPanel({
 }
 
 function EndpointsManageBody({
-  systemId, rows, onReload, initialEditId, canWrite,
+  systemId, projectId, rows, onReload, initialEditId, canWrite,
 }: {
   systemId: number;
+  projectId: string;
   rows: EndpointRow[] | null;
   onReload: () => Promise<void>;
   initialEditId?: number | null;   // open this endpoint's editor once rows load
@@ -284,6 +290,7 @@ function EndpointsManageBody({
         onRow={canWrite ? (r) => { setEditing(r); setCreating(false); } : undefined}
         canOpen={(r) => r.archived_at_UTC == null}
         rowLabel={() => "Open to edit"}
+        rowExtras={(r) => <EnvOverlaysPanel kind="endpoint" owner={{ id: r.id, name: r.name, stable_id_dotted: endpointId(r) }} projectId={projectId} />}
         emptyText={showArchived ? "No endpoints." : canWrite ? "No active endpoints. Click 'New endpoint' to add one." : "No active endpoints."}
       />
     </div>

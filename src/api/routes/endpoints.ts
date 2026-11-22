@@ -49,6 +49,23 @@ const ENDPOINT_COLS: Record<string, string> = {
 };
 
 const systemIdParams = numericParams("systemId");
+const endpointOverlayParams = numericParams("id", "overlayId");
+
+// Owning-project check for endpoint_env_overlay (no project_id column).
+const ENDPOINT_OVERLAY_SCOPE = "endpoint_id IN (SELECT id FROM endpoint WHERE project_id = ?)";
+
+// Resolve an overlay for a write: the caller must be able to write its
+// project, and the overlay must belong to the endpoint in the URL.
+async function authorizeEndpointOverlay(actor: Parameters<typeof authorizeRow>[0], endpointId: number, overlayId: number): Promise<number> {
+  const projectId = await authorizeRow(actor, "endpoint_env_overlay", overlayId, "write");
+  const [rows] = await rawPool.query<RowDataPacket[]>(
+    "SELECT endpoint_id FROM endpoint_env_overlay WHERE id = ?", [overlayId],
+  );
+  if (!rows[0] || Number(rows[0].endpoint_id) !== endpointId) {
+    throw new NotFoundError(`endpoint_env_overlay #${overlayId} not found on endpoint #${endpointId}`);
+  }
+  return projectId;
+}
 
 export const endpointRoutes = new Elysia({ name: "endpoints" })
   .use(authPlugin())
@@ -116,7 +133,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
   .get("/endpoints/:id/overlays", async ({ params, query, actor }) => {
     await authorizeRow(actor, "endpoint", params.id, "read");
     const [rows] = await rawPool.query<RowDataPacket[]>(
-      `SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
+      `SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ? AND archived_at_UTC IS NULL ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.id],
     );
     return rows;
@@ -131,4 +148,12 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
       environmentId: b.environmentId,
       values: { base_url: b.baseUrl ?? null, notes: b.notes ?? null },
     });
-  }, { params: idParams, body: overlayBody, detail: { tags: ["endpoints"], summary: "Upsert an environment overlay for an endpoint" } });
+  }, { params: idParams, body: overlayBody, detail: { tags: ["endpoints"], summary: "Upsert an environment overlay for an endpoint" } })
+  .post("/endpoints/:id/overlays/:overlayId/archive", async ({ params, actor, requestId }) => {
+    const projectId = await authorizeEndpointOverlay(actor, params.id, params.overlayId);
+    await assertParentWritable(rawPool, "endpoint", params.id);
+    return setArchived({
+      actor, requestId, table: "endpoint_env_overlay", entityType: "endpoint_env_overlay", id: params.overlayId, projectId,
+      archive: true, scopeSql: ENDPOINT_OVERLAY_SCOPE,
+    });
+  }, { params: endpointOverlayParams, detail: { tags: ["endpoints"], summary: "Remove (archive) an environment overlay from an endpoint" } });

@@ -21,7 +21,9 @@ import { useListView, useOpenRecord } from "../listNav.ts";
 // global standard is archive-only. The route element is keyed by schema.path
 // and the app shell keys by project, so state never leaks between screens.
 
-export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.Element {
+// `embedded`: shown inside another page (e.g. an Overview tab), so record
+// links are absolute (`/projects/:id/<path>/<id>`) instead of relative.
+export function EntityScreen({ schema, embedded = false }: { schema: EntityScreenSchema; embedded?: boolean }): JSX.Element {
   const { projectId } = useParams();
   const view = useListView();
   const { showArchived, setShowArchived } = view;
@@ -31,7 +33,10 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
   const { rows, err, setErr } = list;
   const [busy, setBusy] = useState<number | null>(null);
   const [params] = useSearchParams();
-  const openRecord = useOpenRecord();
+  const openRecordRaw = useOpenRecord();
+  const openRecord = React.useCallback((to: string, opts?: { replace?: boolean }) =>
+    openRecordRaw(embedded ? `/projects/${projectId}/${schema.path}/${to}` : to, opts),
+  [openRecordRaw, embedded, projectId, schema.path]);
   const openId = Number(params.get("open")) || null;
 
   // Old deep links (?open=<id>) now go to the record's own page.

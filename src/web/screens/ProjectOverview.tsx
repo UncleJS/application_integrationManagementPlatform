@@ -250,10 +250,10 @@ function IntegrationManagerCard({ projectId, clientId }: { projectId: string; cl
           <div>No integration manager yet.{canAppoint ? "" : " A platform admin or client admin appoints one."}</div>
         )}
         {editing && (
-          <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+          <div className="flex flex-wrap items-start gap-2 border-t border-border pt-3">
             <PrincipalPicker type="user" value={pick} onChange={(id) => setPick(id)} disabled={busy} />
-            <Button onClick={appoint} disabled={busy || !pick}>{busy ? "Saving…" : "Appoint"}</Button>
-            <Button variant="ghost" onClick={() => { setEditing(false); setPick(""); }} disabled={busy}>Cancel</Button>
+            <Button className="mt-5" onClick={appoint} disabled={busy || !pick}>{busy ? "Saving…" : "Appoint"}</Button>
+            <Button className="mt-5" variant="ghost" onClick={() => { setEditing(false); setPick(""); }} disabled={busy}>Cancel</Button>
           </div>
         )}
       </CardBody>

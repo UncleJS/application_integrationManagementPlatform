@@ -140,9 +140,9 @@ export function GroupMembers({ group }: { group: GroupRow }): JSX.Element {
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-start gap-2 border-t border-border pt-3">
         <PrincipalPicker type="user" value={pick} onChange={(id) => setPick(id)} disabled={busy} exclude={memberIds} />
-        <Button disabled={busy || !pick} onClick={() => run(async () => { await api.post(base, { userId: Number(pick) }); setPick(""); })}>Add</Button>
+        <Button className="mt-5" disabled={busy || !pick} onClick={() => run(async () => { await api.post(base, { userId: Number(pick) }); setPick(""); })}>Add</Button>
       </div>
     </div>
   );

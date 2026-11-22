@@ -46,7 +46,7 @@ export function EntityDetail({ schema }: { schema: EntityScreenSchema }): JSX.El
   const back = useBackToList(listPath);
   const canWrite = useCanWriteProject(projectId);
   const { row, err, reload } = useEntityRow(schema, projectId, id);
-  const label = singular(schema.label);
+  const label = schema.singularLabel ?? singular(schema.label);
   const readOnly = !!row && !!schema.readOnlyRow?.(row);
   const extras = row && projectId && row.archived_at_UTC == null && schema.detailExtras
     ? schema.detailExtras(row, { projectId, canWrite, back, reload })

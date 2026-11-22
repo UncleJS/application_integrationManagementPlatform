@@ -52,6 +52,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [`reconcile`](#reconcile)
   - [`audit`](#audit)
   - [`webhooks`](#webhooks)
+- [API-only by design](#api-only-by-design)
 - [API examples with `curl`](#api-examples-with-curl)
   - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
   - [List projects](#list-projects)
@@ -181,7 +182,7 @@ The API has no `DELETE` verb.
 
 - Remove a row with `POST …/:id/archive` and bring it back with `POST …/:id/restore`. Archiving an already-archived row, or restoring an active one, returns `409`.
 - Writes into an archived project or under an archived parent return `409`.
-- Lists return active and archived rows together, and clients filter on `archived_at_UTC`. The exceptions are `members` and `dead-letter`, which hide archived rows unless you pass `?archived=true`.
+- Lists return active and archived rows together, and clients filter on `archived_at_UTC`. The exceptions are `members` and `dead-letter`, which hide archived rows unless you pass `?archived=true`, and the overlay and people lists of endpoints and connections (`/endpoints/:id/overlays`, `/connections/:id/overlays`, `/connections/:id/people`), which return only active rows.
 - Link rows (flow↔connection, flow↔mapping, firewall rule↔connection/flow) are unlinked through `…/archive` routes. Archived links stay as history; linking the same pair again creates a new link row.
 
 [↑ Back to TOC](#table-of-contents)
@@ -301,7 +302,7 @@ The tables below write that as "generic CRUD".
 | `GET` | `/projects/:projectId/environments` | Read | Environments in `ordinal` order |
 | `GET` | `/projects/:projectId/relationship-map` | Read | Every active (non-archived) record in the project as nodes, and the links between them as edges. Used by the **Map** tab |
 | `GET` | `/projects/:projectId/export.pdf` | Admin, or Product owner / Project manager / Integration developer | The project's full design as a printable PDF (`application/pdf`, sent as an attachment named `<stable_id>-design-<yyyy-MM-dd>.pdf`). Used by **Export PDF** in the project bar |
-| — | `/projects/:projectId/environments-crud` | Generic CRUD | Add, rename or archive environments |
+| — | `/projects/:projectId/environments-crud` | Generic CRUD | Add, rename or archive environments. Body `{code, name, ordinal?, notes?}` (`code` at most 16 characters, `name` at most 64). Used by the **Environments** tab |
 
 The relationship map is read-only and open to any project member (viewer or editor); non-members get `404`. Its shape:
 
@@ -330,6 +331,16 @@ The design export (`export.pdf`) is read-only too, but restricted: platform admi
 | `POST` | `/projects/:projectId/members` | Editor | Body `{ "email": "…", "role": "editor" \| "viewer" }`. Returns `404` if no active user has that email and `409` if they're already a member |
 | `PATCH` | `/projects/:projectId/members/:id` | Editor | Body `{ "role": … }` |
 | `POST` | `/projects/:projectId/members/:id/archive`, `/restore` | Editor | Remove or restore the membership. Restoring a user who already has an active membership returns `409` |
+
+These legacy routes are kept for API compatibility. The web UI uses the role grants below instead (the **Project roles** tab on the project Overview); see [API-only by design](#api-only-by-design).
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/projects/:projectId/roles[?includeArchived=true]` | Read | Role grants on the project, plus the grants on its client marked as inherited |
+| `POST` | `/projects/:projectId/roles` | Integration manager or higher | Body `{principalType: "user" \| "group", userId?, groupId?, role}`. Only a platform admin or `client_admin` may grant `integration_manager` |
+| `GET` / `POST` | `/clients/:clientId/roles` | Client read / global `admin` or `client_admin` | Role grants at client scope |
+| `PATCH` | `/roles/:roleId` | Who may manage the grant | Body `{role}` |
+| `POST` | `/roles/:roleId/archive`, `/restore` | Who may manage the grant | Revoke or restore a grant |
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -414,7 +425,8 @@ A value that fails the rule returns `422` with a validation error.
 | `GET` / `POST` | `/systems/:systemId/endpoints` | Read / Editor | List or create an endpoint. Create issues the system-local sequence (`SYS-A.E1`) |
 | `GET` / `PATCH` | `/endpoints/:id` | Read / Editor | Get or update |
 | `POST` | `/endpoints/:id/archive`, `/restore` | Editor | Lifecycle |
-| `GET` / `POST` | `/endpoints/:id/overlays` | Read / Editor | Per-environment `baseUrl` override. `POST` upserts the active overlay for `environmentId` |
+| `GET` / `POST` | `/endpoints/:id/overlays` | Read / Editor | Per-environment `baseUrl` override. `GET` returns only active overlays. `POST` body `{environmentId, baseUrl?, notes?}` upserts the active overlay for `environmentId` |
+| `POST` | `/endpoints/:id/overlays/:overlayId/archive` | Editor | Remove (archive) an overlay; the endpoint falls back to the system's base URL in that environment |
 
 On a webhook endpoint, `webhookSecretEnvVar` holds the **name** of the env var with that endpoint's HMAC secret. The name must match `^IMP_(SYS|WEBHOOK)_[A-Z0-9_]+$`, or the request fails with `422`.
 
@@ -427,8 +439,13 @@ On a webhook endpoint, `webhookSecretEnvVar` holds the **name** of the env var w
 | `GET` / `POST` | `/projects/:projectId/connections` | Read / Editor | List or create a connection. Create issues `CONN-NN` |
 | `GET` / `PATCH` | `/connections/:id` | Read / Editor | Get or update |
 | `POST` | `/connections/:id/archive`, `/restore` | Editor | Lifecycle |
-| `GET` / `POST` | `/connections/:id/overlays` | Read / Editor | Per-environment host, IP, CIDR and port overrides. `POST` upserts |
-| `GET` / `POST` | `/connections/:id/people` | Read / Editor | Attach people with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`). `personId` must be one of the project's people (own or member) |
+| `GET` / `POST` | `/connections/:id/overlays` | Read / Editor | Per-environment host, IP, CIDR and port overrides. `GET` returns only active overlays. `POST` body `{environmentId, sourceHost?, sourceIp?, sourceCidr?, destHost?, destIp?, destCidr?, ports?, notes?}` upserts the active overlay for `environmentId` |
+| `POST` | `/connections/:id/overlays/:overlayId/archive` | Editor | Remove (archive) an overlay; the connection falls back to its own values in that environment |
+| `GET` / `POST` | `/connections/:id/people` | Read / Editor | `GET` returns only active links. `POST` body `{personId, responsibility, side, notes?}` attaches a person with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`). `personId` must be one of the project's people (own or member) |
+| `PATCH` | `/connections/:id/people/:linkId` | Editor | Body `{responsibility?, side?, notes?}`. `null` for `responsibility` or `side` is ignored (both are required columns); `null` clears `notes` |
+| `POST` | `/connections/:id/people/:linkId/archive` | Editor | Remove (archive) a person from the connection |
+
+The UI offers these `responsibility` values: `source_sme`, `dest_sme`, `firewall_engineer`, `security_approver`, `cert_owner`, `proxy_owner`, `vpn_owner`, `dns_owner`, `oncall`. An `:overlayId` or `:linkId` that doesn't belong to the connection returns `404`.
 
 Network fields in the connection create / update body and in the overlay `POST` body (all optional; an empty string or `null` skips the check):
 
@@ -452,6 +469,8 @@ A host or IP that fails its rule returns `422` with a validation error. The IPs 
 | `GET` / `POST` | `/mappings/:id/field-rules` | Read / Editor | List field rules (in `ordinal` order) or add one |
 | `PATCH` | `/field-rules/:id` | Editor | Update |
 | `POST` | `/field-rules/:id/archive`, `/restore` | Editor | Lifecycle |
+
+Field-rule body: `{ordinal?, sourceField, sourceType?, targetField, targetType?, transform?, transformArgs?, required?, defaultIfEmpty?, notes?}`. `sourceField` and `targetField` are required on create; `transform` defaults to `copy`; `transformArgs` is any JSON value. Rules apply in `ordinal` order. The **Field rules** panel on the Mappings tab uses these routes.
 
 For the field-rule `transform` / `transform_args` operators, see [`engine.md`](./engine.md#the-transform-dsl).
 
@@ -494,7 +513,7 @@ These are all generic CRUD under `/projects/:projectId/…`:
 | `functional-reqs` | Server-issued `FR-NN` |
 | `non-functional-reqs` | Server-issued `NFR-NN` |
 | `business-rules` | Server-issued `BR-NN` |
-| `error-handling` | The project's error-handling policy row (seeded when the project is created) |
+| `error-handling` | The project's error-handling policies (a default row is seeded when the project is created). Body `{retryMax?, retryBackoff?: "fixed" \| "linear" \| "exponential", retryBaseMs?, partialFailure?: "continue" \| "halt" \| "rollback", deadLetterEnabled?, alertThreshold?, notificationTarget?, notes?}`. Used by the **Error handling** tab; the built-in engine doesn't read it yet |
 | `open-questions`, `assumptions`, `risks`, `glossary` | Scoping logs |
 
 [↑ Back to TOC](#table-of-contents)
@@ -669,6 +688,18 @@ Responses:
 | `413` | Body over 1 MiB |
 | `422` | Empty body, or JSON that isn't a non-empty object (array, string, number, `null`, `{}`) |
 | `503` | `webhook_not_configured`: no secret available |
+
+[↑ Back to TOC](#table-of-contents)
+
+## API-only by design
+
+Almost every route has a screen in the web UI. These routes intentionally have none:
+
+| Routes | Why there is no UI |
+|---|---|
+| `GET /flow-runs/:id`, `GET /flow-runs/:id/records`, `GET /flows/:id/preflight-reports`, `GET /projects/:projectId/reconciliations`, `POST /webhooks/:projectId/:endpointId` | Runtime and engine routes. IMP is a design and documentation platform and does not own execution: execution engines are optional adapters (see [`integration-adapters-design.md`](./integration-adapters-design.md)). These routes serve the built-in engine, external systems and tooling, not people designing a project |
+| `GET` / `POST` / `PATCH /projects/:projectId/members`, `POST …/members/:id/archive`, `…/restore` | Legacy. Superseded by `/projects/:projectId/roles` and the **Project roles** tab on the project Overview; kept for API compatibility |
+| `GET /health`, `GET /openapi.json` | Machine use: health checks and the OpenAPI spec for tools |
 
 [↑ Back to TOC](#table-of-contents)
 

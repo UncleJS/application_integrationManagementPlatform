@@ -10,6 +10,10 @@ import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
 import { SystemSorList } from "./components/SystemSorList.tsx";
 import { SystemPeoplePanel } from "./components/SystemPeoplePanel.tsx";
 import { RaciPanel } from "./components/RaciPanel.tsx";
+import { FieldRulesRowPanel } from "./components/FieldRulesRowPanel.tsx";
+import { FirewallLinksPanel } from "./components/FirewallLinksPanel.tsx";
+import { ConnectionPeoplePanel } from "./components/ConnectionPeoplePanel.tsx";
+import { EnvOverlaysPanel } from "./components/EnvOverlaysPanel.tsx";
 import { PersonLinksRowPanel } from "./components/PersonLinksRowPanel.tsx";
 import { scopeColumn } from "./components/PeopleDirectory.tsx";
 import { AddFromDirectory, CentralRowActions, PersonDetailExtras } from "./components/ProjectPeopleExtras.tsx";
@@ -20,6 +24,7 @@ import {
   MAPPING_DIRECTION, UNIQUE_KEY_STRATEGY, UNMAPPED_POLICY,
   FW_PROTOCOL, FW_STATUS,
   CONFLICT_POLICY, FUNCTIONAL_REQ_PRIORITY, OPEN_QUESTION_STATUS, RISK_LEVEL,
+  ERROR_RETRY_BACKOFF, ERROR_PARTIAL_FAILURE,
 } from "../shared/enums.ts";
 
 const opts = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
@@ -39,6 +44,8 @@ async function endpointSystemAddress(endpointId: unknown, side: "source" | "dest
 
 export interface EntityScreenSchema {
   path: string;                                   // route path under /projects/:projectId
+  /** Record name for "New …" / "Edit …" titles when stripping a trailing "s" from label is wrong. */
+  singularLabel?: string;
   label: string;                                  // nav label
   description: string;                            // one-line page description
   listUrl: (projectId: string) => string;         // GET list
@@ -80,6 +87,10 @@ const raciRow = (workItemType: string, labelKey: string) =>
 
 const idCol = { key: "stable_id", label: "ID", className: "tabnum" };
 const createdCol = { key: "created_at_UTC", label: "Created" };
+/** A boolean DB column (0/1 or true/false) shown as Yes / No. */
+const yesNoCol = (key: string, label: string): ColumnDef => ({
+  key, label, render: (r: any) => (r[key] == null ? "" : r[key] ? "Yes" : "No"),
+});
 
 // Stable IDs (FR-01, NFR-01, BR-01, …) are issued by the server on create and
 // cannot be changed: display-only on edit, absent on create.
@@ -213,7 +224,10 @@ export const entityScreens: EntityScreenSchema[] = [
     ],
     rowExtras: (row, { projectId }) =>
       projectId
-        ? React.createElement(RaciPanel, { projectId, workItemType: "connection", workItemId: row.id, label: row.name ?? row.stable_id, variant: "row" })
+        ? React.createElement("div", { className: "space-y-1" },
+            React.createElement(RaciPanel, { projectId, workItemType: "connection", workItemId: row.id, label: row.name ?? row.stable_id, variant: "row" }),
+            React.createElement(ConnectionPeoplePanel, { connection: row, projectId }),
+            React.createElement(EnvOverlaysPanel, { kind: "connection", owner: row, projectId }))
         : null,
   },
   {
@@ -243,6 +257,8 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "enumLookupsJson", label: "Enum lookups (JSON)", kind: "json", help: 'e.g. {"status":{"A":"active","I":"inactive"}}' },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
+    rowExtras: (row, { projectId }) =>
+      projectId ? React.createElement(FieldRulesRowPanel, { mapping: row, projectId }) : null,
   },
   {
     path: "firewall-rules", label: "Firewall",
@@ -271,6 +287,8 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "status", label: "Status", kind: "select", options: opts(FW_STATUS) },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
+    rowExtras: (row, { projectId }) =>
+      projectId ? React.createElement(FirewallLinksPanel, { rule: row, projectId }) : null,
   },
   {
     path: "credential-locations", label: "Credentials",
@@ -378,6 +396,31 @@ export const entityScreens: EntityScreenSchema[] = [
     ],
   },
   {
+    path: "error-handling", label: "Error handling", singularLabel: "Error-handling policy",
+    description: "How failed records are retried, what happens on partial failure, dead-lettering and alerts. One active policy per project.",
+    listUrl: (p) => `/api/v1/projects/${p}/error-handling`,
+    createUrl: (p) => `/api/v1/projects/${p}/error-handling`,
+    columns: [
+      { key: "id", label: "#", className: "tabnum" },
+      { key: "retry_max", label: "Max retries", className: "tabnum" },
+      { key: "retry_backoff", label: "Backoff" },
+      { key: "partial_failure", label: "Partial failure" },
+      yesNoCol("dead_letter_enabled", "Dead-letter"),
+      { key: "alert_threshold", label: "Alert threshold", className: "tabnum" },
+      createdCol,
+    ],
+    fields: [
+      { key: "retryMax", label: "Max retries", kind: "number", placeholder: "5" },
+      { key: "retryBackoff", label: "Retry backoff", kind: "select", options: opts(ERROR_RETRY_BACKOFF) },
+      { key: "retryBaseMs", label: "Retry base delay (ms)", kind: "number", placeholder: "1000" },
+      { key: "partialFailure", label: "On partial failure", kind: "select", options: opts(ERROR_PARTIAL_FAILURE) },
+      { key: "deadLetterEnabled", label: "Dead-letter queue", kind: "boolean", placeholder: "Enabled", defaultValue: true },
+      { key: "alertThreshold", label: "Alert threshold (failures)", kind: "number", placeholder: "1" },
+      { key: "notificationTarget", label: "Notification target", kind: "text", placeholder: "e.g. #integration-alerts or ops@example.com" },
+      { key: "notes", label: "Notes", kind: "textarea" },
+    ],
+  },
+  {
     path: "risks", label: "Risks",
     description: "What could go wrong, how likely and how bad it is, and how it is mitigated. Each risk needs an Accountable person.",
     listUrl: (p) => `/api/v1/projects/${p}/risks`,
@@ -427,6 +470,26 @@ export const entityScreens: EntityScreenSchema[] = [
     fields: [
       { key: "term", label: "Term", kind: "text", required: true },
       { key: "definition", label: "Definition", kind: "textarea", required: true },
+    ],
+  },
+  {
+    path: "environments", label: "Environments",
+    description: "The project's deployment environments (e.g. DEV, TEST, PROD), in pipeline order. Endpoints and connections can override their defaults per environment.",
+    listUrl: (p) => `/api/v1/projects/${p}/environments-crud`,
+    createUrl: (p) => `/api/v1/projects/${p}/environments-crud`,
+    itemUrl: (p, id) => `/api/v1/projects/${p}/environments-crud/${id}`,
+    columns: [
+      { key: "id", label: "#", className: "tabnum" },
+      { key: "code", label: "Code" },
+      { key: "name", label: "Name" },
+      { key: "ordinal", label: "Order", className: "tabnum" },
+      createdCol,
+    ],
+    fields: [
+      { key: "code", label: "Code", kind: "text", required: true, placeholder: "DEV, TEST, PROD", help: "Up to 16 characters; unique among active environments." },
+      { key: "name", label: "Name", kind: "text", required: true, placeholder: "Production" },
+      { key: "ordinal", label: "Order", kind: "number", placeholder: "0", help: "Lower comes first in the pipeline (DEV before PROD)." },
+      { key: "notes", label: "Notes", kind: "textarea" },
     ],
   },
 ];

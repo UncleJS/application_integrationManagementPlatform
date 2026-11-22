@@ -72,6 +72,19 @@ export type ConnectionProtocol = (typeof CONNECTION_PROTOCOL)[number];
 export const CONNECTION_DIRECTION = ["outbound", "inbound"] as const;
 export type ConnectionDirection = (typeof CONNECTION_DIRECTION)[number];
 
+// Which side of a connection a person covers (connection_person.side).
+export const CONNECTION_PERSON_SIDE = ["source", "destination", "network", "both"] as const;
+export type ConnectionPersonSide = (typeof CONNECTION_PERSON_SIDE)[number];
+
+// Suggested responsibilities of a person on a connection
+// (connection_person.responsibility). Suggestions only: the API accepts any
+// 1-64 character string.
+export const CONNECTION_PERSON_RESPONSIBILITY = [
+  "source_sme", "dest_sme", "firewall_engineer", "security_approver", "cert_owner",
+  "proxy_owner", "vpn_owner", "dns_owner", "oncall",
+] as const;
+export type ConnectionPersonResponsibility = (typeof CONNECTION_PERSON_RESPONSIBILITY)[number];
+
 export const FW_PROTOCOL = ["tcp", "udp", "any"] as const;
 export type FwProtocol = (typeof FW_PROTOCOL)[number];
 
@@ -98,6 +111,13 @@ export const FLOW_DIRECTION_LABEL: Record<FlowDirection, string> = {
 
 export const FLOW_TRIGGER_TYPE = ["schedule", "webhook", "poll", "on_demand"] as const;
 export type FlowTriggerType = (typeof FLOW_TRIGGER_TYPE)[number];
+
+// Error handling policy (error_handling_policy.retry_backoff / partial_failure).
+export const ERROR_RETRY_BACKOFF = ["fixed", "linear", "exponential"] as const;
+export type ErrorRetryBackoff = (typeof ERROR_RETRY_BACKOFF)[number];
+
+export const ERROR_PARTIAL_FAILURE = ["continue", "halt", "rollback"] as const;
+export type ErrorPartialFailure = (typeof ERROR_PARTIAL_FAILURE)[number];
 
 export const CONFLICT_POLICY = ["source_wins", "target_wins", "last_write_wins", "field_merge", "manual_queue"] as const;
 export type ConflictPolicy = (typeof CONFLICT_POLICY)[number];

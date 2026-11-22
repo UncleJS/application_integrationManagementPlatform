@@ -22,7 +22,7 @@ export function EntityCreate({ schema }: { schema: EntityScreenSchema }): JSX.El
 
   return (
     <div className="space-y-3">
-      <ScreenHeader title={`New ${singular(schema.label)}`} description={schema.description}
+      <ScreenHeader title={`New ${schema.singularLabel ?? singular(schema.label)}`} description={schema.description}
         actions={<Button variant="secondary" onClick={back}>Cancel</Button>} />
       {!canWrite ? <Notice>You have read-only access to this project.</Notice> : (
         <Card>

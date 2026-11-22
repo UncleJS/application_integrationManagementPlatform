@@ -36,6 +36,7 @@ import { UserGuide } from "./screens/Documents.tsx";
 import { RelationshipMap } from "./screens/RelationshipMap.tsx";
 import { Raci } from "./screens/Raci.tsx";
 import { entityScreens } from "./entitySchemas.ts";
+import { OverviewTabRedirect, isOverviewEntityTab } from "./overviewTabs.ts";
 
 const root = document.getElementById("root")!;
 createRoot(root).render(
@@ -79,7 +80,9 @@ createRoot(root).render(
             <Route path="access" element={<AccessRedirect />} />
             <Route path="members" element={<AccessRedirect />} />
             {entityScreens.flatMap((es) => [
-              <Route key={es.path} path={es.path} element={<EntityScreen key={es.path} schema={es} />} />,
+              <Route key={es.path} path={es.path} element={isOverviewEntityTab(es.path)
+                ? <OverviewTabRedirect tab={es.path} />
+                : <EntityScreen key={es.path} schema={es} />} />,
               <Route key={`${es.path}/new`} path={`${es.path}/new`} element={<EntityCreate key={es.path} schema={es} />} />,
               <Route key={`${es.path}/:id`} path={`${es.path}/:id`} element={<EntityDetail key={es.path} schema={es} />} />,
             ])}

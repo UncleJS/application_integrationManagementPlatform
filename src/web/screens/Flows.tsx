@@ -124,7 +124,7 @@ export function Flows(): JSX.Element {
               <span>Edit flow</span>
               {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
               <span className="text-secondary tabnum">#{editing.id}</span>
-              <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
+              <Button variant="secondary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>
           <CardBody>

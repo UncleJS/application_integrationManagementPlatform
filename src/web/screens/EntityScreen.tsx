@@ -163,7 +163,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
               <span>Edit {schema.label.replace(/s$/, "")}</span>
               {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
               <span className="text-secondary tabnum">#{editing.id}</span>
-              <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
+              <Button variant="secondary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>
           <CardBody>

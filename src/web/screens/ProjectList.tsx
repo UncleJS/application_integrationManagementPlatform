@@ -222,7 +222,7 @@ export function ProjectList(): JSX.Element {
               <span>Edit project</span>
               {editing.stable_id && <Pill>{editing.stable_id}</Pill>}
               <span className="text-secondary tabnum">#{editing.id}</span>
-              <Button variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
+              <Button variant="secondary" className="ml-auto" onClick={() => setEditing(null)}>Close</Button>
             </div>
           </CardHeader>
           <CardBody>

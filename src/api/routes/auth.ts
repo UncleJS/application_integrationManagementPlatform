@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, t } from "elysia";
-import type { RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db } from "../../db/client.ts";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from "../../auth/passwords.ts";
 import { SESSION_COOKIE, createSession, loadActor, revokeSession, revokeUserSessions } from "../../auth/sessions.ts";
 import { withAudit } from "../../repo/withAudit.ts";
@@ -11,13 +10,13 @@ import { TooManyRequestsError, UnauthorizedError, ValidationError } from "../../
 
 const IS_PROD = process.env.IMP_NODE_ENV === "production";
 
-interface UserRow extends RowDataPacket {
+interface UserRow {
   id: number;
   email: string;
   display_name: string;
   password_hash: string;
   role: "admin" | "editor" | "viewer";
-  must_change_password: number;
+  must_change_password: boolean;
 }
 
 // ── login rate limit: failed attempts per (client IP, email) per window ──
@@ -63,9 +62,9 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
         throw new TooManyRequestsError("too many login attempts; try again later");
       }
 
-      const [rows] = await rawPool.query<UserRow[]>(
+      const rows = await db.query<UserRow>(
         `SELECT id, email, display_name, password_hash, role, must_change_password FROM app_user
-          WHERE email = ? AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1`,
+          WHERE lower(email) = lower(?) AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1`,
         [email],
       );
       const u = rows[0];
@@ -88,7 +87,7 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
           // Session fixation: a session presented at login is revoked.
           if (presented) await revokeSession(presented, conn);
           const s = await createSession(conn, u.id);
-          await conn.query("UPDATE app_user SET last_login_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [u.id]);
+          await conn.exec("UPDATE app_user SET last_login_at_UTC = now() WHERE id = ?", [u.id]);
           return s;
         },
       });
@@ -103,7 +102,7 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
       set.status = 200;
       return {
         id: u.id, email: u.email, displayName: u.display_name, role: u.role,
-        mustChangePassword: Number(u.must_change_password) === 1,
+        mustChangePassword: Boolean(u.must_change_password),
       };
     },
     {
@@ -147,7 +146,7 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
       if (recentFailures(key, now).length >= maxAttempts()) {
         throw new TooManyRequestsError("too many attempts; try again later");
       }
-      const [rows] = await rawPool.query<UserRow[]>("SELECT password_hash FROM app_user WHERE id = ?", [actor.userId]);
+      const rows = await db.query<Pick<UserRow, "password_hash">>("SELECT password_hash FROM app_user WHERE id = ?", [actor.userId]);
       const hash = rows[0]?.password_hash;
       if (!hash || !(await verifyPassword(body.currentPassword, hash))) {
         failures.set(key, [...recentFailures(key, now), now]);
@@ -159,9 +158,9 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
       await withAudit({
         actor, entityType: "app_user", entityId: actor.userId, action: "update", table: "app_user",
         run: async (conn) => {
-          await conn.query(
-            `UPDATE app_user SET password_hash = ?, must_change_password = 0,
-                    password_changed_at_UTC = UTC_TIMESTAMP(6), updated_at_UTC = UTC_TIMESTAMP(6)
+          await conn.exec(
+            `UPDATE app_user SET password_hash = ?, must_change_password = false,
+                    password_changed_at_UTC = now(), updated_at_UTC = now()
               WHERE id = ?`,
             [newHash, actor.userId],
           );
@@ -184,19 +183,19 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
     async ({ cookie }) => {
       const actor = await loadActor(cookie[SESSION_COOKIE]?.value as string | undefined);
       if (!actor || actor.kind !== "user") throw new UnauthorizedError();
-      const [urows] = await rawPool.query<RowDataPacket[]>("SELECT display_name FROM app_user WHERE id = ?", [actor.userId]);
+      const urows = await db.query("SELECT display_name FROM app_user WHERE id = ?", [actor.userId]);
       let clients: Array<{ clientId: number; role: string }>;
       let projects: Array<{ projectId: number; role: string }>;
       if (actor.role === "admin") {
-        const [c] = await rawPool.query<RowDataPacket[]>("SELECT id FROM client WHERE archived_at_UTC IS NULL ORDER BY id");
-        const [p] = await rawPool.query<RowDataPacket[]>("SELECT id FROM project ORDER BY id");
+        const c = await db.query("SELECT id FROM client WHERE archived_at_UTC IS NULL ORDER BY id");
+        const p = await db.query("SELECT id FROM project ORDER BY id");
         clients = c.map((r) => ({ clientId: Number(r.id), role: "client_admin" }));
         projects = p.map((r) => ({ projectId: Number(r.id), role: "integration_manager" }));
       } else {
         const c = effectiveClientRoleSql(actor.userId);
         const e = effectiveProjectRoleSql(actor.userId);
-        const [cr] = await rawPool.query<RowDataPacket[]>(`SELECT * FROM (${c.sql}) c ORDER BY c.client_id`, c.params);
-        const [pr] = await rawPool.query<RowDataPacket[]>(`SELECT * FROM (${e.sql}) e ORDER BY e.project_id`, e.params);
+        const cr = await db.query(`SELECT * FROM (${c.sql}) c ORDER BY c.client_id`, c.params);
+        const pr = await db.query(`SELECT * FROM (${e.sql}) e ORDER BY e.project_id`, e.params);
         clients = cr.map((r) => ({ clientId: Number(r.client_id), role: clientRoleFromRank(Number(r.rnk))! }));
         projects = pr.map((r) => ({ projectId: Number(r.project_id), role: projectRoleFromRank(Number(r.rnk))! }));
       }

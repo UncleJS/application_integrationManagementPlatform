@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
-// Platform-wide settings (one row, see migration 0011). The owning company's
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
+// Platform-wide settings (one row, table platform_setting). The owning company's
 // name is the organisation of every global person while it is set.
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import type { Queryable } from "../db/client.ts";
 
-type Q = Pick<PoolConnection, "query">;
+type Q = Pick<Queryable, "query">;
 
 export interface PlatformSettings {
   ownerCompanyName: string | null;
@@ -13,7 +13,7 @@ export interface PlatformSettings {
 }
 
 export async function loadPlatformSettings(q: Q, forUpdate = false): Promise<PlatformSettings> {
-  const [rows] = await q.query<RowDataPacket[]>(
+  const rows = await q.query(
     `SELECT owner_company_name, owner_company_code, updated_at_UTC FROM platform_setting WHERE id = 1${forUpdate ? " FOR UPDATE" : ""}`,
   );
   const r = rows[0];
@@ -31,11 +31,11 @@ export async function ownerOrg(q: Q): Promise<string | null> {
 }
 
 /** Sets person.org to the owner on every global person (archived ones too). Returns rows changed. */
-export async function syncGlobalPeopleOrg(q: Q, org: string): Promise<number> {
-  const [res] = await q.query<any>(
-    `UPDATE person SET org = ?, updated_at_UTC = UTC_TIMESTAMP(6)
+export async function syncGlobalPeopleOrg(q: Pick<Queryable, "exec">, org: string): Promise<number> {
+  const res = await q.exec(
+    `UPDATE person SET org = ?, updated_at_UTC = now()
       WHERE scope_type = 'global' AND (org IS NULL OR org <> ?)`,
     [org, org],
   );
-  return Number(res.affectedRows ?? 0);
+  return res.count;
 }

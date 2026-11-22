@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Project form fields and helpers shared by the project list, the New project
 // page and the project overview's Edit mode.
 import { useEffect, useMemo, useState } from "react";

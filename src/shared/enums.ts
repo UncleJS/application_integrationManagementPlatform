@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Single source of truth for the small enums that appear in BOTH the backend
 // validation schemas (Elysia t.Union(t.Literal(...))) AND the frontend form
 // option lists. Anything added here must be reflected by adding rows to the
@@ -28,10 +28,10 @@ export const PROJECT_PERSON_ROLE = [
 ] as const;
 export type ProjectPersonRole = (typeof PROJECT_PERSON_ROLE)[number];
 
-// Project person roles that may export the design as a PDF (issue 9). A user
+// Project person roles that may export the design (PDF, JSON or YAML; issue 9). A user
 // may export when a person linked to their login holds one of these on the
-// project; platform admins always may. See src/repo/rbac.ts canExportPdf().
-export const PDF_EXPORT_ROLES = ["product_owner", "project_manager", "integration_developer"] as const satisfies readonly ProjectPersonRole[];
+// project; platform admins always may. See src/repo/rbac.ts canExport().
+export const EXPORT_ROLES = ["product_owner", "project_manager", "integration_developer"] as const satisfies readonly ProjectPersonRole[];
 
 export const PROJECT_PERSON_ROLE_LABEL: Record<ProjectPersonRole, string> = {
   sponsor: "Sponsor",

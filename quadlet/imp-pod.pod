@@ -8,7 +8,7 @@ Label=io.imp.project=imp
 # interfaces so it is reachable from the network; it proxies /api and /docs
 # to the API, which stays on loopback. Add the LAN origin(s) to
 # IMP_CORS_ORIGINS in .env or logins from other machines get 403.
-# MariaDB (3306) and the stub services (28602/28603) stay pod-internal.
+# PostgreSQL (5432) stays pod-internal.
 PublishPort=0.0.0.0:28600:28600
 PublishPort=127.0.0.1:28601:28601
 

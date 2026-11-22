@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // List ↔ detail navigation. Lists and records live on separate pages:
 // `<list>`, `<list>/new` and `<list>/:id`. Opening a record remembers the list
 // URL (with its ?archived / ?offset view) so Close returns to the same view.

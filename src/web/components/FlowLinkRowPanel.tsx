@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // One sub-line under a flow on the Flows list: a summary of the flow's linked
 // mappings or connections, with a button that opens the same link editor the
 // flow detail page uses (FlowLinksPanel's LinkList) in a modal.
@@ -46,7 +46,7 @@ export function FlowLinkRowPanel({ flow, projectId, kind: kindName }: {
   }, [load]);
 
   const summary = (
-    <SummaryLinks title={kind.title} emptyText="none yet — flow not ready"
+    <SummaryLinks title={kind.title} emptyText="none yet — flow incomplete"
       items={links == null ? null : links.map((l) => ({
         key: String(l.id),
         label: kind.label(l),

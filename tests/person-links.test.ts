@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Everything a person is linked to (GET /projects/:id/people/:personId/links),
 // as shown under each row on the People tab.
 import { describe, test, expect, beforeAll } from "bun:test";

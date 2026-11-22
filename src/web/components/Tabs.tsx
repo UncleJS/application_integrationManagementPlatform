@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // In-page tabs: one block of a page at a time. The selected tab lives in the
 // URL (?tab=<key>) so a reload, the back button and shared links keep it.
 // Styled as an underline strip (styles.css .tab-item) so it doesn't look like
@@ -12,7 +12,7 @@ export interface TabDef {
   label: string;
   /** Small chip after the label, e.g. a count. */
   badge?: React.ReactNode;
-  /** Leave the tab out (e.g. Preflight before a report exists). */
+  /** Leave the tab out (e.g. a section that does not apply yet). */
   hidden?: boolean;
   content: React.ReactNode;
 }

@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { NotFoundError, ValidationError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
@@ -44,6 +43,20 @@ function assertDistinctEndpoints(a: unknown, b: unknown): void {
   }
 }
 
+// operation_types is a comma-separated text column (it was a MariaDB SET, which
+// deduplicated and ordered the items itself). Normalise here: trim, lower-case,
+// drop duplicates and write the items in canonical order; unknown items are a
+// 422 instead of a CHECK violation.
+const OPERATION_TYPES = ["create", "read", "update", "delete", "upsert"] as const;
+function normalizeOperationTypes(v: string): string {
+  const items = v.split(",").map((x) => x.trim().toLowerCase()).filter((x) => x !== "");
+  const bad = items.filter((x) => !(OPERATION_TYPES as readonly string[]).includes(x));
+  if (bad.length) {
+    throw new ValidationError(`operationTypes: unknown operation type(s) ${bad.join(", ")}`, { field: "operationTypes" });
+  }
+  return OPERATION_TYPES.filter((op) => items.includes(op)).join(",");
+}
+
 const connLinkParams = numericParams("id", "connectionId");
 const mapLinkParams = numericParams("id", "mappingId");
 
@@ -51,7 +64,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
   .use(authPlugin())
   .get("/projects/:projectId/flows", async ({ params, query, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM flow WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.projectId],
     );
@@ -59,7 +72,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
   }, { params: projectIdParams, query: paginationQuery, detail: { tags: ["flows"], summary: "List flows" } })
   .get("/flows/:id", async ({ params, actor }) => {
     await authorizeRow(actor, "flow", params.id, "read");
-    const r = await loadRow(rawPool, "flow", params.id);
+    const r = await loadRow(db, "flow", params.id);
     if (!r) throw new NotFoundError(`flow #${params.id} not found`);
     return r;
   }, { params: idParams, detail: { tags: ["flows"], summary: "Get flow" } })
@@ -76,15 +89,15 @@ export const flowRoutes = new Elysia({ name: "flows" })
         await assertSameProject(conn, "endpoint", b.endpointBId, projectId, { field: "endpointBId" });
         assertDistinctEndpoints(b.endpointAId, b.endpointBId);
         const stableId = await issueProjectScopedStableId(conn, projectId, "flow");
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO flow (project_id, stable_id, name, endpoint_a_id, endpoint_b_id, direction, trigger_type, trigger_cron, trigger_endpoint_id, operation_types, delete_propagation, expected_volume, ordering_notes, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [projectId, stableId, b.name, b.endpointAId ?? null, b.endpointBId ?? null, b.direction ?? "a_to_b", b.triggerType,
             b.triggerCron ?? null, b.triggerEndpointId ?? null,
-            b.operationTypes ?? "upsert", b.deletePropagation ?? "none",
+            b.operationTypes != null ? normalizeOperationTypes(b.operationTypes) : "upsert", b.deletePropagation ?? "none",
             b.expectedVolume ?? null, b.orderingNotes ?? null, b.notes ?? null],
         );
-        return (await loadRow(conn, "flow", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "flow", newId)) as Row;
       },
     });
   }, { params: projectIdParams, body: flowBody, detail: { tags: ["flows"], summary: "Create flow (auto-issues FLOW-NN)" } })
@@ -96,6 +109,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
     // NOT NULL columns with defaults: null resets to the default.
     if (set.direction === null) set.direction = "a_to_b";
     if (set.operation_types === null) set.operation_types = "upsert";
+    else if (typeof set.operation_types === "string") set.operation_types = normalizeOperationTypes(set.operation_types);
     if (set.delete_propagation === null) set.delete_propagation = "none";
     return updateRow({
       actor, requestId, table: "flow", entityType: "flow", id, projectId, set,
@@ -124,7 +138,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
   // ── link tables ─────────────────────────────────────────────────────────
   .get("/flows/:id/connections", async ({ params, query, actor }) => {
     await authorizeRow(actor, "flow", params.id, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT fc.*, c.stable_id, c.name FROM flow_connection fc JOIN connection c ON c.id = fc.connection_id
         WHERE fc.flow_id = ? AND fc.archived_at_UTC IS NULL ORDER BY fc.ordinal ASC, fc.id ASC${pageClause(parsePagination(query))}`,
       [params.id],
@@ -149,7 +163,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
   }, { params: connLinkParams, detail: { tags: ["flows"], summary: "Unlink (archive) a connection from a flow" } })
   .get("/flows/:id/mappings", async ({ params, query, actor }) => {
     await authorizeRow(actor, "flow", params.id, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT fm.*, m.stable_id, m.entity FROM flow_mapping fm JOIN data_mapping m ON m.id = fm.mapping_id
         WHERE fm.flow_id = ? AND fm.archived_at_UTC IS NULL ORDER BY fm.ordinal ASC, fm.id ASC${pageClause(parsePagination(query))}`,
       [params.id],

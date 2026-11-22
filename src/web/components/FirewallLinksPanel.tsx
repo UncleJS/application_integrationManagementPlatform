@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // The connections and flows a firewall rule is needed for. Shown as a
 // sub-line under each firewall rule row, with a window to link and unlink.
 // Unlinking archives the link row; linking again reactivates it.

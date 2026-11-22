@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Project roles and People roles: two tabs on the project Overview (the
 // former Access page). Project roles = who can see and change this project;
 // direct and group grants are editable by the integration manager (or a client

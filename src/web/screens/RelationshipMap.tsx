@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Map tab: the project's records and the links between them, drawn as a
 // Mermaid flowchart from GET /projects/:id/relationship-map. Clicking a node
 // highlights its direct links and neighbours (kept while you scroll);

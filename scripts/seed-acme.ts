@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { ImpClient } from "../src/seed/client.ts";
 
 // Shape of a created row as returned by the API (only the fields used here).
@@ -11,7 +11,7 @@ interface Created { id: number; stable_id?: string; [k: string]: unknown }
 // In tests we wipe the DB first.
 //
 // --backfill: create nothing; fill the demo hostnames/IPs into ACME projects
-// seeded before migration 0007 (only empty fields, or hosts still holding an
+// seeded by older IMP versions (only empty fields, or hosts still holding an
 // old seed value). Safe to re-run.
 
 const USAGE = `Usage: bun run scripts/seed-acme.ts [--backfill]
@@ -31,11 +31,13 @@ if (!PASS) {
   console.error("[seed] IMP_BOOTSTRAP_ADMIN_PASSWORD must be set (no default password)");
   process.exit(1);
 }
-const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:28602";
-const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:28603";
+// Placeholder API base URLs (design data only; IMP never calls them).
+const CRM_URL = "https://crm.example.test";
+const BILLING_URL = "https://billing.example.test";
+const NOTIFY_URL = "https://notifier.example.test";
 
 // Documented network addresses (RFC 1123 hostnames, private IPs). They describe
-// the systems for the network docs only; the engine calls baseUrl, not these.
+// the systems for the network docs.
 const CRM_HOST = "crm.acme.internal";
 const CRM_IP = "10.20.1.10";
 const BILLING_HOST = "billing.acme.internal";
@@ -59,8 +61,8 @@ const CONN_ADDR: Record<string, ReturnType<typeof connAddr>> = {
   "Billing → CRM order webhook": connAddr(BILLING, CRM),
   "CRM → Notifier orders": connAddr(CRM, NOTIFY),
 };
-// Host values written by seeds before 0007; safe to replace.
-const OLD_SEED_HOSTS = new Set(["localhost", "nonexistent.acme.test", new URL(CRM_URL).hostname, new URL(BILLING_URL).hostname]);
+// Host values written by older seeds; safe to replace.
+const OLD_SEED_HOSTS = new Set(["localhost", "nonexistent.acme.test"]);
 
 const blank = (v: unknown) => v == null || v === "";
 
@@ -211,9 +213,9 @@ async function main(): Promise<void> {
     name: "ACME Notifier", role: "target",
     vendor: "ACME Inc.", product: "ACME Notifier", version: "2026.1",
     hosting: "saas", authMethod: "api_key",
-    baseUrl: "http://nonexistent.acme.test",  // deliberately broken for the failing flow
+    baseUrl: NOTIFY_URL,
     hostname: SYSTEM_ADDR["ACME Notifier"]!.host, ipAddress: SYSTEM_ADDR["ACME Notifier"]!.ip,
-    notes: "Sends notifications; intentionally unreachable in this seed to demonstrate dead-letter.",
+    notes: "Sends customer notifications.",
   });
   console.log(`[seed] systems: ${sysCRM.stable_id} ${sysBILL.stable_id} ${sysNOTIFY.stable_id}`);
 
@@ -272,7 +274,7 @@ async function main(): Promise<void> {
     sourceEndpointId: epCRMcustomers.id, destEndpointId: epNOTIFYorders.id,
     ...CONN_ADDR["CRM → Notifier orders"],
     ports: "443", protocol: "https", direction: "outbound",
-    notes: "Used by FLOW-03 (intentionally failing).",
+    notes: "Used by FLOW-03.",
   });
 
   // Attach people to connections
@@ -306,12 +308,12 @@ async function main(): Promise<void> {
   });
   await c.post(`/api/v1/projects/${projId}/credential-locations`, {
     connectionId: connBILLtoCRM.id, secretType: "shared_secret",
-    // Inbound webhook secret: verified by the API via endpoint.webhook_secret_env_var,
-    // never read by the outbound engine, so no env_var_name (which must be IMP_SYS_*).
+    // Documents the inbound webhook secret named by endpoint.webhook_secret_env_var;
+    // no env_var_name, because that field may only name IMP_SYS_* variables.
     storeLocation: "env:IMP_WEBHOOK_SHARED_SECRET",
   });
 
-  // Per-endpoint env vars used by the engine's resolveCredentialForConnection
+  // Per-endpoint credential env var names (documentation only, never values)
   await c.post(`/api/v1/projects/${projId}/credential-locations`, {
     endpointId: epCRMcustomers.id, secretType: "api_key",
     storeLocation: "env:IMP_SYS_A_API_KEY", envVarName: "IMP_SYS_A_API_KEY",
@@ -326,8 +328,8 @@ async function main(): Promise<void> {
   });
   await c.post(`/api/v1/projects/${projId}/credential-locations`, {
     endpointId: epCRMorderWebhook.id, secretType: "shared_secret",
-    // Inbound webhook secret: verified by the API via endpoint.webhook_secret_env_var,
-    // never read by the outbound engine, so no env_var_name (which must be IMP_SYS_*).
+    // Documents the inbound webhook secret named by endpoint.webhook_secret_env_var;
+    // no env_var_name, because that field may only name IMP_SYS_* variables.
     storeLocation: "env:IMP_WEBHOOK_SHARED_SECRET",
   });
   await c.post(`/api/v1/projects/${projId}/credential-locations`, {
@@ -397,7 +399,7 @@ async function main(): Promise<void> {
     await c.post(`/api/v1/mappings/${mapOrder.id}/field-rules`, fr);
   }
 
-  // Mapping for failing flow: writes to broken NOTIFY endpoint
+  // Mapping for the notification flow: writes to the Notifier endpoint
   const mapNotify = await c.post<Created>(`/api/v1/projects/${projId}/mappings`, {
     entity: "Customer", sourceEndpointId: epCRMcustomers.id, targetEndpointId: epNOTIFYorders.id,
     direction: "one_way", uniqueKeyStrategy: "source_field", sourceUniqueField: "id",
@@ -425,9 +427,9 @@ async function main(): Promise<void> {
   await c.post(`/api/v1/flows/${flow02.id}/connections`, { id: connBILLtoCRM.id, ordinal: 1 });
 
   const flow03 = await c.post<Created>(`/api/v1/projects/${projId}/flows`, {
-    name: "Notify customers (intentionally failing)", direction: "a_to_b", triggerType: "on_demand",
+    name: "Notify customers", direction: "a_to_b", triggerType: "on_demand",
     operationTypes: "upsert", expectedVolume: 3,
-    notes: "Targets an unreachable system to populate dead-letter for demo.",
+    notes: "CRM Customer changes sent to the Notifier on request.",
   });
   await c.post(`/api/v1/flows/${flow03.id}/mappings`, { id: mapNotify.id, ordinal: 1 });
   await c.post(`/api/v1/flows/${flow03.id}/connections`, { id: connCRMtoNOTIFY.id, ordinal: 1 });
@@ -493,9 +495,9 @@ async function main(): Promise<void> {
   });
   console.log(`[seed] central people: global #${vendorId}, client #${procurementId}, shared with #${platform.id}`);
 
-  // Validate
-  const validateReport = await c.post<{ status: string; counts: { errors: number; warnings: number } }>(`/api/v1/projects/${projId}/validate`);
-  console.log(`[seed] validate: status=${validateReport.status} errors=${validateReport.counts.errors} warnings=${validateReport.counts.warnings}`);
+  // Completeness check
+  const completeness = await c.post<{ status: string; counts: { errors: number; warnings: number } }>(`/api/v1/projects/${projId}/completeness`);
+  console.log(`[seed] completeness: status=${completeness.status} errors=${completeness.counts.errors} warnings=${completeness.counts.warnings}`);
 
   console.log(`[seed] ACME project ready: ${project.stable_id} #${projId}`);
 }

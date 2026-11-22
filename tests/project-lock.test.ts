@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Project locking: manual locks by the integration manager or a platform
 // admin, the derived lock of an approved project, which writes stay possible
-// while locked (runs, access management) and the lock/unlock audit trail.
+// while locked (access management) and the lock/unlock audit trail.
 import { describe, test, expect, beforeAll } from "bun:test";
 import {
   ADMIN_EMAIL, adminClient, buildProject, clientFor, createUser, grant, q, setupIntegrationFile, USER_PASSWORD,
@@ -134,11 +134,6 @@ describe("integration manager lock", () => {
     expect((await (await login(E.extra2)).get(`/api/v1/projects/${P.projId}`)).my_role).toBe("viewer");
   });
 
-  test("a DEV run is allowed while locked", async () => {
-    const r = await im.post(`/api/v1/flows/${P.flow.id}/run?env=DEV&inline=true`);
-    expect(r.run.status).toBe("succeeded");
-  });
-
   test("IM unlock clears the lock and edits work again", async () => {
     const p = await im.post(unlockPath(P.projId));
     expect(p.lock_state).toBeNull();
@@ -234,11 +229,9 @@ describe("approved project", () => {
     expect(u.lock_state).toBe("approved");
   });
 
-  test("access management and runs still work on an approved project", async () => {
+  test("access management still works on an approved project", async () => {
     const m = await im.post(`/api/v1/projects/${A.projId}/members`, { email: E.extra1, role: "viewer" });
     expect(m.role).toBe("viewer");
-    const r = await im.post(`/api/v1/flows/${A.flow.id}/run?env=DEV&inline=true`);
-    expect(r.run.status).toBe("succeeded");
   });
 
   test("the IM moves it back to draft and edits work again", async () => {

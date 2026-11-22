@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { describe, test, expect } from "bun:test";
 import {
   compileTransform, coerceValue, isForbiddenKey, KNOWN_TRANSFORMS, parseJsonIfString, readPath,
   type FieldRule, type MappingMeta,
-} from "../src/engine/transform.ts";
+} from "../src/mapping/transform.ts";
 
 // Pure unit tests: compileTransform() does no DB access.
 

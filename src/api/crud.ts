@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type TSchema, t } from "elysia";
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../db/client.ts";
+import { db, type Queryable, type Row } from "../db/client.ts";
 import { ConflictError, NotFoundError, ValidationError } from "../shared/errors.ts";
 import { withAudit } from "../repo/withAudit.ts";
 import { type ScopedTable, assertParentWritable, assertProjectWritable, assertSameProject } from "../repo/scope.ts";
@@ -15,11 +14,11 @@ type TObject = ReturnType<typeof t.Object>;
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export function safeTable(name: string): string {
   if (!IDENT.test(name)) throw new Error(`unsafe table name: ${name}`);
-  return `\`${name}\``;
+  return `"${name}"`;
 }
 export function safeCol(name: string): string {
   if (!IDENT.test(name)) throw new Error(`unsafe column name: ${name}`);
-  return `\`${name}\``;
+  return `"${name}"`;
 }
 
 export type ColumnMap = Record<string, string>;
@@ -48,11 +47,11 @@ export interface CrudOptions {
   // Runs before the write transaction; `ctx` gives read access to the DB and
   // the parent id for checks against other rows. May be async.
   validate?: (
-    body: Record<string, unknown>, partial: boolean, ctx: { conn: Pick<PoolConnection, "query">; parentId: number },
+    body: Record<string, unknown>, partial: boolean, ctx: { conn: Pick<Queryable, "query">; parentId: number },
   ) => void | Promise<void>;
   defaults?: (parentId: number) => Record<string, unknown>;
   beforeCreate?: (params: {
-    actor: Actor; conn: PoolConnection; parentId: number; body: Record<string, unknown>;
+    actor: Actor; conn: Queryable; parentId: number; body: Record<string, unknown>;
   }) => Promise<Record<string, unknown>>;
   readSelect?: string;                 // raw SQL columns expression
   listFilter?: (parentId: number) => { sql: string; params: unknown[] };
@@ -97,15 +96,15 @@ export function crudRoutes(o: CrudOptions) {
 
   const parentOf = (params: Record<string, unknown>): number => Number(params[o.parentParam]);
 
-  async function loadScoped(conn: Pick<PoolConnection, "query">, id: number, parentId: number): Promise<RowDataPacket | undefined> {
-    const [rows] = await conn.query<RowDataPacket[]>(
+  async function loadScoped(conn: Pick<Queryable, "query">, id: number, parentId: number): Promise<Row | undefined> {
+    const rows = await conn.query(
       `SELECT ${SELECT} FROM ${TABLE} WHERE id = ? AND ${PARENT} = ?`,
       [id, parentId],
     );
     return rows[0];
   }
 
-  async function checkFks(conn: PoolConnection, body: Record<string, unknown>, parentId: number): Promise<void> {
+  async function checkFks(conn: Queryable, body: Record<string, unknown>, parentId: number): Promise<void> {
     for (const [key, table] of Object.entries(o.fkChecks ?? {})) {
       const v = body[key];
       if (v != null) await assertSameProject(conn, table, Number(v), parentId, { field: key });
@@ -127,8 +126,7 @@ export function crudRoutes(o: CrudOptions) {
           bind.push(...f.params);
         }
         sql += ` ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`;
-        const [rows] = await rawPool.query<RowDataPacket[]>(sql, bind);
-        return rows;
+        return await db.query(sql, bind);
       },
       { params: listParams, query: paginationQuery, detail: { tags, summary: `List ${o.entityType}` } },
     )
@@ -138,7 +136,7 @@ export function crudRoutes(o: CrudOptions) {
         const { actor, params } = ctx as unknown as AuthedCtx<Record<string, number>>;
         const parentId = parentOf(params);
         await requireProjectRead(actor, parentId);
-        const r = await loadScoped(rawPool, params.id!, parentId);
+        const r = await loadScoped(db, params.id!, parentId);
         if (!r) throw new NotFoundError(`${o.entityType} #${params.id} not found`);
         return r;
       },
@@ -150,7 +148,7 @@ export function crudRoutes(o: CrudOptions) {
         const { actor, params, body, requestId } = ctx as unknown as AuthedCtx<Record<string, number>>;
         const parentId = parentOf(params);
         await requireProjectWrite(actor, parentId);
-        await o.validate?.(body, false, { conn: rawPool, parentId });
+        await o.validate?.(body, false, { conn: db, parentId });
         return withAudit({
           actor, entityType: o.entityType, action: "create", table: o.table, projectId: parentId, requestId,
           run: async (conn) => {
@@ -164,12 +162,12 @@ export function crudRoutes(o: CrudOptions) {
             if (cols.length === 0) throw new ValidationError("nothing to insert");
             const placeholders = cols.map(() => "?").join(",");
             const colList = cols.map(safeCol).join(",");
-            const [res] = await conn.query<ResultSetHeader>(
+            const newId = await conn.insertReturningId(
               `INSERT INTO ${TABLE} (${colList}, created_at_UTC, updated_at_UTC)
-               VALUES (${placeholders}, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+               VALUES (${placeholders}, now(), now())`,
               cols.map((c) => row[c]),
             );
-            return (await loadScoped(conn, res.insertId, parentId)) as RowDataPacket;
+            return (await loadScoped(conn, newId, parentId)) as Row;
           },
         });
       },
@@ -182,7 +180,7 @@ export function crudRoutes(o: CrudOptions) {
         const parentId = parentOf(params);
         const id = params.id!;
         await requireProjectWrite(actor, parentId);
-        await o.validate?.(body, true, { conn: rawPool, parentId });
+        await o.validate?.(body, true, { conn: db, parentId });
         return withAudit({
           actor, entityType: o.entityType, entityId: id, action: "update", table: o.table, projectId: parentId, requestId,
           run: async (conn) => {
@@ -193,12 +191,12 @@ export function crudRoutes(o: CrudOptions) {
             const cols = Object.keys(set);
             if (cols.length > 0) {
               const assigns = cols.map((c) => `${safeCol(c)} = ?`).join(",");
-              await conn.query<ResultSetHeader>(
-                `UPDATE ${TABLE} SET ${assigns}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ? AND ${PARENT} = ?`,
+              await conn.exec(
+                `UPDATE ${TABLE} SET ${assigns}, updated_at_UTC = now() WHERE id = ? AND ${PARENT} = ?`,
                 [...cols.map((c) => set[c]), id, parentId],
               );
             }
-            return (await loadScoped(conn, id, parentId)) as RowDataPacket;
+            return (await loadScoped(conn, id, parentId)) as Row;
           },
         });
       },
@@ -218,12 +216,12 @@ export function crudRoutes(o: CrudOptions) {
             if (!cur) throw new NotFoundError(`${o.entityType} #${id} not found`);
             if (cur.archived_at_UTC != null) throw new ConflictError(`${o.entityType} #${id} is already archived`);
             await assertProjectWritable(conn, parentId);
-            await conn.query<ResultSetHeader>(
-              `UPDATE ${TABLE} SET archived_at_UTC = UTC_TIMESTAMP(6), updated_at_UTC = UTC_TIMESTAMP(6)
+            await conn.exec(
+              `UPDATE ${TABLE} SET archived_at_UTC = now(), updated_at_UTC = now()
                 WHERE id = ? AND ${PARENT} = ? AND archived_at_UTC IS NULL`,
               [id, parentId],
             );
-            return (await loadScoped(conn, id, parentId)) as RowDataPacket;
+            return (await loadScoped(conn, id, parentId)) as Row;
           },
         });
       },
@@ -243,12 +241,12 @@ export function crudRoutes(o: CrudOptions) {
             if (!cur) throw new NotFoundError(`${o.entityType} #${id} not found`);
             if (cur.archived_at_UTC == null) throw new ConflictError(`${o.entityType} #${id} is not archived`);
             await assertProjectWritable(conn, parentId);
-            await conn.query<ResultSetHeader>(
-              `UPDATE ${TABLE} SET archived_at_UTC = NULL, updated_at_UTC = UTC_TIMESTAMP(6)
+            await conn.exec(
+              `UPDATE ${TABLE} SET archived_at_UTC = NULL, updated_at_UTC = now()
                 WHERE id = ? AND ${PARENT} = ? AND archived_at_UTC IS NOT NULL`,
               [id, parentId],
             );
-            return (await loadScoped(conn, id, parentId)) as RowDataPacket;
+            return (await loadScoped(conn, id, parentId)) as Row;
           },
         });
       },
@@ -261,10 +259,10 @@ export function crudRoutes(o: CrudOptions) {
 // statement is still scoped by project so an id from another project can never
 // be touched even if a caller forgets.
 
-type Q = Pick<PoolConnection, "query">;
+type Q = Pick<Queryable, "query">;
 
-export async function loadRow(conn: Q, table: string, id: number): Promise<RowDataPacket | undefined> {
-  const [rows] = await conn.query<RowDataPacket[]>(`SELECT * FROM ${safeTable(table)} WHERE id = ?`, [id]);
+export async function loadRow(conn: Q, table: string, id: number): Promise<Row | undefined> {
+  const rows = await conn.query(`SELECT * FROM ${safeTable(table)} WHERE id = ?`, [id]);
   return rows[0];
 }
 
@@ -276,7 +274,7 @@ export interface RowWriteArgs {
   id: number;
   projectId: number;
   // Owning-project check for tables without a project_id column.
-  scopeSql?: string;          // e.g. "system_id IN (SELECT id FROM `system` WHERE project_id = ?)"
+  scopeSql?: string;          // e.g. 'system_id IN (SELECT id FROM "system" WHERE project_id = ?)'
 }
 
 function scopeWhere(a: RowWriteArgs): string {
@@ -286,13 +284,13 @@ function scopeWhere(a: RowWriteArgs): string {
 // Update a row with an already-mapped column set (from pickCols). Empty set =
 // no-op that still returns the row. 404 when the row isn't in the project.
 export async function updateRow(
-  a: RowWriteArgs & { set: Record<string, unknown>; beforeWrite?: (conn: PoolConnection, current: RowDataPacket) => Promise<void> },
-): Promise<RowDataPacket> {
+  a: RowWriteArgs & { set: Record<string, unknown>; beforeWrite?: (conn: Queryable, current: Row) => Promise<void> },
+): Promise<Row> {
   return withAudit({
     actor: a.actor, entityType: a.entityType, entityId: a.id, action: "update", table: a.table,
     projectId: a.projectId, requestId: a.requestId,
     run: async (conn) => {
-      const [cur] = await conn.query<RowDataPacket[]>(
+      const cur = await conn.query(
         `SELECT * FROM ${safeTable(a.table)} WHERE id = ? AND ${scopeWhere(a)}`,
         [a.id, a.projectId],
       );
@@ -302,12 +300,12 @@ export async function updateRow(
       const cols = Object.keys(a.set);
       if (cols.length > 0) {
         const assigns = cols.map((c) => `${safeCol(c)} = ?`).join(",");
-        await conn.query<ResultSetHeader>(
-          `UPDATE ${safeTable(a.table)} SET ${assigns}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ? AND ${scopeWhere(a)}`,
+        await conn.exec(
+          `UPDATE ${safeTable(a.table)} SET ${assigns}, updated_at_UTC = now() WHERE id = ? AND ${scopeWhere(a)}`,
           [...cols.map((c) => a.set[c]), a.id, a.projectId],
         );
       }
-      return (await loadRow(conn, a.table, a.id)) as RowDataPacket;
+      return (await loadRow(conn, a.table, a.id)) as Row;
     },
   });
 }
@@ -316,13 +314,13 @@ export async function updateRow(
 // the requested state (archived_at_UTC is never overwritten).
 export async function setArchived(
   a: RowWriteArgs & { archive: boolean; hasUpdatedAt?: boolean },
-): Promise<RowDataPacket> {
+): Promise<Row> {
   const action = a.archive ? "archive" : "restore";
   return withAudit({
     actor: a.actor, entityType: a.entityType, entityId: a.id, action, table: a.table,
     projectId: a.projectId, requestId: a.requestId,
     run: async (conn) => {
-      const [cur] = await conn.query<RowDataPacket[]>(
+      const cur = await conn.query(
         `SELECT archived_at_UTC FROM ${safeTable(a.table)} WHERE id = ? AND ${scopeWhere(a)}`,
         [a.id, a.projectId],
       );
@@ -331,13 +329,13 @@ export async function setArchived(
       if (a.archive && isArchived) throw new ConflictError(`${a.entityType} #${a.id} is already archived`);
       if (!a.archive && !isArchived) throw new ConflictError(`${a.entityType} #${a.id} is not archived`);
       await assertProjectWritable(conn, a.projectId);
-      const touch = a.hasUpdatedAt === false ? "" : ", updated_at_UTC = UTC_TIMESTAMP(6)";
-      await conn.query<ResultSetHeader>(
-        `UPDATE ${safeTable(a.table)} SET archived_at_UTC = ${a.archive ? "UTC_TIMESTAMP(6)" : "NULL"}${touch}
+      const touch = a.hasUpdatedAt === false ? "" : ", updated_at_UTC = now()";
+      await conn.exec(
+        `UPDATE ${safeTable(a.table)} SET archived_at_UTC = ${a.archive ? "now()" : "NULL"}${touch}
           WHERE id = ? AND ${scopeWhere(a)} AND archived_at_UTC IS ${a.archive ? "NULL" : "NOT NULL"}`,
         [a.id, a.projectId],
       );
-      return (await loadRow(conn, a.table, a.id)) as RowDataPacket;
+      return (await loadRow(conn, a.table, a.id)) as Row;
     },
   });
 }
@@ -356,11 +354,11 @@ export async function upsertOverlay(a: {
   projectId: number;
   environmentId: number;
   values: Record<string, unknown>;
-}): Promise<RowDataPacket> {
+}): Promise<Row> {
   const T = safeTable(a.table);
   const P = safeCol(a.parentCol);
   const findSql = `SELECT id FROM ${T} WHERE ${P} = ? AND environment_id = ? AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1`;
-  const [pre] = await rawPool.query<RowDataPacket[]>(findSql, [a.parentId, a.environmentId]);
+  const pre = await db.query(findSql, [a.parentId, a.environmentId]);
   const existingId = pre[0]?.id as number | undefined;
   const cols = Object.keys(a.values);
   return withAudit({
@@ -372,21 +370,21 @@ export async function upsertOverlay(a: {
       await assertSameProject(conn, "environment", a.environmentId, a.projectId, { field: "environmentId" });
       if (existingId != null) {
         const assigns = cols.map((c) => `${safeCol(c)} = ?`).join(", ");
-        const [res] = await conn.query<ResultSetHeader>(
-          `UPDATE ${T} SET ${assigns}${cols.length ? ", " : ""}updated_at_UTC = UTC_TIMESTAMP(6)
+        const res = await conn.exec(
+          `UPDATE ${T} SET ${assigns}${cols.length ? ", " : ""}updated_at_UTC = now()
             WHERE id = ? AND archived_at_UTC IS NULL`,
           [...cols.map((c) => a.values[c]), existingId],
         );
-        if (res.affectedRows === 0) throw new ConflictError("overlay changed concurrently; retry");
-        return (await loadRow(conn, a.table, existingId)) as RowDataPacket;
+        if (res.count === 0) throw new ConflictError("overlay changed concurrently; retry");
+        return (await loadRow(conn, a.table, existingId)) as Row;
       }
       const colList = [a.parentCol, "environment_id", ...cols].map(safeCol).join(", ");
-      const [res] = await conn.query<ResultSetHeader>(
+      const newId = await conn.insertReturningId(
         `INSERT INTO ${T} (${colList}, created_at_UTC, updated_at_UTC)
-         VALUES (${[a.parentCol, "environment_id", ...cols].map(() => "?").join(", ")}, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+         VALUES (${[a.parentCol, "environment_id", ...cols].map(() => "?").join(", ")}, now(), now())`,
         [a.parentId, a.environmentId, ...cols.map((c) => a.values[c])],
       );
-      return (await loadRow(conn, a.table, res.insertId)) as RowDataPacket;
+      return (await loadRow(conn, a.table, newId)) as Row;
     },
   });
 }
@@ -415,8 +413,8 @@ function activeLinkSql(a: LinkArgs, lock: boolean): string {
            AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1${lock ? " FOR UPDATE" : ""}`;
 }
 
-export async function linkRow(a: LinkArgs & { ordinal?: number }): Promise<RowDataPacket> {
-  const [pre] = await rawPool.query<RowDataPacket[]>(activeLinkSql(a, false), [a.parentId, a.childId]);
+export async function linkRow(a: LinkArgs & { ordinal?: number }): Promise<Row> {
+  const pre = await db.query(activeLinkSql(a, false), [a.parentId, a.childId]);
   const existingId = pre[0]?.id as number | undefined;
   const hasOrdinal = a.table === "flow_connection" || a.table === "flow_mapping";
   return withAudit({
@@ -426,35 +424,35 @@ export async function linkRow(a: LinkArgs & { ordinal?: number }): Promise<RowDa
     run: async (conn) => {
       await assertParentWritable(conn, a.parentTable, a.parentId);
       await assertSameProject(conn, a.childTable, a.childId, a.projectId, { field: a.childField ?? "id" });
-      const [cur] = await conn.query<RowDataPacket[]>(activeLinkSql(a, true), [a.parentId, a.childId]);
+      const cur = await conn.query(activeLinkSql(a, true), [a.parentId, a.childId]);
       const curId = cur[0]?.id as number | undefined;
       if (curId != null) {
         if (curId !== existingId) throw new ConflictError("link changed concurrently; retry");
         if (hasOrdinal && a.ordinal !== undefined) {
-          await conn.query(`UPDATE ${safeTable(a.table)} SET ordinal = ? WHERE id = ?`, [a.ordinal, curId]);
+          await conn.exec(`UPDATE ${safeTable(a.table)} SET ordinal = ? WHERE id = ?`, [a.ordinal, curId]);
         }
-        return (await loadRow(conn, a.table, curId)) as RowDataPacket;
+        return (await loadRow(conn, a.table, curId)) as Row;
       }
       if (existingId != null) throw new ConflictError("link changed concurrently; retry");
-      const [res] = hasOrdinal
-        ? await conn.query<ResultSetHeader>(
+      const newId = hasOrdinal
+        ? await conn.insertReturningId(
             `INSERT INTO ${safeTable(a.table)} (${safeCol(a.parentCol)}, ${safeCol(a.childCol)}, ordinal, created_at_UTC)
-             VALUES (?, ?, ?, UTC_TIMESTAMP(6))`,
+             VALUES (?, ?, ?, now())`,
             [a.parentId, a.childId, a.ordinal ?? 0],
           )
-        : await conn.query<ResultSetHeader>(
+        : await conn.insertReturningId(
             `INSERT INTO ${safeTable(a.table)} (${safeCol(a.parentCol)}, ${safeCol(a.childCol)}, created_at_UTC)
-             VALUES (?, ?, UTC_TIMESTAMP(6))`,
+             VALUES (?, ?, now())`,
             [a.parentId, a.childId],
           );
-      return (await loadRow(conn, a.table, res.insertId)) as RowDataPacket;
+      return (await loadRow(conn, a.table, newId)) as Row;
     },
   });
 }
 
 // Unlink = archive the active link row for (parent, child). 404 when none.
-export async function unlinkRow(a: LinkArgs): Promise<RowDataPacket> {
-  const [pre] = await rawPool.query<RowDataPacket[]>(activeLinkSql(a, false), [a.parentId, a.childId]);
+export async function unlinkRow(a: LinkArgs): Promise<Row> {
+  const pre = await db.query(activeLinkSql(a, false), [a.parentId, a.childId]);
   const linkId = pre[0]?.id as number | undefined;
   if (linkId == null) throw new NotFoundError(`no active ${a.table} link for ${a.childTable} #${a.childId}`);
   return withAudit({
@@ -462,12 +460,12 @@ export async function unlinkRow(a: LinkArgs): Promise<RowDataPacket> {
     projectId: a.projectId, requestId: a.requestId,
     run: async (conn) => {
       await assertParentWritable(conn, a.parentTable, a.parentId);
-      const [res] = await conn.query<ResultSetHeader>(
-        `UPDATE ${safeTable(a.table)} SET archived_at_UTC = UTC_TIMESTAMP(6) WHERE id = ? AND archived_at_UTC IS NULL`,
+      const res = await conn.exec(
+        `UPDATE ${safeTable(a.table)} SET archived_at_UTC = now() WHERE id = ? AND archived_at_UTC IS NULL`,
         [linkId],
       );
-      if (res.affectedRows === 0) throw new ConflictError(`${a.table} #${linkId} is already archived`);
-      return (await loadRow(conn, a.table, linkId)) as RowDataPacket;
+      if (res.count === 0) throw new ConflictError(`${a.table} #${linkId} is already archived`);
+      return (await loadRow(conn, a.table, linkId)) as Row;
     },
   });
 }

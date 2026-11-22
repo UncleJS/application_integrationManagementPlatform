@@ -1,11 +1,10 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Everything one person is linked to inside a project: project roles,
 // systems, connections and RACI assignments. Read-only; the People tab shows
 // it as summary lines under each person. Only active links to active records.
 import { Elysia, t } from "elysia";
-import type { RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { personOnProject } from "../../repo/scope.ts";
 import { authPlugin, requireProjectRead } from "../auth.ts";
@@ -36,9 +35,9 @@ const arrow = (a: unknown, b: unknown) => `${a || "?"} → ${b || "?"}`;
 interface TypeDef {
   table: string;
   cols: string;                                   // extra columns besides id
-  stableId: (r: RowDataPacket) => string | null;
-  label: (r: RowDataPacket) => string;
-  tab: (r: RowDataPacket) => string | null;
+  stableId: (r: Row) => string | null;
+  label: (r: Row) => string;
+  tab: (r: Row) => string | null;
 }
 
 // RACI work_item_type → how to name and open the record it points at.
@@ -78,12 +77,12 @@ const WORK_ITEMS: Record<string, TypeDef> = {
 WORK_ITEMS.mapping = WORK_ITEMS.data_mapping!;
 
 export async function loadPersonLinks(projectId: number, personId: number): Promise<PersonLinks> {
-  const q = async (sql: string, args: unknown[]) => (await rawPool.query<RowDataPacket[]>(sql, args))[0];
+  const q = (sql: string, args: unknown[]) => db.query(sql, args);
   const [roles, systems, connections, raci] = await Promise.all([
     q(`SELECT id, role, notes FROM project_person
         WHERE project_id = ? AND person_id = ? AND archived_at_UTC IS NULL ORDER BY role, id`, [projectId, personId]),
     q(`SELECT l.id, l.system_id, l.responsibility, s.stable_id, s.name FROM system_person l
-         JOIN \`system\` s ON s.id = l.system_id
+         JOIN system s ON s.id = l.system_id
         WHERE s.project_id = ? AND l.person_id = ? AND l.archived_at_UTC IS NULL AND s.archived_at_UTC IS NULL
         ORDER BY s.stable_id, l.id`, [projectId, personId]),
     q(`SELECT l.id, l.connection_id, l.responsibility, l.side, c.stable_id, c.name, c.source_host, c.dest_host FROM connection_person l
@@ -102,11 +101,11 @@ export async function loadPersonLinks(projectId: number, personId: number): Prom
     if (!idsByTable.has(def.table)) idsByTable.set(def.table, new Set());
     idsByTable.get(def.table)!.add(Number(r.work_item_id));
   }
-  const targets = new Map<string, RowDataPacket>(); // `${table}:${id}` → row (active only)
+  const targets = new Map<string, Row>(); // `${table}:${id}` → row (active only)
   await Promise.all([...idsByTable].map(async ([table, ids]) => {
     const def = Object.values(WORK_ITEMS).find((d) => d.table === table)!;
     const rows = await q(
-      `SELECT id, ${def.cols} FROM \`${table}\`
+      `SELECT id, ${def.cols} FROM ${table}
         WHERE id IN (?) AND ${table === "project" ? "id" : "project_id"} = ? AND archived_at_UTC IS NULL`,
       [[...ids], projectId],
     );
@@ -151,7 +150,7 @@ export const personLinkRoutes = new Elysia({ name: "person-links" })
     // 404 for a project the actor can't see, and for a person that is neither
     // owned by the project nor a (current or former) central member of it.
     await requireProjectRead(actor, params.projectId);
-    if (!(await personOnProject(rawPool, params.projectId, params.id))) throw new NotFoundError(`person #${params.id} not found`);
+    if (!(await personOnProject(db, params.projectId, params.id))) throw new NotFoundError(`person #${params.id} not found`);
     return loadPersonLinks(params.projectId, params.id);
   }, {
     params: t.Object({ projectId: t.Numeric(), id: t.Numeric() }),

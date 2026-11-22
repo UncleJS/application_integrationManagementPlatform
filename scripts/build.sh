@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
-# Build (or rebuild) the IMP dev image (localhost/imp-dev:latest) from ./Containerfile.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# Build (or rebuild) the IMP images:
+#   localhost/imp-dev:latest       from ./Containerfile
+#   localhost/imp-postgres:latest  from ./db/Containerfile (PostgreSQL 18 + init script)
 #
 # Usage: ./scripts/build.sh [extra podman build args...]
-#   e.g. ./scripts/build.sh --no-cache
+#   e.g. ./scripts/build.sh --no-cache   (extra args apply to both builds)
 #
-# The image bakes in the repo source (COPY at build time, no bind mounts), so
+# The dev image bakes in the repo source (COPY at build time, no bind mounts), so
 # rebuild after code changes and restart the pod: ./scripts/restart.sh --build
 #
 # Options:
@@ -27,6 +29,15 @@ podman build \
   "$@" \
   "${REPO_DIR}"
 
-# Drop dangling layers left by previous builds of this repo's image only.
+log "building ${IMAGE_POSTGRES} from ${CONTAINERFILE_POSTGRES}"
+podman build \
+  --pull=missing \
+  --label "${PROJECT_LABEL}" \
+  -f "${CONTAINERFILE_POSTGRES}" \
+  -t "${IMAGE_POSTGRES}" \
+  "$@" \
+  "${REPO_DIR}/db"
+
+# Drop dangling layers left by previous builds of this repo's images only.
 podman image prune -f --filter "label=${PROJECT_LABEL}" >/dev/null 2>&1 || true
-log "built ${IMAGE_DEV}"
+log "built ${IMAGE_DEV} and ${IMAGE_POSTGRES}"

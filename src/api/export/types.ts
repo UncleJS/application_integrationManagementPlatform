@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Shared contract of the design export (issue 8):
 //   load.ts     loadDesign(projectId)   -> Design (plain data from the DB)
 //   model.ts    buildDocument(design)   -> DocModel (flat list of Blocks)

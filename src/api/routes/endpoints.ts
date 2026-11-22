@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueEndpointLocalSeq } from "../../repo/ids.ts";
@@ -58,7 +57,7 @@ const ENDPOINT_OVERLAY_SCOPE = "endpoint_id IN (SELECT id FROM endpoint WHERE pr
 // project, and the overlay must belong to the endpoint in the URL.
 async function authorizeEndpointOverlay(actor: Parameters<typeof authorizeRow>[0], endpointId: number, overlayId: number): Promise<number> {
   const projectId = await authorizeRow(actor, "endpoint_env_overlay", overlayId, "write");
-  const [rows] = await rawPool.query<RowDataPacket[]>(
+  const rows = await db.query(
     "SELECT endpoint_id FROM endpoint_env_overlay WHERE id = ?", [overlayId],
   );
   if (!rows[0] || Number(rows[0].endpoint_id) !== endpointId) {
@@ -71,7 +70,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
   .use(authPlugin())
   .get("/systems/:systemId/endpoints", async ({ params, query, actor }) => {
     await authorizeRow(actor, "system", params.systemId, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM endpoint WHERE system_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.systemId],
     );
@@ -79,7 +78,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
   }, { params: systemIdParams, query: paginationQuery, detail: { tags: ["endpoints"], summary: "List endpoints in a system" } })
   .get("/endpoints/:id", async ({ params, actor }) => {
     await authorizeRow(actor, "endpoint", params.id, "read");
-    const r = await loadRow(rawPool, "endpoint", params.id);
+    const r = await loadRow(db, "endpoint", params.id);
     if (!r) throw new NotFoundError(`endpoint #${params.id} not found`);
     return r;
   }, { params: idParams, detail: { tags: ["endpoints"], summary: "Get endpoint" } })
@@ -91,13 +90,13 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
       actor, entityType: "endpoint", action: "create", table: "endpoint", projectId, requestId,
       run: async (conn) => {
         await assertParentWritable(conn, "system", systemId);
-        const [sysRows] = await conn.query<RowDataPacket[]>("SELECT stable_id FROM `system` WHERE id = ? AND project_id = ?", [systemId, projectId]);
+        const sysRows = await conn.query("SELECT stable_id FROM system WHERE id = ? AND project_id = ?", [systemId, projectId]);
         if (!sysRows[0]) throw new NotFoundError(`system #${systemId} not found`);
         const sysStableId = String(sysRows[0].stable_id);
         const localSeq = await issueEndpointLocalSeq(conn, projectId, systemId);
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO endpoint (system_id, project_id, local_seq, system_stable_id, name, purpose, mechanism, operation, path_or_resource, auth_method_override, rate_limit_notes, pagination_model, delta_supported, delta_field, idempotency_key_jsonpath, version_jsonpath, webhook_secret_env_var, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [
             systemId, projectId, localSeq, sysStableId,
             b.name, b.purpose ?? null, b.mechanism, b.operation ?? null,
@@ -106,7 +105,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
             b.idempotencyKeyJsonpath ?? null, b.versionJsonpath ?? null, b.webhookSecretEnvVar ?? null, b.notes ?? null,
           ],
         );
-        return (await loadRow(conn, "endpoint", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "endpoint", newId)) as Row;
       },
     });
   }, { params: systemIdParams, body: endpointBody, detail: { tags: ["endpoints"], summary: "Create endpoint (auto-issues SYS-X.E1/E2/…)" } })
@@ -132,7 +131,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
   }, { params: idParams, detail: { tags: ["endpoints"], summary: "Restore endpoint" } })
   .get("/endpoints/:id/overlays", async ({ params, query, actor }) => {
     await authorizeRow(actor, "endpoint", params.id, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM endpoint_env_overlay WHERE endpoint_id = ? AND archived_at_UTC IS NULL ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.id],
     );
@@ -151,7 +150,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
   }, { params: idParams, body: overlayBody, detail: { tags: ["endpoints"], summary: "Upsert an environment overlay for an endpoint" } })
   .post("/endpoints/:id/overlays/:overlayId/archive", async ({ params, actor, requestId }) => {
     const projectId = await authorizeEndpointOverlay(actor, params.id, params.overlayId);
-    await assertParentWritable(rawPool, "endpoint", params.id);
+    await assertParentWritable(db, "endpoint", params.id);
     return setArchived({
       actor, requestId, table: "endpoint_env_overlay", entityType: "endpoint_env_overlay", id: params.overlayId, projectId,
       archive: true, scopeSql: ENDPOINT_OVERLAY_SCOPE,

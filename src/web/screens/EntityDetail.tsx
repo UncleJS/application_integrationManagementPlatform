@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // One record of a project entity (any schema in entitySchemas.ts) on its own
 // page at `<path>/:id`. Close and Save return to the list view it was opened
 // from (listNav.ts), so lists and record details never share a page.

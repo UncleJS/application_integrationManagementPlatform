@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Row } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
 import { assertNetFields } from "../../shared/net.ts";
 import { withAudit } from "../../repo/withAudit.ts";
@@ -71,7 +70,7 @@ async function authorizeConnectionChild(
   actor: Actor, table: "connection_person" | "connection_env_overlay", connectionId: number, childId: number,
 ): Promise<number> {
   const projectId = await authorizeRow(actor, table, childId, "write");
-  const [rows] = await rawPool.query<RowDataPacket[]>(
+  const rows = await db.query(
     `SELECT connection_id FROM ${table} WHERE id = ?`, [childId],
   );
   if (!rows[0] || Number(rows[0].connection_id) !== connectionId) {
@@ -93,7 +92,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
   .use(authPlugin())
   .get("/projects/:projectId/connections", async ({ params, query, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM connection WHERE project_id = ? ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.projectId],
     );
@@ -101,7 +100,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
   }, { params: projectIdParams, query: paginationQuery, detail: { tags: ["connections"], summary: "List connections" } })
   .get("/connections/:id", async ({ params, actor }) => {
     await authorizeRow(actor, "connection", params.id, "read");
-    const r = await loadRow(rawPool, "connection", params.id);
+    const r = await loadRow(db, "connection", params.id);
     if (!r) throw new NotFoundError(`connection #${params.id} not found`);
     return r;
   }, { params: idParams, detail: { tags: ["connections"], summary: "Get connection" } })
@@ -117,9 +116,9 @@ export const connectionRoutes = new Elysia({ name: "connections" })
         await assertSameProject(conn, "endpoint", b.sourceEndpointId, projectId, { field: "sourceEndpointId" });
         await assertSameProject(conn, "endpoint", b.destEndpointId, projectId, { field: "destEndpointId" });
         const stableId = await issueProjectScopedStableId(conn, projectId, "connection");
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO connection (project_id, stable_id, name, source_endpoint_id, dest_endpoint_id, source_host, source_ip, source_cidr, dest_host, dest_ip, dest_cidr, ports, protocol, direction, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [
             projectId, stableId, b.name, b.sourceEndpointId, b.destEndpointId,
             b.sourceHost ?? null, b.sourceIp ?? null, b.sourceCidr ?? null,
@@ -127,7 +126,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
             b.ports ?? null, b.protocol ?? "https", b.direction, b.notes ?? null,
           ],
         );
-        return (await loadRow(conn, "connection", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "connection", newId)) as Row;
       },
     });
   }, { params: projectIdParams, body: connBody, detail: { tags: ["connections"], summary: "Create connection (auto-issues CONN-NN)" } })
@@ -157,7 +156,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
   }, { params: idParams, detail: { tags: ["connections"], summary: "Restore connection" } })
   .get("/connections/:id/overlays", async ({ params, query, actor }) => {
     await authorizeRow(actor, "connection", params.id, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM connection_env_overlay WHERE connection_id = ? AND archived_at_UTC IS NULL ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`,
       [params.id],
     );
@@ -181,7 +180,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
   }, { params: idParams, body: overlayBody, detail: { tags: ["connections"], summary: "Upsert env overlay for connection" } })
   .post("/connections/:id/overlays/:overlayId/archive", async ({ params, actor, requestId }) => {
     const projectId = await authorizeConnectionChild(actor, "connection_env_overlay", params.id, params.overlayId);
-    await assertParentWritable(rawPool, "connection", params.id);
+    await assertParentWritable(db, "connection", params.id);
     return setArchived({
       actor, requestId, table: "connection_env_overlay", entityType: "connection_env_overlay", id: params.overlayId, projectId,
       archive: true, scopeSql: CONNECTION_OVERLAY_SCOPE,
@@ -196,18 +195,18 @@ export const connectionRoutes = new Elysia({ name: "connections" })
       run: async (conn) => {
         await assertParentWritable(conn, "connection", connectionId);
         await assertSameProject(conn, "person", b.personId, projectId, { field: "personId" });
-        const [res] = await conn.query<ResultSetHeader>(
+        const newId = await conn.insertReturningId(
           `INSERT INTO connection_person (connection_id, person_id, responsibility, side, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, now(), now())`,
           [connectionId, b.personId, b.responsibility, b.side, b.notes ?? null],
         );
-        return (await loadRow(conn, "connection_person", res.insertId)) as RowDataPacket;
+        return (await loadRow(conn, "connection_person", newId)) as Row;
       },
     });
   }, { params: idParams, body: connectionPersonBody, detail: { tags: ["connections"], summary: "Attach a person to a connection" } })
   .get("/connections/:id/people", async ({ params, query, actor }) => {
     await authorizeRow(actor, "connection", params.id, "read");
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT cp.*, p.full_name, p.email FROM connection_person cp JOIN person p ON p.id = cp.person_id
         WHERE cp.connection_id = ? AND cp.archived_at_UTC IS NULL ORDER BY cp.created_at_UTC DESC, cp.id DESC${pageClause(parsePagination(query))}`,
       [params.id],
@@ -227,7 +226,7 @@ export const connectionRoutes = new Elysia({ name: "connections" })
   }, { params: connectionPersonParams, body: connectionPersonPatch, detail: { tags: ["connections"], summary: "Change a person's responsibility, side or notes on a connection" } })
   .post("/connections/:id/people/:linkId/archive", async ({ params, actor, requestId }) => {
     const projectId = await authorizeConnectionChild(actor, "connection_person", params.id, params.linkId);
-    await assertParentWritable(rawPool, "connection", params.id);
+    await assertParentWritable(db, "connection", params.id);
     return setArchived({
       actor, requestId, table: "connection_person", entityType: "connection_person", id: params.linkId, projectId,
       archive: true, scopeSql: CONNECTION_PERSON_SCOPE,

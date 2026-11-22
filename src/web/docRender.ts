@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Renders a repo Markdown doc (docs/user-guide.md) for the in-app Documents
 // page. The page is for users: badges are dropped and links to other repo
 // files become plain text, so nothing points at GitHub or developer docs.
 import { Marked } from "marked";
 
-const LICENSE_URL = "https://creativecommons.org/licenses/by-nc-sa/4.0/";
+const LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.txt";
 
 function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Platform settings: the owning company. While it is set it is the
 // organisation of every global person (directory create/edit, promotion and
 // the global person made for a platform user); clearing it leaves orgs as-is.
@@ -69,6 +69,6 @@ describe("platform settings", () => {
     expect(s.ownerCompanyCode).toBe("ACME");
     const g = await admin.post("/api/v1/people", { fullName: "Free Org", org: "Own Co" });
     expect(g.org).toBe("Own Co");
-    expect((await q("SELECT COUNT(*) AS n FROM person WHERE scope_type = 'global' AND org = 'Acme Platform'"))[0]?.n).toBeGreaterThan(0);
+    expect((await q("SELECT COUNT(*)::int AS n FROM person WHERE scope_type = 'global' AND org = 'Acme Platform'"))[0]?.n).toBeGreaterThan(0);
   });
 });

@@ -1,18 +1,18 @@
 # IMP as a Standalone Design Platform, with Optional n8n and Git Adapters
 
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC_BY--NC--SA_4.0-lightgrey.svg)](../LICENSE.md)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](../package.json)
-[![Status](https://img.shields.io/badge/status-proposal-orange.svg)](#summary)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-proposed-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
+[![Status](https://img.shields.io/badge/status-phase_0_done-green.svg)](#summary)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![n8n](https://img.shields.io/badge/n8n-optional-EA4B71?logo=n8n&logoColor=white)](https://n8n.io)
 [![Forgejo](https://img.shields.io/badge/Forgejo-optional-FB923C?logo=forgejo&logoColor=white)](https://forgejo.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
 | | |
 |---|---|
-| **Status** | Proposal, for decision |
+| **Status** | Phase 0 done (2026-11-22). Phases 1 to 4 are proposals, for decision |
 | **Date** | 2026-11-22 |
-| **Scope** | Product direction, architecture, database, adapters, phasing. No code changes yet. |
+| **Scope** | Product direction, architecture, database, adapters, phasing. Phase 0 is implemented; the adapters (Phases 1 to 4) are not. |
 
 ## Table of Contents
 
@@ -60,7 +60,7 @@ IMP does **not** execute integrations. Execution belongs to integration engines 
    - an **execution adapter**, with **n8n** as the first engine: link documented flows to the workflows that implement them, and show their observed run status;
    - a **Git target**, with **Forgejo** as the self-hosted reference (GitHub and GitLab also work): keep released design versions and exported workflows in Git, with review before deployment.
 
-The decision asked of readers: agree on the principles and Phase 0, then decide which optional phases to fund and in what order.
+Phase 0 is done. The decision asked of readers: agree on the principles, then decide which optional phases to fund and in what order.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -70,7 +70,7 @@ The decision asked of readers: agree on the principles and Phase 0, then decide 
 2. **Adapters are optional and off by default.** They are switched on per installation and configured per client and environment.
 3. **Engine-neutral model.** IMP's core data (systems, endpoints, mappings, flows…) does not change shape for n8n. Engine-specific data lives only in adapter tables and settings.
 4. **Adapters never block design work.** If n8n or Git is down, misconfigured or removed, designers keep working; adapter features show "unavailable".
-5. **IMP never stores secrets.** It stores names and references. Secret values live in the engine (n8n credentials) or in Podman secrets.
+5. **IMP never stores secrets.** It stores names and references. Secret values live in the engine (n8n credentials) or, for IMP's own services, in the `.env` file (kept out of git).
 6. **Observed, not executed.** Any run status IMP shows comes from the engine and is labelled as observed.
 
 [↑ Back to TOC](#table-of-contents)
@@ -88,7 +88,7 @@ With no adapter enabled, IMP provides:
 - Completeness checks (today's readiness checks, reworded as "is this fully documented?").
 - **Mapping preview**: paste a sample source record and see what the documented field rules produce. Pure, no network, no database writes.
 - Rendered documentation and a **design export** (YAML/JSON file download) that needs no Git.
-  A printable **PDF export** of the full design already exists (`GET /projects/:projectId/export.pdf`, **Export PDF** in the project bar, since 2026-11-22). It is for people to read and sign off, not a machine-readable format; the YAML/JSON export stays a Phase 0 item.
+  A printable **PDF export** of the full design already exists (`GET /projects/:projectId/export.pdf`, the **PDF** export button in the project bar, since 2026-11-22). It is for people to read and sign off. The machine-readable JSON and YAML exports (`export.json`, `export.yaml`) shipped with Phase 0.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -98,7 +98,7 @@ With no adapter enabled, IMP provides:
 
 ### The built-in engine
 
-IMP currently contains a small working engine (about 3,500 lines), described in [`engine.md`](engine.md):
+Before Phase 0, IMP contained a small working engine (about 3,500 lines; this section describes it as it was, and the engine has since been removed). The transform DSL it used is documented in [`concepts.md`](./concepts.md#the-transform-dsl):
 
 - `src/engine/`: run lifecycle, connectors (REST, webhook; SOAP/GraphQL/SFTP/MQ/DB are "not implemented"), transform DSL, idempotency, credential resolution, outbound HTTP safety, preflight, reconciliation.
 - `src/worker/index.ts`: job, reaper, scheduler and outbox loops, started inside `imp-dev`.
@@ -165,7 +165,7 @@ IMP talks to n8n and the Git host only through their public APIs. Neither servic
 |---|---|---|
 | Integration design (what, why, who, which systems, which fields) | **IMP database** | Edited by people; the working copy |
 | Implementation (nodes, code, retries, runtime config) | **n8n** | Edited by developers |
-| Secrets | **n8n credentials** / Podman secrets | IMP holds references only |
+| Secrets | **n8n credentials** / the `.env` file | IMP holds references only |
 | Released versions and history | **Git** (optional) | Snapshots at milestones: approval, lock, release. Not every edit. |
 | Run results | **n8n** | IMP keeps a read-only observed summary |
 
@@ -289,7 +289,7 @@ erDiagram
     bigint id
     text engine_kind "n8n, …"
     text base_url
-    text api_key_secret_name "Podman secret name, never the value"
+    text api_key_secret_name "secret name, never the value"
     bigint environment_id
   }
   flow_implementation {
@@ -339,7 +339,7 @@ This replaces the MariaDB default for this repository. Decision: **PostgreSQL fo
   | `n8n` | `n8n` | n8n is enabled |
   | `forgejo` | `forgejo` | Forgejo is enabled |
 
-- Roles cannot read each other's databases. Passwords come from Podman secrets.
+- Roles cannot read each other's databases. Passwords come from the `.env` file, which is kept out of git.
 - Server time zone and every session run in UTC. The `_UTC` column naming stays.
 - n8n and Forgejo both support PostgreSQL natively (`DB_TYPE=postgresdb` for n8n, `[database] DB_TYPE = postgres` for Forgejo). n8n no longer supports MariaDB or MySQL, which is one reason for the switch.
 
@@ -362,12 +362,12 @@ flowchart TB
 
 ### Migrating IMP from MariaDB
 
-Done in Phase 0, **after** the engine is removed, so the eight runtime tables are not ported.
+Done in Phase 0 (2026-11-22), **after** the engine was removed, so the eight runtime tables were not ported. The table below describes the change as planned.
 
 | Area | Change |
 |---|---|
 | Driver | `mysql2` → Bun's built-in SQL client (`Bun.sql`) or `postgres` |
-| Migrations | IMP is pre-1.0: re-baseline `src/db/migrations/0001`–`0007` as a fresh PostgreSQL `0001_initial.sql`. A one-off export/import script moves data from existing installs. |
+| Migrations | IMP is pre-1.0: the MariaDB migrations `0001`–`0011` were re-baselined as a fresh PostgreSQL `0001_initial.sql`. There is no data copy from existing installs: they start fresh (see [Open questions](#open-questions)). |
 | Time | `UTC_TIMESTAMP()` → `now()`; columns as `timestamptz` (or UTC `timestamp`), names keep `_UTC` |
 | Keys | `AUTO_INCREMENT` → identity columns |
 | Upserts | `ON DUPLICATE KEY UPDATE` → `ON CONFLICT … DO UPDATE` |
@@ -377,7 +377,7 @@ Done in Phase 0, **after** the engine is removed, so the eight runtime tables ar
 | Containers | `imp-mariadb.container` + `imp-mariadb-data.volume` → `imp-postgres.container` + `imp-postgres-data.volume` |
 | Scripts and docs | `scripts/common.sh`, install/uninstall leftover checks, `.env.example`, test `resetDb`, `data-model.md`, `operations.md`, `architecture.md`, README |
 
-Around 30 source and SQL files contain MariaDB-specific SQL today. Effort: large.
+Around 30 source and SQL files contained MariaDB-specific SQL. Effort: large.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -411,13 +411,24 @@ flowchart LR
 
 ### Phase 0: Standalone IMP
 
+**Status: done, 2026-11-22.**
+
 - Remove the engine, worker, execution routes and UI, mock systems and their containers; drop the runtime tables (see [What happens to the built-in engine](#what-happens-to-the-built-in-engine)).
 - Migrate IMP to PostgreSQL.
 - Add mapping preview and reword readiness checks as completeness checks.
 - Add design export (YAML/JSON download), no Git required. The printable PDF export is already done and is not a substitute for it.
 - Rewrite docs and UI wording from "run and monitor" to "design and document".
 
-**Exit criteria:** IMP installs, runs and passes its tests with only `imp-app` and `imp-postgres`; no engine code or mock containers remain; `uninstall.sh --purge --remove-quadlets` leaves nothing behind.
+**What shipped:**
+
+- **Engine removed.** The worker, job queue, connectors, run, preflight, dead-letter, reconcile and webhook-receiver routes, the "Run now", "Preflight" and Dead-letter UI, the runtime tables and the `imp-stub-crm` and `imp-stub-billing` containers are gone.
+- **PostgreSQL 18.** IMP runs on one `imp-postgres` container in the pod (no published port, data in a named volume), with a fresh `0001_initial.sql` migration. Booleans are real `true`/`false` in the API, and the session time zone is UTC.
+- **Completeness check.** `POST /api/v1/projects/:projectId/completeness` and the **Completeness** tab replace Validate and readiness. It also carries the useful non-network preflight checks as `flow.firewall.verified`, `flow.raci.accountable`, `flow.credentials.documented` and `flow.mapping.target.webhook`.
+- **Mapping preview.** `POST /api/v1/mappings/:id/preview` and a **Preview** button in the Field rules window run a sample record through the active rules and write nothing.
+- **Design export.** `export.pdf`, `export.json` and `export.yaml` under `/api/v1/projects/:projectId/`, with **PDF**, **JSON** and **YAML** buttons in the project bar. The JSON and YAML use stable IDs only and a `formatVersion` field.
+- **Docs and UI wording** now say "design and document".
+
+**Exit criteria (met):** IMP installs, runs and passes its tests with only `imp-app` and `imp-postgres`; no engine code or mock containers remain; `uninstall.sh --purge --remove-quadlets` leaves nothing behind.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -464,6 +475,8 @@ flowchart LR
 
 ## What happens to the built-in engine
 
+All of this was done in Phase 0 (2026-11-22).
+
 | Part | Fate |
 |---|---|
 | Job queue, worker, scheduler, outbox | Removed |
@@ -472,8 +485,8 @@ flowchart LR
 | "Run now", "Preflight" button, Dead-letter tab | Removed |
 | Runtime tables (8) | Not ported to PostgreSQL |
 | `imp-stub-crm`, `imp-stub-billing`, `src/stubs/` | Removed; tests stop resetting them |
-| Transform DSL (`src/engine/transform.ts`) | **Kept**, moved out of `engine/`: powers mapping preview and Phase 4 Code-node generation |
-| Readiness checks (`src/validate/readiness.ts`) | **Kept**, reworded as completeness checks |
+| Transform DSL (`src/engine/transform.ts`) | **Kept**, moved out of `engine/`: powers mapping preview and Phase 4 Code-node generation (see [`concepts.md`](./concepts.md#the-transform-dsl)) |
+| Readiness checks (`src/validate/readiness.ts`) | **Kept**, reworded as completeness checks (`src/validate/completeness.ts`) |
 | Preflight's non-network checks (firewall verified, credentials documented, Accountable set) | **Kept** as part of completeness checks |
 | Engine-flavoured fields (`trigger_cron`, `idempotency_key_jsonpath`, `version_jsonpath`, `webhook_secret_env_var`) | Kept as documentation fields |
 | `IMP_SYS_*` env-var credential values | No longer read; credential locations stay as documented references |
@@ -482,7 +495,7 @@ flowchart LR
 
 ## Security
 
-- IMP stores no integration secrets. n8n and Git tokens are Podman secrets, referenced by name.
+- IMP stores no integration secrets. n8n and Git tokens live in the `.env` file, referenced by name.
 - An n8n API key can create workflows that run code: restrict who may configure execution targets (platform admin) and who may link or deploy (integration manager), and audit every adapter action.
 - Deployment beyond DEV requires an approved or locked project.
 - Removing the engine removes IMP's outbound calls to customer systems, the inbound webhook endpoint and the SSRF surface around `safeFetch`.
@@ -495,7 +508,7 @@ flowchart LR
 
 | Component | License | Implication |
 |---|---|---|
-| IMP | CC BY-NC-SA 4.0 | Unchanged |
+| IMP | AGPL-3.0-or-later | Network use counts as distribution: users of a modified IMP served over a network must be offered its source |
 | n8n | Sustainable Use License (fair-code, not OSI open source) | Internal business use is allowed. Hosting n8n as a service for others or embedding it in a sold product is restricted. Source-control environments, external secrets, SSO and log streaming are Enterprise features. |
 | Forgejo | GPL-3.0-or-later | Fine as a separate service talked to over its API |
 | PostgreSQL | PostgreSQL License (permissive) | No constraints |
@@ -509,7 +522,7 @@ IMP talking to a customer's own n8n over its API carries little risk. **Shipping
 - **Production:** IMP connects to customer-owned n8n and Git hosts. The bundled containers are a convenience, not a requirement.
 - **Dev and self-hosted:** optional `imp-n8n` and `imp-forgejo` Quadlet units in `imp-pod`, enabled with flags on `scripts/install.sh` (e.g. `--with-n8n`, `--with-forgejo`). `uninstall.sh` removes them and their databases' data only with `--purge`.
 - **Pinning:** pin the PostgreSQL major, an n8n version and a Forgejo LTS release. n8n node `typeVersion`s change between releases, which affects drift checks and generated workflows.
-- **n8n encryption key:** `N8N_ENCRYPTION_KEY` must be a stable Podman secret; losing it makes stored n8n credentials unreadable.
+- **n8n encryption key:** `N8N_ENCRYPTION_KEY` must be a stable value in the `.env` file; losing it makes stored n8n credentials unreadable.
 - **Forgejo Actions** needs a separate runner (`forgejo-runner`) able to run jobs in containers; it is only needed for Phase 3 CI and Phase 4 deploys.
 - **Backup:** one `pg_dump` per database; Forgejo repositories also live in its data volume.
 
@@ -521,17 +534,17 @@ IMP talking to a customer's own n8n over its API carries little risk. **Shipping
 2. Design release format: YAML or JSON, and how stable must it be for diffs?
 3. Who may create releases and trigger deployments: integration manager only, or also designers?
 4. Git repository granularity: one per client (proposed) or one per project?
-5. Data migration: is an export/import from existing MariaDB installs needed, or can installs start fresh?
+5. ~~Data migration: is an export/import from existing MariaDB installs needed, or can installs start fresh?~~ **Answered: start fresh.** There is no MariaDB to PostgreSQL data copy. Existing installs run `uninstall.sh --purge` and re-seed.
 6. Which n8n edition is the baseline: Community or Enterprise?
 
 [↑ Back to TOC](#table-of-contents)
 
 ## License
 
-This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)**. Copyright © 2026 Jaco Steyn.
+Copyright (C) 2026 UncleJS. This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [`LICENSE`](../LICENSE) for the full text.
 
 [↑ Back to TOC](#table-of-contents)
 
 ---
 
-© 2026 Jaco Steyn — Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+© 2026 UncleJS — Licensed under [AGPL-3.0-or-later](https://www.gnu.org/licenses/agpl-3.0.txt)

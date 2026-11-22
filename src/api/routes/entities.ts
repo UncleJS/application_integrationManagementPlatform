@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, t } from "elysia";
 import { crudRoutes } from "../crud.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
@@ -12,9 +12,9 @@ import { ERROR_PARTIAL_FAILURE, ERROR_RETRY_BACKOFF } from "../../shared/enums.t
 // Adding a new sub-entity to the platform is, by design, just a new entry here
 // — no per-entity code, the schema descriptor is everything.
 
-// credential_location.env_var_name may only name IMP_SYS_* variables; the
-// engine refuses to read anything else (so no route can exfiltrate e.g.
-// IMP_DB_PASSWORD through an outbound request).
+// credential_location.env_var_name documents where a system's secret lives.
+// It may only name IMP_SYS_* variables, so a design never points at IMP's own
+// settings (e.g. IMP_DB_PASSWORD).
 export const CREDENTIAL_ENV_VAR_RE = /^IMP_SYS_[A-Z0-9_]+$/;
 function validateCredential(body: Record<string, unknown>): void {
   const v = body.envVarName;

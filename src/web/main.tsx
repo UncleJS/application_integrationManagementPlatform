@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
@@ -17,9 +17,8 @@ import { FlowDetail } from "./screens/FlowDetail.tsx";
 import { FlowCreate } from "./screens/FlowCreate.tsx";
 import { ProjectCreate } from "./screens/ProjectCreate.tsx";
 import { ClientCreate } from "./screens/ClientCreate.tsx";
-import { DeadLetter } from "./screens/DeadLetter.tsx";
 import { Audit } from "./screens/Audit.tsx";
-import { Validate } from "./screens/Validate.tsx";
+import { Completeness } from "./screens/Completeness.tsx";
 import { AccessRedirect } from "./screens/ProjectAccess.tsx";
 import { ClientList } from "./screens/ClientList.tsx";
 import { ClientDetail } from "./screens/ClientDetail.tsx";
@@ -69,13 +68,13 @@ createRoot(root).render(
           <Route path="documents/user-guide" element={<UserGuide />} />
           <Route path="projects/:projectId" element={<ProjectShell />}>
             <Route index element={<ProjectOverview />} />
-            <Route path="validate" element={<Validate />} />
+            <Route path="completeness" element={<Completeness />} />
+            <Route path="validate" element={<Navigate to="../completeness" replace />} />
             <Route path="map" element={<RelationshipMap />} />
             <Route path="raci" element={<Raci />} />
             <Route path="flows" element={<Flows />} />
             <Route path="flows/new" element={<FlowCreate />} />
             <Route path="flows/:flowId" element={<FlowDetail />} />
-            <Route path="dead-letter" element={<DeadLetter />} />
             <Route path="audit" element={<Audit />} />
             <Route path="access" element={<AccessRedirect />} />
             <Route path="members" element={<AccessRedirect />} />

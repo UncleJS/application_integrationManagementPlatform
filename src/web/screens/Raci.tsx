@@ -1,12 +1,12 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // RACI tab: a read-only, project-wide matrix of who is Responsible,
 // Accountable, Consulted and Informed for each work item. Rows are work items
 // grouped by type, columns are every active person on the project's People
 // list (even with no assignments) plus anyone holding an active assignment.
 // The project row and every active flow are always listed so a missing
-// Accountable stands out (validation requires one on the project; preflight
-// warns per flow). Assignments are edited on Overview, Flow detail, Systems
+// Accountable stands out (validation requires one on the project and warns
+// per flow). Assignments are edited on Overview, Flow detail, Systems
 // and Connections.
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";

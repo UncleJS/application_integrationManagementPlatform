@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // HTTP-mapped errors. server.ts turns any HttpError into `{ error, details? }`
 // with the matching status. Messages must never include raw SQL / driver text.
 

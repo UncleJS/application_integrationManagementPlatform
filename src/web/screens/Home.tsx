@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Home dashboard: welcome, the practical fill-in order for a project, and the
 // most recently updated projects. Opened by the app name in the header.
 import React, { useContext, useEffect, useState } from "react";
@@ -34,8 +34,8 @@ const STEPS: { tab: string; label: string; what: string }[] = [
   { tab: "firewall-rules", label: "Firewall", what: "the rules the connections need" },
   { tab: "path-intermediaries", label: "Path", what: "proxies, gateways and load balancers on the way" },
   { tab: "functional-reqs", label: "Requirements", what: "functional, non-functional and business rules" },
-  { tab: "flows", label: "Flows", what: "link mappings and connections, then preflight and run" },
-  { tab: "validate", label: "Validate", what: "see what is still missing" },
+  { tab: "flows", label: "Flows", what: "link mappings and connections into documented pipelines" },
+  { tab: "completeness", label: "Completeness", what: "check what is still missing from the design" },
 ];
 
 
@@ -79,8 +79,8 @@ export function Home(): JSX.Element {
         <CardBody>
           <p className="text-sm text-foreground">
             IMP — Integration Management Platform — keeps everything about an integration in one place: the systems
-            and the people behind them, connections, firewall rules, data mappings and requirements. It then runs the
-            flows and shows what is still missing before go-live.
+            and the people behind them, connections, firewall rules, data mappings and requirements. It documents the
+            flows and checks the design for completeness before go-live.
           </p>
         </CardBody>
       </Card>

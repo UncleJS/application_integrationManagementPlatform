@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { describe, test, expect, beforeAll } from "bun:test";
 import {
   adminClient, ALLOWED_ORIGIN, API_BASE, createUser, q, setupIntegrationFile, TestClient, USER_PASSWORD,
@@ -13,7 +13,7 @@ beforeAll(async () => {
 
 describe("error shapes", () => {
   test("non-numeric id → 422 validation_failed", async () => {
-    for (const path of ["/api/v1/flows/abc", "/api/v1/projects/1x/flows", "/api/v1/mappings/NaN", "/api/v1/flow-runs/x/records"]) {
+    for (const path of ["/api/v1/flows/abc", "/api/v1/projects/1x/flows", "/api/v1/mappings/NaN", "/api/v1/mappings/x/field-rules"]) {
       const r = await c.call("GET", path);
       expect({ path, status: r.status }).toEqual({ path, status: 422 });
       expect(r.body.error).toBe("validation_failed");
@@ -34,11 +34,11 @@ describe("error shapes", () => {
 
 describe("Origin allow-list", () => {
   test("unsafe method with a foreign Origin → 403 and no write", async () => {
-    const before = await q("SELECT COUNT(*) AS n FROM project");
+    const before = await q("SELECT COUNT(*)::int AS n FROM project");
     const r = await c.call("POST", "/api/v1/projects", { name: "CSRF" }, { origin: "https://evil.example" });
     expect(r.status).toBe(403);
     expect(r.body.error).toBe("origin_not_allowed");
-    const after = await q("SELECT COUNT(*) AS n FROM project");
+    const after = await q("SELECT COUNT(*)::int AS n FROM project");
     expect(Number(after[0]!.n)).toBe(Number(before[0]!.n));
   });
   test("allowed Origin and no Origin both pass", async () => {

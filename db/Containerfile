@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# IMP database image: the official PostgreSQL 18 image plus a first-init script
+# that creates the app role and database (see initdb/10-imp-role.sh).
+# Built by ./scripts/build.sh as localhost/imp-postgres:latest.
+FROM docker.io/library/postgres:18.7
+
+# Label so scripts/uninstall.sh finds this image (and its layers) by label.
+LABEL io.imp.project=imp
+
+# Runs once, on the first start of an empty data volume only.
+COPY --chmod=0755 initdb/10-imp-role.sh /docker-entrypoint-initdb.d/10-imp-role.sh

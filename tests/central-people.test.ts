@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Central people: global contacts and client contacts that projects use
 // through a membership instead of copying rows. Covers the directory routes
 // and their permissions, adding/removing members, directory search, links to
@@ -154,7 +154,7 @@ describe("membership", () => {
     expect(r2.personId).toBe(pid);
     expect((await ed.call("POST", members(p2), { userId: ID.picked })).status).toBe(409);
     expect((await ed.get<any[]>(directory(p2, "?q=cp-picked"))).length).toBe(0);
-    const n = await q("SELECT COUNT(*) AS n FROM person WHERE user_id = ?", [ID.picked]);
+    const n = await q("SELECT COUNT(*)::int AS n FROM person WHERE user_id = ?", [ID.picked]);
     expect(Number(n[0]!.n)).toBe(1);
   });
 
@@ -286,7 +286,7 @@ describe("integration manager", () => {
     }
     // Re-appointing doesn't add a second membership.
     await admin.put(`/api/v1/projects/${p1}/integration-manager`, { userId: ID.im });
-    const n = await q("SELECT COUNT(*) AS n FROM project_person_member WHERE project_id = ? AND person_id = ?", [p1, a.person_id]);
+    const n = await q("SELECT COUNT(*)::int AS n FROM project_person_member WHERE project_id = ? AND person_id = ?", [p1, a.person_id]);
     expect(Number(n[0]!.n)).toBe(1);
   });
 

@@ -1,7 +1,7 @@
 [Unit]
-Description=IMP dev container (api + worker + web + bootstrap + migrate)
-After=imp-pod-pod.service imp-mariadb.service imp-stub-crm.service imp-stub-billing.service
-Requires=imp-pod-pod.service imp-mariadb.service imp-stub-crm.service imp-stub-billing.service
+Description=IMP dev container (api + web + bootstrap + migrate)
+After=imp-pod-pod.service imp-postgres.service
+Requires=imp-pod-pod.service imp-postgres.service
 
 [Container]
 Image=localhost/imp-dev:latest
@@ -9,8 +9,9 @@ ContainerName=imp-dev
 Pod=imp-pod.pod
 Label=io.imp.project=imp
 Volume=imp-workspace.volume:/workspace-state:Z
+# App env only; the PostgreSQL superuser password lives in .env.postgres.
 EnvironmentFile=@REPO_DIR@/.env
-StopTimeout=45
+StopTimeout=15
 
 [Service]
 Restart=on-failure

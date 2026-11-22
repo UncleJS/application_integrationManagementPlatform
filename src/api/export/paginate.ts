@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Pagination of the design export (issue 8): a pure function that places
 // measured blocks top to bottom on pages of content height H and splits
 // paragraphs (at lines) and fields/tables (at rows) by these rules:

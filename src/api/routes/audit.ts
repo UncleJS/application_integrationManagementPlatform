@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, t } from "elysia";
-import type { RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db } from "../../db/client.ts";
 import { authPlugin, requireProjectRead } from "../auth.ts";
 import { parsePagination, pageClause, projectIdParams } from "../pagination.ts";
 
@@ -15,9 +14,9 @@ export const auditRoutes = new Elysia({ name: "audit" })
     let sql = "SELECT a.* FROM audit_entry a WHERE a.project_id = ?";
     if (query.entityType) { sql += " AND a.entity_type = ?"; args.push(query.entityType); }
     sql += ` ORDER BY a.occurred_at_UTC DESC, a.id DESC${pageClause(parsePagination(query))}`;
-    const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
-    // MariaDB stores JSON as LONGTEXT, so the driver hands back strings.
-    // Return the before/after snapshots as real JSON objects.
+    const rows = await db.query(sql, args);
+    // before_json / after_json are jsonb and come back parsed; the string
+    // guard in parseSnapshot is kept for safety. Returned as real JSON objects.
     return rows.map((r) => ({ ...r, before_json: parseSnapshot(r.before_json), after_json: parseSnapshot(r.after_json) }));
   }, {
     params: projectIdParams,

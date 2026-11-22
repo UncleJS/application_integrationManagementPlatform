@@ -1,14 +1,13 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, type Static, t } from "elysia";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../../db/client.ts";
+import { db, type Queryable, type Row } from "../../db/client.ts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectStableId } from "../../repo/ids.ts";
 import { assertAccountableExists } from "../../repo/raci.ts";
 import type { Actor } from "../../repo/context.ts";
-import { canExportPdfSql, effectiveClientRank, effectiveProjectRoleSql } from "../../repo/rbac.ts";
+import { canExportSql, effectiveClientRank, effectiveProjectRoleSql } from "../../repo/rbac.ts";
 import { authPlugin, isAdmin, projectRoleOf, requireProjectManage, requireProjectRead, requireProjectWrite, requireRole } from "../auth.ts";
 import { lockedMessage, projectLockState } from "../../repo/scope.ts";
 import { type PageParams, literalUnion, parsePagination, pageClause, paginationQuery, projectIdParams } from "../pagination.ts";
@@ -54,35 +53,36 @@ const DEFAULT_ENVS = [
   { code: "PROD", name: "Production", ordinal: 4 },
 ];
 
-async function loadProject(conn: { query: typeof rawPool.query }, id: number): Promise<RowDataPacket | undefined> {
-  const [rows] = await conn.query<RowDataPacket[]>("SELECT * FROM project WHERE id = ?", [id]);
+async function loadProject(conn: Queryable, id: number): Promise<Row | undefined> {
+  const rows = await conn.query("SELECT * FROM project WHERE id = ?", [id]);
   return rows[0];
 }
 
 // Project rows as the API returns them: the project columns plus client_name,
 // system_names (active systems, comma-separated, by name), lock_state
-// (admin / integration_manager / approved / NULL) and locked_by_name, the actor's effective role (my_role), can_export_pdf (0/1, issue 9) and the integration manager. For a
+// (admin / integration_manager / approved / NULL) and locked_by_name, the actor's effective role (my_role), can_export (boolean, issue 9) and the integration manager. For a
 // non-admin the effective-role join doubles as the visibility filter.
 function projectSelect(actor: Actor): { sql: string; params: unknown[] } {
   const base = `SELECT p.*, c.name AS client_name,
-                  (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM \`system\` s
+                  (SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM system s
                     WHERE s.project_id = p.id AND s.archived_at_UTC IS NULL) AS system_names,
                   CASE WHEN p.lock_level IS NOT NULL THEN p.lock_level
                        WHEN p.status = 'approved' THEN 'approved' END AS lock_state,
                   lu.display_name AS locked_by_name,
                   im.user_id AS im_user_id, imu.display_name AS im_display_name`;
   const joins = `LEFT JOIN client c ON c.id = p.client_id
-                 LEFT JOIN role_assignment im ON im.im_project_active = p.id
+                 LEFT JOIN role_assignment im ON im.project_id = p.id AND im.role = 'integration_manager'
+                                                AND im.archived_at_UTC IS NULL
                  LEFT JOIN app_user imu ON imu.id = im.user_id
                  LEFT JOIN app_user lu ON lu.id = p.locked_by_user_id`;
   if (actor.kind === "system" || actor.role === "admin") {
-    return { sql: `${base}, 'integration_manager' AS my_role, 1 AS can_export_pdf FROM project p ${joins}`, params: [] };
+    return { sql: `${base}, 'integration_manager' AS my_role, true AS can_export FROM project p ${joins}`, params: [] };
   }
   const e = effectiveProjectRoleSql(actor.userId);
-  const x = canExportPdfSql(actor.userId, "p.id");
+  const x = canExportSql(actor.userId, "p.id");
   return {
     sql: `${base}, CASE e.rnk WHEN 3 THEN 'integration_manager' WHEN 2 THEN 'editor' ELSE 'viewer' END AS my_role,
-                  CASE WHEN ${x.sql} THEN 1 ELSE 0 END AS can_export_pdf
+                  (${x.sql}) AS can_export
             FROM project p JOIN (${e.sql}) e ON e.project_id = p.id ${joins}`,
     params: [...x.params, ...e.params],
   };
@@ -91,28 +91,28 @@ function projectSelect(actor: Actor): { sql: string; params: unknown[] } {
 // Visible projects, optionally limited to one client (null = unassigned).
 export async function listProjects(
   actor: Actor, opts: { clientId?: number | null; page: PageParams },
-): Promise<RowDataPacket[]> {
+): Promise<Row[]> {
   const s = projectSelect(actor);
   const args = [...s.params];
   let where = "";
   if (opts.clientId === null) where = " WHERE p.client_id IS NULL";
   else if (opts.clientId !== undefined) { where = " WHERE p.client_id = ?"; args.push(opts.clientId); }
-  const [rows] = await rawPool.query<RowDataPacket[]>(
+  const rows = await db.query(
     `${s.sql}${where} ORDER BY p.created_at_UTC DESC, p.id DESC${pageClause(opts.page)}`, args,
   );
   return rows;
 }
 
-async function loadProjectView(actor: Actor, id: number): Promise<RowDataPacket> {
+async function loadProjectView(actor: Actor, id: number): Promise<Row> {
   const s = projectSelect(actor);
-  const [rows] = await rawPool.query<RowDataPacket[]>(`${s.sql} WHERE p.id = ?`, [...s.params, id]);
+  const rows = await db.query(`${s.sql} WHERE p.id = ?`, [...s.params, id]);
   if (!rows[0]) throw new NotFoundError(`project #${id} not found`);
   return rows[0];
 }
 
 // A project's client must exist and be active.
-async function assertClientUsable(conn: { query: typeof rawPool.query }, clientId: number): Promise<void> {
-  const [rows] = await conn.query<RowDataPacket[]>("SELECT archived_at_UTC FROM client WHERE id = ?", [clientId]);
+async function assertClientUsable(conn: Queryable, clientId: number): Promise<void> {
+  const rows = await conn.query("SELECT archived_at_UTC FROM client WHERE id = ?", [clientId]);
   if (!rows[0]) throw new ValidationError("clientId must reference an existing client", { field: "clientId" });
   if (rows[0].archived_at_UTC != null) throw new ValidationError("clientId references an archived client", { field: "clientId" });
 }
@@ -127,7 +127,7 @@ async function clientRank(actor: Actor, clientId: number): Promise<number> {
 // project's integration manager role on the unassigned side.
 async function assertMayMoveProject(actor: Actor, projectId: number, target: number | null): Promise<void> {
   if (isAdmin(actor) || actor.kind === "system") return;
-  const [rows] = await rawPool.query<RowDataPacket[]>("SELECT client_id FROM project WHERE id = ?", [projectId]);
+  const rows = await db.query("SELECT client_id FROM project WHERE id = ?", [projectId]);
   const from = rows[0]?.client_id == null ? null : Number(rows[0].client_id);
   if (from === target) return;
   for (const side of [from, target]) {
@@ -175,9 +175,9 @@ export const projectRoutes = new Elysia({ name: "projects" })
         }
         if (b.clientId != null) await assertClientUsable(conn, b.clientId);
         const stableId = await issueProjectStableId(conn);
-        const [res] = await conn.query<ResultSetHeader>(
+        const projectId = await conn.insertReturningId(
           `INSERT INTO project (stable_id, client_id, name, status, problem_statement, desired_outcome, scope, out_of_scope, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [
             stableId,
             b.clientId ?? null,
@@ -189,30 +189,29 @@ export const projectRoutes = new Elysia({ name: "projects" })
             b.outOfScope ?? null,
           ],
         );
-        const projectId = res.insertId;
         for (const env of DEFAULT_ENVS) {
-          await conn.query(
+          await conn.exec(
             `INSERT INTO environment (project_id, code, name, ordinal, created_at_UTC, updated_at_UTC)
-             VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+             VALUES (?, ?, ?, ?, now(), now())`,
             [projectId, env.code, env.name, env.ordinal],
           );
         }
-        await conn.query(
-          `INSERT INTO error_handling_policy (project_id, created_at_UTC, updated_at_UTC) VALUES (?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+        await conn.exec(
+          `INSERT INTO error_handling_policy (project_id, created_at_UTC, updated_at_UTC) VALUES (?, now(), now())`,
           [projectId],
         );
         // The creator becomes the integration manager (admins bypass grants,
         // but recording it keeps access if the admin role is later removed).
         // An admin or client_admin can appoint someone else afterwards.
         if (actor.kind === "user") {
-          await conn.query(
+          await conn.exec(
             `INSERT INTO role_assignment (principal_type, user_id, scope_type, project_id, role, granted_by_user_id,
                                           created_at_UTC, updated_at_UTC)
-             VALUES ('user', ?, 'project', ?, 'integration_manager', ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+             VALUES ('user', ?, 'project', ?, 'integration_manager', ?, now(), now())`,
             [actor.userId, projectId, actor.userId],
           );
         }
-        return (await loadProject(conn, projectId)) as RowDataPacket;
+        return (await loadProject(conn, projectId)) as Row;
       },
     });
     return loadProjectView(actor, Number(created.id));
@@ -254,13 +253,13 @@ export const projectRoutes = new Elysia({ name: "projects" })
         }
         const cols = Object.keys(set);
         if (cols.length > 0) {
-          const assigns = cols.map((c) => `\`${c}\` = ?`).join(",");
-          await conn.query(
-            `UPDATE project SET ${assigns}, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+          const assigns = cols.map((c) => `"${c}" = ?`).join(",");
+          await conn.exec(
+            `UPDATE project SET ${assigns}, updated_at_UTC = now() WHERE id = ?`,
             [...cols.map((c) => set[c]), id],
           );
         }
-        return (await loadProject(conn, id)) as RowDataPacket;
+        return (await loadProject(conn, id)) as Row;
       },
     });
     return loadProjectView(actor, id);
@@ -280,12 +279,12 @@ export const projectRoutes = new Elysia({ name: "projects" })
         if (cur.lock_level === "admin" || (cur.lock_level != null && level !== "admin")) {
           throw new ConflictError(lockedMessage(cur.lock_level), { lockState: cur.lock_level });
         }
-        await conn.query(
-          `UPDATE project SET lock_level = ?, locked_UTC = UTC_TIMESTAMP(6), locked_by_user_id = ?, lock_reason = ?,
-                  updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+        await conn.exec(
+          `UPDATE project SET lock_level = ?, locked_UTC = now(), locked_by_user_id = ?, lock_reason = ?,
+                  updated_at_UTC = now() WHERE id = ?`,
           [level, actor.kind === "user" ? actor.userId : null, body?.reason?.trim() || null, id],
         );
-        return (await loadProject(conn, id)) as RowDataPacket;
+        return (await loadProject(conn, id)) as Row;
       },
     });
     return loadProjectView(actor, id);
@@ -306,12 +305,12 @@ export const projectRoutes = new Elysia({ name: "projects" })
         if (cur.lock_level === "admin" && !isAdmin(actor)) {
           throw new ForbiddenError("project is locked by an admin; only an admin can unlock it");
         }
-        await conn.query(
+        await conn.exec(
           `UPDATE project SET lock_level = NULL, locked_UTC = NULL, locked_by_user_id = NULL, lock_reason = NULL,
-                  updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+                  updated_at_UTC = now() WHERE id = ?`,
           [id],
         );
-        return (await loadProject(conn, id)) as RowDataPacket;
+        return (await loadProject(conn, id)) as Row;
       },
     });
     return loadProjectView(actor, id);
@@ -322,15 +321,15 @@ export const projectRoutes = new Elysia({ name: "projects" })
     return withAudit({
       actor, entityType: "project", entityId: id, action: "archive", table: "project", projectId: id, requestId,
       run: async (conn) => {
-        const [res] = await conn.query<ResultSetHeader>(
-          "UPDATE project SET archived_at_UTC = UTC_TIMESTAMP(6), updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ? AND archived_at_UTC IS NULL",
+        const res = await conn.exec(
+          "UPDATE project SET archived_at_UTC = now(), updated_at_UTC = now() WHERE id = ? AND archived_at_UTC IS NULL",
           [id],
         );
-        if (res.affectedRows === 0) {
+        if (res.count === 0) {
           if (!(await loadProject(conn, id))) throw new NotFoundError(`project #${id} not found`);
           throw new ConflictError(`project #${id} is already archived`);
         }
-        return (await loadProject(conn, id)) as RowDataPacket;
+        return (await loadProject(conn, id)) as Row;
       },
     });
   }, { params: projectIdParams, detail: { tags: ["projects"], summary: "Archive project (admin)" } })
@@ -340,15 +339,15 @@ export const projectRoutes = new Elysia({ name: "projects" })
     return withAudit({
       actor, entityType: "project", entityId: id, action: "restore", table: "project", projectId: id, requestId,
       run: async (conn) => {
-        const [res] = await conn.query<ResultSetHeader>(
-          "UPDATE project SET archived_at_UTC = NULL, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ? AND archived_at_UTC IS NOT NULL",
+        const res = await conn.exec(
+          "UPDATE project SET archived_at_UTC = NULL, updated_at_UTC = now() WHERE id = ? AND archived_at_UTC IS NOT NULL",
           [id],
         );
-        if (res.affectedRows === 0) {
+        if (res.count === 0) {
           if (!(await loadProject(conn, id))) throw new NotFoundError(`project #${id} not found`);
           throw new ConflictError(`project #${id} is not archived`);
         }
-        return (await loadProject(conn, id)) as RowDataPacket;
+        return (await loadProject(conn, id)) as Row;
       },
     });
   }, { params: projectIdParams, detail: { tags: ["projects"], summary: "Restore project (admin)" } })
@@ -357,7 +356,7 @@ export const projectRoutes = new Elysia({ name: "projects" })
     await requireProjectRead(actor, projectId);
     // Environments are a short, ordered pipeline (DEV → PROD); ordinal order
     // is the meaningful one, with id as the stable tiebreak.
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT * FROM environment WHERE project_id = ? ORDER BY ordinal ASC, id ASC${pageClause(parsePagination(query))}`,
       [projectId],
     );

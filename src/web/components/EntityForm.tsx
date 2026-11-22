@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import React, { useId, useState } from "react";
 import { Button, Input, Select, Textarea } from "./ui.tsx";
 import { DateTimeInput, localToUTCISO, type DateTimeValue } from "./DateTimeInput.tsx";

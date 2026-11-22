@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Input, Button } from "./ui.tsx";
 
@@ -130,7 +130,7 @@ export function DateTimeInput({
 }
 
 // Format a stored UTC ISO string into the viewer's local time as
-// `yyyy-MM-dd HH:mm:ss` (24h). MariaDB-style "yyyy-MM-dd HH:mm:ss[.ffffff]"
+// `yyyy-MM-dd HH:mm:ss` (24h). SQL-style "yyyy-MM-dd HH:mm:ss[.ffffff]"
 // without a zone is treated as UTC as well.
 export function formatUTCToLocal(iso: string | Date | null | undefined): string {
   if (!iso) return "";

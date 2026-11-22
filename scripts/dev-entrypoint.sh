@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
-# Dev entrypoint (runs inside imp-dev): wait until MariaDB answers a real query,
-# run migrations, bootstrap the admin user, then run api + worker + web.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# Dev entrypoint (runs inside imp-dev): wait until PostgreSQL answers a real query,
+# run migrations, bootstrap the admin user, then run api + web.
 # SIGTERM/SIGINT are forwarded to the children; if any child exits, the others
 # are stopped and the container exits non-zero so systemd restarts it.
 set -euo pipefail
@@ -26,24 +26,27 @@ on_signal() {
 trap 'on_signal TERM 15' TERM
 trap 'on_signal INT 2' INT
 
-# ── Wait for MariaDB to accept an authenticated query ───────────────────────
+# ── Wait for PostgreSQL to accept an authenticated query ────────────────────
+# The probe logs in as the app role through Bun's built-in SQL client, so it
+# also waits out the image's first-init (role/database creation).
 DB_HOST="${IMP_DB_HOST:-127.0.0.1}"
-DB_PORT="${IMP_DB_PORT:-3306}"
-log "waiting for MariaDB on ${DB_HOST}:${DB_PORT}"
+DB_PORT="${IMP_DB_PORT:-5432}"
+log "waiting for PostgreSQL on ${DB_HOST}:${DB_PORT}"
 ready=0
 for _ in $(seq 1 60); do
-  if bun -e '
-    import mysql from "mysql2/promise";
-    const c = await mysql.createConnection({
-      host: process.env.IMP_DB_HOST ?? "127.0.0.1",
-      port: Number(process.env.IMP_DB_PORT ?? 3306),
-      user: process.env.IMP_DB_USER ?? "imp",
+  if timeout 10 bun -e '
+    import { SQL } from "bun";
+    const c = new SQL({
+      adapter: "postgres",
+      hostname: process.env.IMP_DB_HOST ?? "127.0.0.1",
+      port: Number(process.env.IMP_DB_PORT ?? 5432),
+      username: process.env.IMP_DB_USER ?? "imp",
       password: process.env.IMP_DB_PASSWORD ?? "",
       database: process.env.IMP_DB_NAME ?? "imp",
-      connectTimeout: 3000,
+      max: 1,
+      connectionTimeout: 3,
     });
-    await c.query("SELECT 1");
-    await c.end();
+    try { await c.unsafe("SELECT 1"); } finally { await c.close(); }
   ' >/dev/null 2>&1; then
     ready=1
     break
@@ -51,10 +54,10 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 if (( ! ready )); then
-  log "MariaDB did not accept queries within ~120s; aborting"
+  log "PostgreSQL did not accept queries within ~120s; aborting"
   exit 1
 fi
-log "MariaDB is ready"
+log "PostgreSQL is ready"
 
 log "running migrations"
 bun run scripts/migrate.ts
@@ -62,10 +65,8 @@ bun run scripts/migrate.ts
 log "bootstrapping admin user (if needed)"
 bun run scripts/bootstrap-admin.ts
 
-log "starting api + worker + web"
+log "starting api + web"
 bun run src/api/server.ts &
-pids+=($!)
-bun run src/worker/index.ts &
 pids+=($!)
 bun x vite --config src/web/vite.config.ts --host 0.0.0.0 --port "${IMP_WEB_PORT:-28600}" &
 pids+=($!)

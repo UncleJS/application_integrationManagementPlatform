@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // The text of a "└─ Title (n): a, b, c" sub-line under a table
 // row, where each named item links to the record it names. Every item is
 // listed in full; the line wraps on narrow screens. Clicks on a link

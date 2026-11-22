@@ -18,5 +18,5 @@ docs/*
 !docs/user-guide.md
 quadlet
 README.md
-LICENSE.md
+LICENSE
 dev.sh

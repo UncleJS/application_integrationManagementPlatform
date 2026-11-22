@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Project People tab additions for central contacts (client / global people
 // and platform users): "Add from directory", the row actions and record page
 // of a shared contact (read-only here, "Remove from project"), and "Share…"

@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia } from "elysia";
 import { swagger } from "@elysiajs/swagger";
 import { cors } from "@elysiajs/cors";
@@ -28,15 +28,10 @@ import { firewallRoutes } from "./routes/firewall.ts";
 import { raciRoutes } from "./routes/raci.ts";
 import { personLinkRoutes } from "./routes/person-links.ts";
 import { personRoleOptionRoutes } from "./routes/person-role-options.ts";
-import { validateRoutes } from "./routes/validate.ts";
-import { runRoutes } from "./routes/run.ts";
-import { preflightRoutes } from "./routes/preflight.ts";
-import { deadLetterRoutes } from "./routes/dead-letter.ts";
-import { reconcileRoutes } from "./routes/reconcile.ts";
+import { completenessRoutes } from "./routes/completeness.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { relationshipMapRoutes } from "./routes/relationship-map.ts";
 import { designExportRoutes } from "./routes/design-export.ts";
-import { webhookRoutes } from "./routes/webhooks.ts";
 
 const PORT = Number(process.env.IMP_API_PORT ?? 28601);
 const IS_PROD = process.env.IMP_NODE_ENV === "production";
@@ -50,8 +45,6 @@ const ALLOWED_ORIGINS = new Set(
     .split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean),
 );
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-// Server-to-server webhooks are authenticated by HMAC, not by Origin.
-const ORIGIN_EXEMPT_PREFIX = "/api/v1/webhooks/";
 
 function isDocsPath(p: string): boolean {
   return p === "/docs" || p.startsWith("/docs/") || p === "/openapi.json";
@@ -111,7 +104,7 @@ const baseApp = new Elysia({ systemRouter: false }) // Bun-native route params a
     const path = new URL(request.url).pathname;
     // API docs are a development aid only.
     if (IS_PROD && isDocsPath(path)) return json(404, { error: "not_found" });
-    if (UNSAFE_METHODS.has(request.method) && !path.startsWith(ORIGIN_EXEMPT_PREFIX)) {
+    if (UNSAFE_METHODS.has(request.method)) {
       const origin = request.headers.get("origin");
       if (origin != null && !ALLOWED_ORIGINS.has(origin)) return json(403, { error: "origin_not_allowed" });
     }
@@ -129,8 +122,7 @@ const baseApp = new Elysia({ systemRouter: false }) // Bun-native route params a
         { name: "systems" }, { name: "endpoints" }, { name: "connections" }, { name: "mappings" },
         { name: "field-rules" }, { name: "flows" }, { name: "firewall" }, { name: "sor" },
         { name: "credentials" }, { name: "path" }, { name: "requirements" }, { name: "environments" },
-        { name: "validate" }, { name: "preflight" }, { name: "run" }, { name: "dead-letter" },
-        { name: "reconcile" }, { name: "audit" }, { name: "webhooks" },
+        { name: "completeness" }, { name: "audit" },
         { name: "admin" }, { name: "groups" }, { name: "clients" }, { name: "roles" },
       ],
     },
@@ -154,7 +146,6 @@ export const app = baseApp
   .group("/api/v1", (g) =>
     g
       .use(authRoutes)
-      .use(webhookRoutes)
       .use(authPlugin())
       .use(projectRoutes)
       .use(memberRoutes)
@@ -176,11 +167,7 @@ export const app = baseApp
       .use(raciRoutes)
       .use(personLinkRoutes)
       .use(personRoleOptionRoutes)
-      .use(validateRoutes)
-      .use(runRoutes)
-      .use(preflightRoutes)
-      .use(deadLetterRoutes)
-      .use(reconcileRoutes)
+      .use(completenessRoutes)
       .use(auditRoutes)
       .use(relationshipMapRoutes)
       .use(designExportRoutes),

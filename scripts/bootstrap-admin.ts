@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
-import { rawPool } from "../src/db/client.ts";
-import type { RowDataPacket } from "mysql2";
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
+import { exec, query } from "../src/db/client.ts";
 import { hashPassword } from "../src/auth/passwords.ts";
 
 export const MIN_ADMIN_PASSWORD_LENGTH = 12;
@@ -17,15 +16,15 @@ export async function bootstrapAdmin(): Promise<"skipped" | "exists" | "created"
   if (password.length < MIN_ADMIN_PASSWORD_LENGTH) {
     throw new Error(`IMP_BOOTSTRAP_ADMIN_PASSWORD must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters`);
   }
-  const [rows] = await rawPool.query<RowDataPacket[]>(
-    "SELECT id FROM app_user WHERE email = ? AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1",
+  const rows = await query<{ id: number }>(
+    "SELECT id FROM app_user WHERE lower(email) = lower(?) AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1",
     [email],
   );
   if (rows[0]) return "exists";
   const hash = await hashPassword(password);
-  await rawPool.query(
+  await exec(
     `INSERT INTO app_user (email, display_name, password_hash, role, created_at_UTC, updated_at_UTC)
-     VALUES (?, ?, ?, 'admin', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+     VALUES (?, ?, ?, 'admin', now(), now())`,
     [email, email.split("@")[0] ?? "admin", hash],
   );
   return "created";

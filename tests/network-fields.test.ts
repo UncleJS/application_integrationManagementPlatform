@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { describe, test, expect, beforeAll } from "bun:test";
 import { adminClient, buildProject, q, setupIntegrationFile, TestClient, type BuiltProject } from "./helpers.ts";
 import { isHostname, isIp } from "../src/shared/net.ts";
@@ -10,7 +10,7 @@ describe("isIp / isHostname", () => {
     for (const bad of ["999.1.1.1", "10.0.0", "10.0.0.1/24", "[::1]", "abc", "1.2.3.4 ", ""]) expect({ bad, v: isIp(bad) }).toEqual({ bad, v: false });
   });
   test("hostnames", () => {
-    for (const ok of ["localhost", "crm.acme.internal", "imp-stub-crm", "a.b.c.", "10.0.0.1", "x".repeat(63)]) expect({ ok, v: isHostname(ok) }).toEqual({ ok, v: true });
+    for (const ok of ["localhost", "crm.acme.internal", "crm-api", "a.b.c.", "10.0.0.1", "x".repeat(63)]) expect({ ok, v: isHostname(ok) }).toEqual({ ok, v: true });
     for (const bad of ["not_a_host!", "-lead.example", "trail-.example", "a..b", "x".repeat(64), "host:443", "http://x", ""]) expect({ bad, v: isHostname(bad) }).toEqual({ bad, v: false });
   });
 });

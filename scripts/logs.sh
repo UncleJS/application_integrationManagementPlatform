@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
-# Copyright (C) 2026 Jaco Steyn
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
 # Follow the journal of an IMP unit (default: imp-dev).
 #
 # Usage: ./scripts/logs.sh [unit|all] [journalctl args...]
 #   unit may be given as dev, imp-dev or imp-dev.service; "all" follows every IMP unit.
-#   Examples: ./scripts/logs.sh mariadb
-#             ./scripts/logs.sh stub-crm --since -10m
+#   Examples: ./scripts/logs.sh postgres
+#             ./scripts/logs.sh dev --since -10m
 #             ./scripts/logs.sh all --no-pager -n 200 (add --no-follow to not follow)
 #
 # Options:

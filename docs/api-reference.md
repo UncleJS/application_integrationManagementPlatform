@@ -1,12 +1,12 @@
 # API Reference
 
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC_BY--NC--SA_4.0-lightgrey.svg)](../LICENSE.md)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](../package.json)
 [![Bun](https://img.shields.io/badge/Bun-1.4.4-000000?logo=bun&logoColor=white)](https://bun.sh)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Elysia](https://img.shields.io/badge/Elysia-1.1-8B5CF6)](https://elysiajs.com)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)](https://react.dev)
-[![MariaDB](https://img.shields.io/badge/MariaDB-12.3_LTS-003545?logo=mariadb&logoColor=white)](https://mariadb.org)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
 The IMP API is an OpenAPI 3.x contract served by Elysia (`src/api/server.ts`). Outside production, the live spec is the most precise reference:
@@ -45,22 +45,16 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [`firewall`](#firewall)
   - [`requirements`](#requirements)
   - [`flows`](#flows)
-  - [`validate`](#validate)
-  - [`preflight`](#preflight)
-  - [`run`](#run)
-  - [`dead-letter`](#dead-letter)
-  - [`reconcile`](#reconcile)
+  - [`completeness`](#completeness)
   - [`audit`](#audit)
-  - [`webhooks`](#webhooks)
 - [API-only by design](#api-only-by-design)
 - [API examples with `curl`](#api-examples-with-curl)
   - [Log in and keep the cookie](#log-in-and-keep-the-cookie)
   - [List projects](#list-projects)
-  - [Export a project's design as PDF](#export-a-projects-design-as-pdf)
+  - [Export a project's design](#export-a-projects-design)
   - [Create a system in an existing project](#create-a-system-in-an-existing-project)
-  - [Queue a run, then read it](#queue-a-run-then-read-it)
-  - [Send a signed inbound webhook](#send-a-signed-inbound-webhook)
-  - [Reprocess a dead-letter row](#reprocess-a-dead-letter-row)
+  - [Preview a mapping](#preview-a-mapping)
+  - [Run the completeness check](#run-the-completeness-check)
 - [License](#license)
 
 ## Conventions
@@ -87,7 +81,7 @@ Set-Cookie: imp_session=<random token>; Path=/; HttpOnly; SameSite=Lax[; Secure]
 
 **Login rate limit.** Failed logins are counted per client IP + email. After `IMP_LOGIN_MAX_ATTEMPTS` failures (default 10) within 15 minutes, further attempts get `429` until the window passes. A successful login clears the counter. Unknown emails are still checked against a dummy argon2 hash, so the response time doesn't reveal which accounts exist. Body limits: `email` at most 255 characters (email format), `password` 1–256 characters.
 
-Every route after login goes through `authPlugin()` (`src/api/auth.ts`). It loads the actor from the cookie and attaches it to the request. Only the login/logout/me routes and the webhook receiver are mounted before it.
+Every route after login goes through `authPlugin()` (`src/api/auth.ts`). It loads the actor from the cookie and attaches it to the request. Only the login/logout/me routes are mounted before it.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -107,10 +101,8 @@ There are two layers of authorization.
 
 | Action | Requirement |
 |---|---|
-| Read anything in a project, including `POST /projects/:projectId/validate` | Active membership (`viewer` or `editor`) |
+| Read anything in a project, including `POST /projects/:projectId/completeness` | Active membership (`viewer` or `editor`) |
 | Create, update, link, unlink, archive or restore a project's entities; manage members | Project `editor` |
-| Preflight, run, or reprocess a dead letter | Project `editor` |
-| Preflight, run, or reprocess against the `PROD` environment | Project `editor` **and** global `admin` or `editor` |
 | Archive or restore the project itself | Global `admin` |
 
 What a caller sees when access is denied:
@@ -139,16 +131,15 @@ Every error is JSON with this shape:
 
 | Status | When | Typical `error` |
 |---|---|---|
-| `400` | Body isn't parseable; bad webhook header or JSON | `invalid_body`, `bad_request`, specific message |
-| `401` | No valid session; wrong credentials; bad webhook signature | `unauthorized`, `invalid credentials`, `invalid webhook signature` |
-| `403` | Role not enough; unsafe method with a foreign `Origin`; webhook into PROD signed with the shared fallback secret | `forbidden`, `project role 'viewer' is not permitted here`, `origin_not_allowed`, `webhook_prod_requires_endpoint_secret` |
+| `400` | Body isn't parseable | `invalid_body`, `bad_request`, specific message |
+| `401` | No valid session; wrong credentials | `unauthorized`, `invalid credentials` |
+| `403` | Role not enough; unsafe method with a foreign `Origin` | `forbidden`, `project role 'viewer' is not permitted here`, `origin_not_allowed` |
 | `404` | Missing row, unknown route, or a project the caller isn't a member of | `not_found`, `<table> #<id> not found` |
-| `409` | Unique-key clash among active rows (e.g. a second Accountable); already archived or not archived; writing into an archived project or parent; a design edit in a locked or approved project; locking a locked project or unlocking an unlocked one; run conflicts | `uniqueness_violation`, `project is archived`, `project is locked by an admin`, specific message |
+| `409` | Unique-key clash among active rows (e.g. a second Accountable); already archived or not archived; writing into an archived project or parent; a design edit in a locked or approved project; locking a locked project or unlocking an unlocked one | `uniqueness_violation`, `project is archived`, `project is locked by an admin`, specific message |
 | `413` | Request body over the limit | `payload_too_large` |
 | `422` | Schema validation failed (wrong type, missing field, non-numeric path id), or a business rule rejected the value | `validation_failed` (with `details: [{path, message}]`), specific message |
 | `429` | Too many failed logins | `too many login attempts; try again later` |
 | `500` | Unhandled error. Only logged on the server; no internals are returned | `internal_server_error` |
-| `503` | Webhook has no secret configured | `webhook_not_configured` |
 
 Errors are thrown as `HttpError` subclasses from `src/shared/errors.ts`. Raw SQL or driver messages are never sent to the client.
 
@@ -166,7 +157,7 @@ Every list endpoint accepts `?limit=<n>&offset=<n>`.
 
 ### Create, update, and clearing fields
 
-- Bodies use camelCase (`baseUrl`); responses are the raw rows in snake_case (`base_url`).
+- Bodies use camelCase (`baseUrl`); responses are the raw rows in snake_case (`base_url`). Boolean columns come back as JSON `true`/`false` (PostgreSQL `boolean`), never `1`/`0`.
 - `PATCH` bodies are partial:
   - an **omitted** field stays unchanged;
   - **`null`** clears a nullable field;
@@ -182,7 +173,7 @@ The API has no `DELETE` verb.
 
 - Remove a row with `POST …/:id/archive` and bring it back with `POST …/:id/restore`. Archiving an already-archived row, or restoring an active one, returns `409`.
 - Writes into an archived project or under an archived parent return `409`.
-- Lists return active and archived rows together, and clients filter on `archived_at_UTC`. The exceptions are `members` and `dead-letter`, which hide archived rows unless you pass `?archived=true`, and the overlay and people lists of endpoints and connections (`/endpoints/:id/overlays`, `/connections/:id/overlays`, `/connections/:id/people`), which return only active rows.
+- Lists return active and archived rows together, and clients filter on `archived_at_UTC`. The exception is `members`, which hides archived rows unless you pass `?archived=true`, and the overlay and people lists of endpoints and connections (`/endpoints/:id/overlays`, `/connections/:id/overlays`, `/connections/:id/people`), which return only active rows.
 - Link rows (flow↔connection, flow↔mapping, firewall rule↔connection/flow) are unlinked through `…/archive` routes. Archived links stay as history; linking the same pair again creates a new link row.
 
 [↑ Back to TOC](#table-of-contents)
@@ -206,7 +197,7 @@ While a project is locked:
   - `project is locked by an admin`
   - `project is locked by an integration manager`
   - `project is approved and locked; move it back to draft or in_review to edit`
-- **Still allowed**: flow runs, preflight, dead-letter reprocessing, inbound webhooks, reconciliation, access management (members, role grants, appointing the integration manager), validation, all reads, and the admin-only project archive and restore.
+- **Still allowed**: access management (members, role grants, appointing the integration manager), the completeness check, the mapping preview, design exports, all reads, and the admin-only project archive and restore.
 
 An approved project accepts exactly one write: a `PATCH` whose body contains only `status`, set to `draft` or `in_review`, sent by the integration manager or a platform admin. Any other field, or `status: "approved"`, returns `409`; the same move by a plain editor returns `403`. A manual lock blocks even that move until it is removed.
 
@@ -232,13 +223,12 @@ Numbers are zero-padded to at least two digits and grow past 99 (`FR-100`).
 
 - CORS is an allow-list. Only the exact origins in `IMP_CORS_ORIGINS` (comma-separated, default `http://localhost:28600`) get CORS headers, and credentials are allowed for them.
 - `POST`, `PUT`, `PATCH` and `DELETE` requests that carry an `Origin` header not on that list are refused with `403 {"error":"origin_not_allowed"}` before the route runs. Requests without an `Origin` header, such as `curl` or server-to-server calls, aren't affected.
-- `/api/v1/webhooks/…` is exempt from the Origin check, because webhooks are authenticated by HMAC instead.
 
 [↑ Back to TOC](#table-of-contents)
 
 ### Timestamps
 
-Every `*_UTC` column is stored in UTC; the database session runs with `time_zone = '+00:00'`. The API returns timestamps as ISO 8601 UTC strings (for example `2026-11-21T14:05:09.000Z`) and expects UTC on input. The web UI converts them to the viewer's local time and shows them as `yyyy-MM-dd HH:mm:ss`.
+Every `*_UTC` column is stored in UTC; the PostgreSQL session runs with `TimeZone=UTC`. The API returns timestamps as ISO 8601 UTC strings (for example `2026-11-21T14:05:09.000Z`) and expects UTC on input. The web UI converts them to the viewer's local time and shows them as `yyyy-MM-dd HH:mm:ss`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -301,7 +291,7 @@ The tables below write that as "generic CRUD".
 | `POST` | `/projects/:projectId/archive`, `/restore` | Global `admin` | Archive or restore |
 | `GET` | `/projects/:projectId/environments` | Read | Environments in `ordinal` order |
 | `GET` | `/projects/:projectId/relationship-map` | Read | Every active (non-archived) record in the project as nodes, and the links between them as edges. Used by the **Map** tab |
-| `GET` | `/projects/:projectId/export.pdf` | Admin, or Product owner / Project manager / Integration developer | The project's full design as a printable PDF (`application/pdf`, sent as an attachment named `<stable_id>-design-<yyyy-MM-dd>.pdf`). Used by **Export PDF** in the project bar |
+| `GET` | `/projects/:projectId/export.pdf`, `/export.json`, `/export.yaml` | Admin, or Product owner / Project manager / Integration developer | The project's full design as a printable PDF (`application/pdf`), or as a machine-readable JSON or YAML document. Sent as an attachment named `<stable_id>-design-<yyyy-MM-dd>.<ext>`. Used by the **Export** group (PDF, JSON, YAML) in the project bar |
 | — | `/projects/:projectId/environments-crud` | Generic CRUD | Add, rename or archive environments. Body `{code, name, ordinal?, notes?}` (`code` at most 16 characters, `name` at most 64). Used by the **Environments** tab |
 
 The relationship map is read-only and open to any project member (viewer or editor); non-members get `404`. Its shape:
@@ -319,7 +309,11 @@ The relationship map is read-only and open to any project member (viewer or edit
 
 `key` is unique within the response and is what `from` and `to` refer to. `tab` is the path under `/projects/:projectId/` that opens that specific record: the record's own page (for example `connections/12`), an endpoint inside its system's **Manage endpoints** window (`systems?system=3&endpoint=7`), or a flow's detail page (`flows/4`). Edge labels are `exposes`, `source`, `destination`, `target`, `step N`, `uses`, `depends on`, `triggers`, `owned by`, `secret for`, `allows`, `on path`, a person's system role (Manager, SME, Backup SME) or their connection responsibility. Requirements and business rules appear as nodes without edges.
 
-The design export (`export.pdf`) is read-only too, but restricted: platform admins may always export, other users only when a person linked to their login (`person.user_id`: the project's own person, or a central person with an active membership on the project) holds the `product_owner`, `project_manager` or `integration_developer` role in an active project role (`/project-people`). Other members get `403`, non-members `404`, and a request without a session `401`. Project rows (`GET /projects`, `GET /projects/:id`) carry `can_export_pdf` (`1`/`0`) for the actor. The PDF is built on the server from the current, active (non-archived) records each time: a title page, a contents page with page numbers, one section per area of the design (overview, people and RACI (every project person is listed in the RACI table, also those without a RACI role), systems and endpoints, connections, credentials, mappings, systems of record, flows, firewall rules, requirements and policies, risks, glossary), and a running header and `Page n of m` footer. Credential secrets are never included, only their locations.
+The design exports (`export.pdf`, `export.json`, `export.yaml`) are read-only too, but restricted: platform admins may always export, other users only when a person linked to their login (`person.user_id`: the project's own person, or a central person with an active membership on the project) holds the `product_owner`, `project_manager` or `integration_developer` role in an active project role (`/project-people`). Other members get `403`, non-members `404`, and a request without a session `401`. Project rows (`GET /projects`, `GET /projects/:id`) carry `can_export` (a boolean) for the actor. Each export is built on the server from the current, active (non-archived) records. Credential secrets are never included, only their locations.
+
+- **PDF**: a title page, a contents page with page numbers, one section per area of the design (overview, people and RACI (every project person is listed in the RACI table, also those without a RACI role), systems and endpoints, connections, credentials, mappings, systems of record, flows, firewall rules, requirements and policies, risks, glossary), and a running header and `Page n of m` footer.
+- **JSON** (`application/json`): `{ "formatVersion": 1, "exportedAt_UTC": "…", … }` followed by the design. Records are identified by their stable IDs (`SYS-A`, `CONN-01`, …) only; no numeric database ids appear, and cross-references use stable IDs too.
+- **YAML** (`application/yaml`): the same model as the JSON export.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -428,7 +422,7 @@ A value that fails the rule returns `422` with a validation error.
 | `GET` / `POST` | `/endpoints/:id/overlays` | Read / Editor | Per-environment `baseUrl` override. `GET` returns only active overlays. `POST` body `{environmentId, baseUrl?, notes?}` upserts the active overlay for `environmentId` |
 | `POST` | `/endpoints/:id/overlays/:overlayId/archive` | Editor | Remove (archive) an overlay; the endpoint falls back to the system's base URL in that environment |
 
-On a webhook endpoint, `webhookSecretEnvVar` holds the **name** of the env var with that endpoint's HMAC secret. The name must match `^IMP_(SYS|WEBHOOK)_[A-Z0-9_]+$`, or the request fails with `422`.
+On a webhook endpoint, `webhookSecretEnvVar` documents the **name** of the env var that holds that endpoint's signing secret. The name must match `^IMP_(SYS|WEBHOOK)_[A-Z0-9_]+$`, or the request fails with `422`. IMP does not receive webhooks; the field only records where the secret lives.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -455,7 +449,7 @@ Network fields in the connection create / update body and in the overlay `POST` 
 | `sourceIp`, `destIp` | `source_ip`, `dest_ip` | a valid IPv4 or IPv6 address |
 | `sourceCidr`, `destCidr` | `source_cidr`, `dest_cidr` | free text |
 
-A host or IP that fails its rule returns `422` with a validation error. The IPs are stored as sent: the API does not copy them from the endpoints' systems (the UI prefills them, see the [user guide](./user-guide.md#44-connections)). The preflight report lists `sourceHost`, `sourceIp`, `destHost`, `destIp` and `ports` per connection, with the environment's overlay value winning over the connection's own.
+A host or IP that fails its rule returns `422` with a validation error. The IPs are stored as sent: the API does not copy them from the endpoints' systems (the UI prefills them, see the [user guide](./user-guide.md#44-connections)).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -472,7 +466,18 @@ A host or IP that fails its rule returns `422` with a validation error. The IPs 
 
 Field-rule body: `{ordinal?, sourceField, sourceType?, targetField, targetType?, transform?, transformArgs?, required?, defaultIfEmpty?, notes?}`. `sourceField` and `targetField` are required on create; `transform` defaults to `copy`; `transformArgs` is any JSON value. Rules apply in `ordinal` order. The **Field rules** panel on the Mappings tab uses these routes.
 
-For the field-rule `transform` / `transform_args` operators, see [`engine.md`](./engine.md#the-transform-dsl).
+For the field-rule `transform` / `transform_args` operators, see [`concepts.md`](./concepts.md#the-transform-dsl).
+
+**Preview.** `POST /mappings/:id/preview` runs a sample source record through the mapping's active field rules and writes nothing. Body `{ "record": { … } }` (a JSON object, at most 64 KiB). Any project member can call it (viewers included), and it works on locked projects.
+
+| Status | Body |
+|---|---|
+| `200` | `{ "ok": true, "out": { … }, "warnings": [ … ] }` when every rule applied, or `{ "ok": false, "errors": [ … ], "warnings": [ … ] }` when a rule failed |
+| `404` | Unknown mapping, or the caller isn't a member of its project |
+| `413` | Record over 64 KiB |
+| `422` | Body isn't `{ "record": <object> }` |
+
+The **Preview** button in the Field rules window uses this route.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -484,7 +489,7 @@ For the field-rule `transform` / `transform_args` operators, see [`engine.md`](.
 | `/projects/:projectId/credential-locations` | Generic CRUD | Where a secret lives (store, env var name, rotation cadence) |
 | `/projects/:projectId/path-intermediaries` | Generic CRUD | Proxies, gateways, bastions on the network path |
 
-**Credential env var names.** `envVarName` must match `^IMP_SYS_[A-Z0-9_]+$`; anything else returns `422`. The engine enforces the same pattern again at run time, so a credential row can't make an outbound request read `IMP_DB_PASSWORD` or any other platform secret. No endpoint ever returns a secret value: the database stores only the variable's name, and the engine reads `process.env` while a run is executing.
+**Credential env var names.** `envVarName` must match `^IMP_SYS_[A-Z0-9_]+$`; anything else returns `422`. The pattern keeps a design from naming platform secrets such as `IMP_DB_PASSWORD`. No endpoint ever returns a secret value: the database stores only the variable's name, and IMP never reads the variable's value.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -513,7 +518,7 @@ These are all generic CRUD under `/projects/:projectId/…`:
 | `functional-reqs` | Server-issued `FR-NN` |
 | `non-functional-reqs` | Server-issued `NFR-NN` |
 | `business-rules` | Server-issued `BR-NN` |
-| `error-handling` | The project's error-handling policies (a default row is seeded when the project is created). Body `{retryMax?, retryBackoff?: "fixed" \| "linear" \| "exponential", retryBaseMs?, partialFailure?: "continue" \| "halt" \| "rollback", deadLetterEnabled?, alertThreshold?, notificationTarget?, notes?}`. Used by the **Error handling** tab; the built-in engine doesn't read it yet |
+| `error-handling` | The project's error-handling policies (a default row is seeded when the project is created). Body `{retryMax?, retryBackoff?: "fixed" \| "linear" \| "exponential", retryBaseMs?, partialFailure?: "continue" \| "halt" \| "rollback", deadLetterEnabled?, alertThreshold?, notificationTarget?, notes?}`. Used by the **Error handling** tab; it documents the agreed behaviour and nothing executes it |
 | `open-questions`, `assumptions`, `risks`, `glossary` | Scoping logs |
 
 [↑ Back to TOC](#table-of-contents)
@@ -549,23 +554,23 @@ Create body:
 
 - `endpointAId` and `endpointBId` (optional) name the two sides that `direction` (`a_to_b`, `b_to_a`, `bidirectional`) refers to. Both must be endpoints in the project and must differ, or the request fails with `422`. `null` clears one.
 - `triggerType` is one of `schedule`, `webhook`, `poll`, `on_demand`.
-- The scheduler understands `@minutely`, `@hourly`, `@daily` and `*/N * * * *` (UTC), and schedules only in the project's **DEV** environment.
-- For a webhook flow, set `triggerType: "webhook"` and `triggerEndpointId` to a webhook endpoint that has `idempotency_key_jsonpath` set.
+- `triggerCron` is documentation: IMP stores it but doesn't schedule anything.
+- For a webhook flow, set `triggerType: "webhook"` and `triggerEndpointId` to a webhook endpoint that has `idempotency_key_jsonpath` set (the completeness check expects both).
 
 [↑ Back to TOC](#table-of-contents)
 
-### `validate`
+### `completeness`
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| `POST` | `/projects/:projectId/validate` | Read | Run the readiness check (read-only) and return a `ReadinessReport` |
+| `POST` | `/projects/:projectId/completeness` | Read | Run the completeness check (read-only) and return a report |
 
-The report shape (`src/validate/readiness.ts`):
+The report shape (`src/validate/completeness.ts`):
 
 ```json
 {
   "projectId": 7,
-  "status": "blocked",
+  "status": "incomplete",
   "findings": [
     { "severity": "error", "entityType": "system",
       "entityId": 12, "entityRef": "SYS-A",
@@ -574,12 +579,12 @@ The report shape (`src/validate/readiness.ts`):
   ],
   "counts": { "errors": 1, "warnings": 0 },
   "flows": [
-    { "flowId": 4, "flowStableId": "FLOW-01", "ready": true, "reasons": [] }
+    { "flowId": 4, "flowStableId": "FLOW-01", "complete": true, "reasons": [] }
   ]
 }
 ```
 
-`status` is `blocked` if there's any error, `warnings` if there are only warnings, and `ready` otherwise. The rules:
+`status` is `incomplete` if there's any error, `warnings` if there are only warnings, and `complete` otherwise. The check never blocks anything: it only reports how complete the documentation is. The rules:
 
 | `rule` | Severity | What it means |
 |---|---|---|
@@ -591,64 +596,13 @@ The report shape (`src/validate/readiness.ts`):
 | `connection.dest_endpoint.active` | error | A connection points at an archived destination endpoint |
 | `mapping.unique_key.source_field.required` | error | A mapping uses the `source_field` strategy but has no `source_unique_field` |
 | `sor.entity.required` | error | An entity used in a mapping has no SoR entry |
-| `flow.ready` | error | A flow has no mappings or connections, or its trigger config doesn't match its type |
+| `flow.complete` | error | A flow has no mappings or connections, or its trigger config doesn't match its type |
+| `flow.mapping.target.webhook` | error | A mapping of the flow targets a webhook endpoint, which can only be a source |
+| `flow.credentials.documented` | error / warning | An endpoint the flow uses has no documented credential location (warning), or the location names an invalid variable (error) |
+| `flow.firewall.verified` | warning | A connection of the flow has no verified firewall rule |
+| `flow.raci.accountable` | warning | The flow has no Accountable person |
 | `raci.project.accountable.required` | error | An `approved` project has no Accountable person |
-
-[↑ Back to TOC](#table-of-contents)
-
-### `preflight`
-
-| Method | Path | Access | Purpose |
-|---|---|---|---|
-| `POST` | `/flows/:id/preflight?env=DEV` | Editor (plus the PROD rule) | Probe the live systems, store a `preflight_report` row, and return the report with its `id` |
-| `GET` | `/flows/:id/preflight-reports` | Read | Stored reports, newest first |
-
-Preflight needs editor access because it makes outbound calls. The report covers connector checks for the source and destination, details per connection (`sourceHost`, `sourceIp`, `destHost`, `destIp` and `ports`, with the environment overlay winning over the connection's own values; firewall rules, path intermediaries, whether credentials resolve, people), flow people (RACI), and lists of warnings and errors. Preflight resolves credentials the same way a run does.
-
-[↑ Back to TOC](#table-of-contents)
-
-### `run`
-
-| Method | Path | Access | Purpose |
-|---|---|---|---|
-| `POST` | `/flows/:id/run?env=DEV&inline=false` | Editor (plus the PROD rule) | Enqueue a run |
-| `GET` | `/flows/:id/runs` | Read | Recent `flow_run` rows |
-| `GET` | `/flow-runs/:id` | Read | One run plus `steps` (its `flow_run_step` rows) |
-| `GET` | `/flow-runs/:id/records` | Read | The run's `record_sync_log` rows |
-
-`inline` defaults to **`false`**:
-
-- `inline=false` (default) inserts a `ready` job for the worker to pick up and returns `202 { "jobId": n, "queued": true }`. Poll `GET /flows/:id/runs` or `GET /flow-runs/:id` to follow it.
-- `inline=true` runs the job synchronously inside the API process and returns `{ "jobId": n, "run": { …flow_run row… } }`. Inline jobs are never retried automatically.
-
-Error cases:
-
-- `404` if `env` doesn't exist in the project.
-- `409` if the flow or project is archived. A locked or approved project can still be run.
-- `403` if `env=PROD` and the caller's global role is `viewer`.
-
-[↑ Back to TOC](#table-of-contents)
-
-### `dead-letter`
-
-| Method | Path | Access | Purpose |
-|---|---|---|---|
-| `GET` | `/projects/:projectId/dead-letter[?flowId&archived=true]` | Read | Failed records. By default only open (unarchived) ones |
-| `POST` | `/dead-letter/:id/reprocess[?inline=true]` | Editor (plus the PROD rule) | Enqueue a reprocess job. Response has the same shapes as `run` |
-
-Reprocessing replays the single stored payload through that dead letter's mapping only; it doesn't extract again. The original idempotency key is reused, so a record that already succeeded is skipped.
-
-- On `succeeded` or `skipped`, the dead letter is archived.
-- Otherwise it stays open, `reprocessed_run_id` points at the new run, and `attempt_count` goes up.
-- Enqueueing returns `409` if the dead letter is archived, isn't retryable, or already has an active job. A project lock doesn't block reprocessing.
-
-[↑ Back to TOC](#table-of-contents)
-
-### `reconcile`
-
-| Method | Path | Access | Purpose |
-|---|---|---|---|
-| `GET` | `/projects/:projectId/reconciliations[?flowId]` | Read | `reconciliation_report` rows (one per run) |
+| `raci.<type>.accountable.required` | error | A risk, assumption or open question has no Accountable person |
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -662,42 +616,12 @@ Each row has `entity_type`, `entity_id`, `action` (including `lock` and `unlock`
 
 [↑ Back to TOC](#table-of-contents)
 
-### `webhooks`
-
-| Method | Path | Access | Purpose |
-|---|---|---|---|
-| `POST` | `/webhooks/:projectId/:endpointId` | Public, HMAC-signed | Enqueue the flow bound to this webhook endpoint; `202` |
-
-This route sits **before** `authPlugin()` because the callers are external systems, not user sessions. The contract:
-
-- **Signature.** Send `x-imp-signature: sha256=<hex>`, where `<hex>` is `HMAC_SHA256(secret, envCode + "." + rawBody)`. The server computes it over the exact raw bytes it received and compares in constant time.
-- **Environment.** `x-imp-environment` names the environment code and defaults to `DEV`. The signature covers it.
-- **Secret.** The server reads the env var named in the endpoint's `webhook_secret_env_var` (pattern `^IMP_(SYS|WEBHOOK)_[A-Z0-9_]+$`). If that isn't set, it falls back to `IMP_WEBHOOK_SHARED_SECRET`. The shared fallback is accepted only for non-PROD environments: a correctly signed request with `x-imp-environment: PROD` that was verified with the shared secret gets `403 webhook_prod_requires_endpoint_secret`. Endpoints that receive PROD traffic need their own `webhook_secret_env_var` (an endpoint that names `IMP_WEBHOOK_SHARED_SECRET` itself counts as using the shared secret).
-- **Body.** A non-empty JSON object, at most **1 MiB**. The webhook connector uses the endpoint's `idempotency_key_jsonpath` to read the record key from it, and `version_jsonpath` (optional) to read the record version: a redelivery with the same key and a changed version is processed again.
-
-Responses:
-
-| Status | When |
-|---|---|
-| `202` | `{ "jobId": n, "queued": true }`. The worker runs it |
-| `400` | Invalid `x-imp-environment` value, or a body that isn't valid JSON |
-| `401` | Signature missing or wrong |
-| `403` | `webhook_prod_requires_endpoint_secret`: PROD targeted with the shared fallback secret |
-| `404` | Endpoint missing or not `mechanism='webhook'`; no active webhook flow bound to it; unknown environment |
-| `409` | Project archived, or more than one active webhook flow bound to the endpoint |
-| `413` | Body over 1 MiB |
-| `422` | Empty body, or JSON that isn't a non-empty object (array, string, number, `null`, `{}`) |
-| `503` | `webhook_not_configured`: no secret available |
-
-[↑ Back to TOC](#table-of-contents)
-
 ## API-only by design
 
 Almost every route has a screen in the web UI. These routes intentionally have none:
 
 | Routes | Why there is no UI |
 |---|---|
-| `GET /flow-runs/:id`, `GET /flow-runs/:id/records`, `GET /flows/:id/preflight-reports`, `GET /projects/:projectId/reconciliations`, `POST /webhooks/:projectId/:endpointId` | Runtime and engine routes. IMP is a design and documentation platform and does not own execution: execution engines are optional adapters (see [`integration-adapters-design.md`](./integration-adapters-design.md)). These routes serve the built-in engine, external systems and tooling, not people designing a project |
 | `GET` / `POST` / `PATCH /projects/:projectId/members`, `POST …/members/:id/archive`, `…/restore` | Legacy. Superseded by `/projects/:projectId/roles` and the **Project roles** tab on the project Overview; kept for API compatibility |
 | `GET /health`, `GET /openapi.json` | Machine use: health checks and the OpenAPI spec for tools |
 
@@ -726,11 +650,15 @@ curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/projects?limit=100&offset=
 
 [↑ Back to TOC](#table-of-contents)
 
-### Export a project's design as PDF
+### Export a project's design
 
 ```sh
 # -OJ saves the file under the server's name, e.g. PROJ-03-design-2026-11-22.pdf
 curl -s -b cookies.txt -OJ "http://127.0.0.1:28601/api/v1/projects/$PID/export.pdf"
+
+# The same design as JSON or YAML
+curl -s -b cookies.txt -OJ "http://127.0.0.1:28601/api/v1/projects/$PID/export.json"
+curl -s -b cookies.txt -OJ "http://127.0.0.1:28601/api/v1/projects/$PID/export.yaml"
 ```
 
 [↑ Back to TOC](#table-of-contents)
@@ -745,56 +673,32 @@ curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/projects/$PID/syst
 
 [↑ Back to TOC](#table-of-contents)
 
-### Queue a run, then read it
+### Preview a mapping
 
 ```sh
-# Queue (default): returns {"jobId":…,"queued":true}
-curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/flows/$FID/run?env=DEV"
-
-# Latest run for the flow
-curl -s -b cookies.txt "http://127.0.0.1:28601/api/v1/flows/$FID/runs?limit=1" \
-  | jq '.[0] | {id, status, records_total, records_succeeded, records_failed, records_skipped}'
-
-# Or run synchronously and get the flow_run row back
-curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/flows/$FID/run?env=DEV&inline=true" | jq '.run.status'
-```
-
-[↑ Back to TOC](#table-of-contents)
-
-### Send a signed inbound webhook
-
-```sh
-SECRET=$(grep '^IMP_WEBHOOK_SHARED_SECRET=' .env | cut -d= -f2-)
-ENV_CODE=DEV
-BODY='{"id":"o-9001","customerId":"c-1001","total":"42.50","currency":"usd","status":"paid"}'
-SIG=$(printf '%s' "$ENV_CODE.$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.* //')
-
-curl -s -X POST "http://127.0.0.1:28601/api/v1/webhooks/$PID/$EID" \
+curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/mappings/$MID/preview" \
   -H "content-type: application/json" \
-  -H "x-imp-environment: $ENV_CODE" \
-  -H "x-imp-signature: sha256=$SIG" \
-  --data-raw "$BODY"
-# 202 {"jobId":…,"queued":true}
+  -d '{"record":{"id":"c-1001","email":"  ann@example.com ","status":"A"}}' | jq
+# 200 {"ok":true,"out":{…},"warnings":[]}
 ```
-
-The body you sign must be byte-for-byte the body you send.
 
 [↑ Back to TOC](#table-of-contents)
 
-### Reprocess a dead-letter row
+### Run the completeness check
 
 ```sh
-curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/dead-letter/$DLID/reprocess" | jq
+curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/projects/$PID/completeness" \
+  | jq '{status, counts, findings: [.findings[] | {rule, severity, entityRef}]}'
 ```
 
 [↑ Back to TOC](#table-of-contents)
 
 ## License
 
-This work is licensed under **[CC BY-NC-SA 4.0](../LICENSE.md)**: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International. Copyright © 2026 Jaco Steyn. See [`LICENSE.md`](../LICENSE.md) for the full terms.
+Copyright (C) 2026 UncleJS. This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [`LICENSE`](../LICENSE) for the full text.
 
 [↑ Back to TOC](#table-of-contents)
 
 ---
 
-© 2026 Jaco Steyn — Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+© 2026 UncleJS — Licensed under [AGPL-3.0-or-later](https://www.gnu.org/licenses/agpl-3.0.txt)

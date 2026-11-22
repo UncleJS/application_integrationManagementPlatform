@@ -1,12 +1,12 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Platform settings.
 //   GET   /settings   any signed-in user
 //   PATCH /settings   platform admin
 // Setting the owning company's name also makes it the organisation of every
 // global person (person.org); clearing it leaves their org as it is.
 import { Elysia, t } from "elysia";
-import { rawPool } from "../../db/client.ts";
+import { db } from "../../db/client.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { loadPlatformSettings, syncGlobalPeopleOrg } from "../../repo/platformSettings.ts";
 import { ValidationError } from "../../shared/errors.ts";
@@ -20,7 +20,7 @@ const clean = (v: string | null | undefined): string | null | undefined =>
 
 export const settingsRoutes = new Elysia({ name: "settings" })
   .use(authPlugin())
-  .get("/settings", async () => loadPlatformSettings(rawPool),
+  .get("/settings", async () => loadPlatformSettings(db),
     { detail: { tags, summary: "Platform settings (owning company)" } })
   .patch("/settings", async ({ body, actor, requestId }) => {
     requireAdmin(actor);
@@ -33,9 +33,10 @@ export const settingsRoutes = new Elysia({ name: "settings" })
       actor, entityType: "platform_setting", entityId: 1, action: "update", table: "platform_setting",
       projectId: null, requestId,
       run: async (conn) => {
-        // The row is seeded by migration 0011; recreate it if it is missing.
-        await conn.query(
-          `INSERT IGNORE INTO platform_setting (id, created_at_UTC, updated_at_UTC) VALUES (1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+        // The row is seeded by the initial migration; recreate it if it is missing.
+        await conn.exec(
+          `INSERT INTO platform_setting (id, created_at_UTC, updated_at_UTC) VALUES (1, now(), now())
+             ON CONFLICT DO NOTHING`,
         );
         await loadPlatformSettings(conn, true);
         const set: string[] = [];
@@ -43,8 +44,8 @@ export const settingsRoutes = new Elysia({ name: "settings" })
         if (name !== undefined) { set.push("owner_company_name = ?"); args.push(name); }
         if (code !== undefined) { set.push("owner_company_code = ?"); args.push(code); }
         if (set.length) {
-          await conn.query(
-            `UPDATE platform_setting SET ${set.join(", ")}, updated_by = ?, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = 1`,
+          await conn.exec(
+            `UPDATE platform_setting SET ${set.join(", ")}, updated_by = ?, updated_at_UTC = now() WHERE id = 1`,
             [...args, actor.kind === "user" ? actor.userId : null],
           );
         }

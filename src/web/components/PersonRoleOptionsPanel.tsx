@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // "People roles": the list of roles a person can hold on a project (sponsor,
 // tester, …). The effective list is the built-ins, plus the client's own
 // options, plus the project's own options. Each scope edits only its own

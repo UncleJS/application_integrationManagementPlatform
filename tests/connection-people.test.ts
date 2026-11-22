@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // People on a connection (responsibility + side), exercised the way the
 // connection "people" panel does: attach, list, change side/notes, remove
 // (archive), re-attach. Links are only reachable through their own connection,

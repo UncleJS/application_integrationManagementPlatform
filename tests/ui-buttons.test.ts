@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Guard: every button in the web UI uses the shared look (Button / LinkButton /
 // buttonCls in src/web/components/ui.tsx), so none fades into the dark surfaces.
 // Static check over the source; needs no API or database.

@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 import { Elysia, t } from "elysia";
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { rawPool } from "../../db/client.ts";
+import { db, type Queryable, type Row } from "../../db/client.ts";
 import type { Actor } from "../../repo/context.ts";
 import { auditSideEffect, withAudit } from "../../repo/withAudit.ts";
 import { activeMembershipId, findOrCreateGlobalPersonForUser, insertMembership } from "../../repo/people.ts";
@@ -23,7 +22,7 @@ import { literalUnion, numericParams, pageClause, parsePagination, projectIdPara
 //                    admin / client_admin may grant or change
 //                    integration_manager (exactly one per project, a user).
 
-type Q = Pick<PoolConnection, "query">;
+type Q = Queryable;
 
 export const ROLE_SELECT = `SELECT ra.id, ra.principal_type, ra.user_id, u.email, u.display_name,
                                    ra.group_id, g.name AS group_name, ra.scope_type, ra.client_id, ra.project_id,
@@ -32,13 +31,13 @@ export const ROLE_SELECT = `SELECT ra.id, ra.principal_type, ra.user_id, u.email
                               LEFT JOIN app_user u ON u.id = ra.user_id
                               LEFT JOIN user_group g ON g.id = ra.group_id`;
 
-export async function loadAssignment(conn: Q, id: number): Promise<RowDataPacket | undefined> {
-  const [rows] = await conn.query<RowDataPacket[]>(`${ROLE_SELECT} WHERE ra.id = ?`, [id]);
+export async function loadAssignment(conn: Q, id: number): Promise<Row | undefined> {
+  const rows = await conn.query(`${ROLE_SELECT} WHERE ra.id = ?`, [id]);
   return rows[0] ? withInherited(rows[0], false) : undefined;
 }
 
-function withInherited(r: RowDataPacket, inherited: boolean): RowDataPacket {
-  return { ...r, inherited } as RowDataPacket;
+function withInherited(r: Row, inherited: boolean): Row {
+  return { ...r, inherited };
 }
 
 export interface GrantInput {
@@ -67,7 +66,7 @@ function assertRoleFitsScope(scopeType: string, principalType: string, role: str
 async function assertScopeWritable(conn: Q, scopeType: string, scopeId: number): Promise<void> {
   // Access management stays possible on a locked project.
   if (scopeType === "project") { await assertProjectWritable(conn, scopeId, { allowLocked: true }); return; }
-  const [rows] = await conn.query<RowDataPacket[]>("SELECT archived_at_UTC FROM client WHERE id = ?", [scopeId]);
+  const rows = await conn.query("SELECT archived_at_UTC FROM client WHERE id = ?", [scopeId]);
   if (!rows[0]) throw new NotFoundError(`client #${scopeId} not found`);
   if (rows[0].archived_at_UTC != null) throw new ConflictError("client is archived");
 }
@@ -81,12 +80,12 @@ export async function insertGrant(conn: Q, actor: Actor, g: GrantInput): Promise
   const principalId = g.principalType === "user" ? g.userId : g.groupId;
   const field = g.principalType === "user" ? "userId" : "groupId";
   if (principalId == null) throw new ValidationError(`${field} is required for principalType '${g.principalType}'`, { field });
-  const [p] = await conn.query<RowDataPacket[]>(
+  const p = await conn.query(
     `SELECT id FROM ${g.principalType === "user" ? "app_user" : "user_group"} WHERE id = ? AND archived_at_UTC IS NULL`,
     [principalId],
   );
   if (!p[0]) throw new ValidationError(`${field} must reference an active ${g.principalType}`, { field });
-  const [existing] = await conn.query<RowDataPacket[]>(
+  const existing = await conn.query(
     `SELECT id FROM role_assignment
       WHERE principal_type = ? AND ${g.principalType === "user" ? "user_id" : "group_id"} = ?
         AND scope_type = ? AND ${g.scopeType === "client" ? "client_id" : "project_id"} = ?
@@ -95,15 +94,17 @@ export async function insertGrant(conn: Q, actor: Actor, g: GrantInput): Promise
   );
   if (existing[0]) throw new ConflictError(`this ${g.principalType} already has a role at this ${g.scopeType}`);
   if (g.role === "integration_manager") {
-    const [im] = await conn.query<RowDataPacket[]>(
-      "SELECT id FROM role_assignment WHERE im_project_active = ? FOR UPDATE", [scopeId],
+    const im = await conn.query(
+      `SELECT id FROM role_assignment
+        WHERE project_id = ? AND role = 'integration_manager' AND archived_at_UTC IS NULL FOR UPDATE`,
+      [scopeId],
     );
     if (im[0]) throw new ConflictError("this project already has an integration manager");
   }
-  const [res] = await conn.query<ResultSetHeader>(
+  return conn.insertReturningId(
     `INSERT INTO role_assignment (principal_type, user_id, group_id, scope_type, client_id, project_id, role,
                                   granted_by_user_id, created_at_UTC, updated_at_UTC)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
     [
       g.principalType,
       g.principalType === "user" ? principalId : null,
@@ -115,12 +116,11 @@ export async function insertGrant(conn: Q, actor: Actor, g: GrantInput): Promise
       actor.kind === "user" ? actor.userId : null,
     ],
   );
-  return res.insertId;
 }
 
 // May the actor change / archive / restore this grant (optionally into
 // `targetRole`)? Invisible scope -> 404, insufficient role -> 403.
-export async function authorizeGrantChange(actor: Actor, row: RowDataPacket, targetRole?: string): Promise<void> {
+export async function authorizeGrantChange(actor: Actor, row: Row, targetRole?: string): Promise<void> {
   if (row.scope_type === "client") {
     await requireClientAdmin(actor, Number(row.client_id));
     return;
@@ -134,36 +134,36 @@ export async function authorizeGrantChange(actor: Actor, row: RowDataPacket, tar
 }
 
 // Shared mutation for PATCH /roles/:id and the members PATCH.
-export async function updateGrantRole(conn: Q, row: RowDataPacket, role: string): Promise<void> {
+export async function updateGrantRole(conn: Q, row: Row, role: string): Promise<void> {
   assertRoleFitsScope(String(row.scope_type), String(row.principal_type), role);
   if (row.archived_at_UTC != null) throw new ConflictError(`role assignment #${row.id} is archived`);
   await assertScopeWritable(conn, String(row.scope_type), Number(row.client_id ?? row.project_id));
   if (role === "integration_manager" && row.role !== "integration_manager") {
-    const [im] = await conn.query<RowDataPacket[]>(
-      "SELECT id FROM role_assignment WHERE im_project_active = ? FOR UPDATE", [row.project_id],
+    const im = await conn.query(
+      `SELECT id FROM role_assignment WHERE project_id = ? AND role = 'integration_manager' AND archived_at_UTC IS NULL FOR UPDATE`, [row.project_id],
     );
     if (im[0]) throw new ConflictError("this project already has an integration manager");
   }
-  await conn.query("UPDATE role_assignment SET role = ?, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [role, row.id]);
+  await conn.exec("UPDATE role_assignment SET role = ?, updated_at_UTC = now() WHERE id = ?", [role, row.id]);
 }
 
-export async function setGrantArchived(conn: Q, row: RowDataPacket, archived: boolean): Promise<void> {
+export async function setGrantArchived(conn: Q, row: Row, archived: boolean): Promise<void> {
   if (archived && row.archived_at_UTC != null) throw new ConflictError(`role assignment #${row.id} is already archived`);
   if (!archived && row.archived_at_UTC == null) throw new ConflictError(`role assignment #${row.id} is not archived`);
   await assertScopeWritable(conn, String(row.scope_type), Number(row.client_id ?? row.project_id));
   // Restoring next to another active grant of the same principal/scope (or a
   // second integration manager) trips an active-unique key -> 409.
-  await conn.query(
-    `UPDATE role_assignment SET archived_at_UTC = ${archived ? "UTC_TIMESTAMP(6)" : "NULL"},
-            updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?`,
+  await conn.exec(
+    `UPDATE role_assignment SET archived_at_UTC = ${archived ? "now()" : "NULL"},
+            updated_at_UTC = now() WHERE id = ?`,
     [row.id],
   );
 }
 
 // ── Integration manager ──────────────────────────────────────────────────────
 
-export async function loadIntegrationManager(conn: Q, projectId: number): Promise<RowDataPacket | null> {
-  const [rows] = await conn.query<RowDataPacket[]>(
+export async function loadIntegrationManager(conn: Q, projectId: number): Promise<Row | null> {
+  const rows = await conn.query(
     `SELECT ra.user_id, u.email, u.display_name,
             COALESCE(
               (SELECT pe.id FROM person pe WHERE pe.scope_type = 'project' AND pe.project_id = ra.project_id
@@ -173,7 +173,7 @@ export async function loadIntegrationManager(conn: Q, projectId: number): Promis
                 WHERE pe.user_id = ra.user_id AND pe.archived_at_UTC IS NULL
                 ORDER BY pe.scope_type = 'global' DESC, pe.id DESC LIMIT 1)) AS person_id
        FROM role_assignment ra JOIN app_user u ON u.id = ra.user_id
-      WHERE ra.im_project_active = ?`,
+      WHERE ra.project_id = ? AND ra.role = 'integration_manager' AND ra.archived_at_UTC IS NULL`,
     [projectId],
   );
   return rows[0] ?? null;
@@ -183,22 +183,22 @@ export async function loadIntegrationManager(conn: Q, projectId: number): Promis
 // the user, else an own unlinked person with the user's email (now linked),
 // else the user's global person (found or created) with an active membership
 // on the project. No new per-project person is created.
-async function linkPerson(conn: PoolConnection, actor: Actor, projectId: number, userId: number): Promise<number> {
-  const [linked] = await conn.query<RowDataPacket[]>(
+async function linkPerson(conn: Queryable, actor: Actor, projectId: number, userId: number): Promise<number> {
+  const linked = await conn.query(
     `SELECT id FROM person WHERE scope_type = 'project' AND project_id = ? AND user_id = ? AND archived_at_UTC IS NULL
       LIMIT 1`, [projectId, userId],
   );
   if (linked[0]) return Number(linked[0].id);
-  const [u] = await conn.query<RowDataPacket[]>("SELECT email, display_name FROM app_user WHERE id = ?", [userId]);
+  const u = await conn.query("SELECT email, display_name FROM app_user WHERE id = ?", [userId]);
   const user = u[0]!;
-  const [byEmail] = await conn.query<RowDataPacket[]>(
+  const byEmail = await conn.query(
     `SELECT * FROM person WHERE scope_type = 'project' AND project_id = ? AND user_id IS NULL AND archived_at_UTC IS NULL
         AND LOWER(email) = LOWER(?) ORDER BY id ASC LIMIT 1 FOR UPDATE`,
     [projectId, user.email],
   );
   if (byEmail[0]) {
     const id = Number(byEmail[0].id);
-    await conn.query("UPDATE person SET user_id = ?, updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?", [userId, id]);
+    await conn.exec("UPDATE person SET user_id = ?, updated_at_UTC = now() WHERE id = ?", [userId, id]);
     await auditSideEffect(conn, {
       actor, entityType: "person", table: "person", entityId: id, action: "update", projectId, before: byEmail[0],
     });
@@ -214,32 +214,32 @@ async function linkPerson(conn: PoolConnection, actor: Actor, projectId: number,
 // In one transaction: archive the old IM grant, make `userId` the IM (by
 // upgrading their direct project grant or creating one) and link their
 // People contact. Returns the new grant id.
-export async function appointIntegrationManager(conn: PoolConnection, actor: Actor, projectId: number, userId: number): Promise<number> {
+export async function appointIntegrationManager(conn: Queryable, actor: Actor, projectId: number, userId: number): Promise<number> {
   await assertProjectWritable(conn, projectId, { allowLocked: true });
-  const [u] = await conn.query<RowDataPacket[]>("SELECT id FROM app_user WHERE id = ? AND archived_at_UTC IS NULL", [userId]);
+  const u = await conn.query("SELECT id FROM app_user WHERE id = ? AND archived_at_UTC IS NULL", [userId]);
   if (!u[0]) throw new ValidationError("userId must reference an active user", { field: "userId" });
-  const [cur] = await conn.query<RowDataPacket[]>(
-    "SELECT id, user_id FROM role_assignment WHERE im_project_active = ? FOR UPDATE", [projectId],
+  const cur = await conn.query(
+    `SELECT id, user_id FROM role_assignment WHERE project_id = ? AND role = 'integration_manager' AND archived_at_UTC IS NULL FOR UPDATE`, [projectId],
   );
   let grantId: number;
   if (cur[0] && Number(cur[0].user_id) === userId) {
     grantId = Number(cur[0].id);
   } else {
     if (cur[0]) {
-      await conn.query(
-        "UPDATE role_assignment SET archived_at_UTC = UTC_TIMESTAMP(6), updated_at_UTC = UTC_TIMESTAMP(6) WHERE id = ?",
+      await conn.exec(
+        "UPDATE role_assignment SET archived_at_UTC = now(), updated_at_UTC = now() WHERE id = ?",
         [cur[0].id],
       );
     }
-    const [direct] = await conn.query<RowDataPacket[]>(
+    const direct = await conn.query(
       `SELECT id FROM role_assignment WHERE principal_type = 'user' AND user_id = ? AND scope_type = 'project'
           AND project_id = ? AND archived_at_UTC IS NULL FOR UPDATE`,
       [userId, projectId],
     );
     if (direct[0]) {
       grantId = Number(direct[0].id);
-      await conn.query(
-        `UPDATE role_assignment SET role = 'integration_manager', granted_by_user_id = ?, updated_at_UTC = UTC_TIMESTAMP(6)
+      await conn.exec(
+        `UPDATE role_assignment SET role = 'integration_manager', granted_by_user_id = ?, updated_at_UTC = now()
           WHERE id = ?`,
         [actor.kind === "user" ? actor.userId : null, grantId],
       );
@@ -272,7 +272,7 @@ export const roleRoutes = new Elysia({ name: "roles" })
   .use(authPlugin())
   .get("/clients/:clientId/roles", async ({ params, query, actor }) => {
     await requireClientRead(actor, params.clientId);
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `${ROLE_SELECT} WHERE ra.scope_type = 'client' AND ra.client_id = ?
         ${query.includeArchived === "true" ? "" : "AND ra.archived_at_UTC IS NULL"}
         ORDER BY ra.created_at_UTC DESC, ra.id DESC${pageClause(parsePagination(query))}`,
@@ -289,7 +289,7 @@ export const roleRoutes = new Elysia({ name: "roles" })
         id: await insertGrant(conn, actor, { ...body, scopeType: "client", clientId }),
       }),
     });
-    return (await loadAssignment(rawPool, id.id))!;
+    return (await loadAssignment(db, id.id))!;
   }, {
     params: clientIdParams, body: grantBody(CLIENT_ROLE),
     detail: { tags: ["roles"], summary: "Grant a client role to a user or group (admin / client_admin)" },
@@ -298,13 +298,13 @@ export const roleRoutes = new Elysia({ name: "roles" })
     const projectId = params.projectId;
     await requireProjectRead(actor, projectId);
     const archived = query.includeArchived === "true" ? "" : "AND ra.archived_at_UTC IS NULL";
-    const [direct] = await rawPool.query<RowDataPacket[]>(
+    const direct = await db.query(
       `${ROLE_SELECT} WHERE ra.scope_type = 'project' AND ra.project_id = ? ${archived}
         ORDER BY ra.created_at_UTC DESC, ra.id DESC`,
       [projectId],
     );
     // Grants on the project's client apply here too; listed read-only.
-    const [inherited] = await rawPool.query<RowDataPacket[]>(
+    const inherited = await db.query(
       `${ROLE_SELECT} JOIN project p ON p.client_id = ra.client_id
         WHERE ra.scope_type = 'client' AND p.id = ? ${archived}
         ORDER BY ra.created_at_UTC DESC, ra.id DESC`,
@@ -326,14 +326,14 @@ export const roleRoutes = new Elysia({ name: "roles" })
         id: await insertGrant(conn, actor, { ...body, scopeType: "project", projectId }),
       }),
     });
-    return (await loadAssignment(rawPool, id.id))!;
+    return (await loadAssignment(db, id.id))!;
   }, {
     params: projectIdParams, body: grantBody(PROJECT_ROLE),
     detail: { tags: ["roles"], summary: "Grant a project role to a user or group (integration manager or higher)" },
   })
   .patch("/roles/:roleId", async ({ params, body, actor, requestId }) => {
     const id = params.roleId;
-    const cur = await loadAssignment(rawPool, id);
+    const cur = await loadAssignment(db, id);
     if (!cur) throw new NotFoundError(`role assignment #${id} not found`);
     await authorizeGrantChange(actor, cur, body.role);
     await withAudit({
@@ -344,7 +344,7 @@ export const roleRoutes = new Elysia({ name: "roles" })
         await updateGrantRole(conn, row!, body.role);
       },
     });
-    return (await loadAssignment(rawPool, id))!;
+    return (await loadAssignment(db, id))!;
   }, {
     params: roleIdParams,
     body: t.Object({ role: literalUnion(["client_admin", "integration_manager", "editor", "viewer"] as const) }),
@@ -352,7 +352,7 @@ export const roleRoutes = new Elysia({ name: "roles" })
   })
   .post("/roles/:roleId/archive", async ({ params, actor, requestId }) => {
     const id = params.roleId;
-    const cur = await loadAssignment(rawPool, id);
+    const cur = await loadAssignment(db, id);
     if (!cur) throw new NotFoundError(`role assignment #${id} not found`);
     await authorizeGrantChange(actor, cur);
     await withAudit({
@@ -360,11 +360,11 @@ export const roleRoutes = new Elysia({ name: "roles" })
       projectId: cur.project_id ?? null, requestId,
       run: async (conn) => setGrantArchived(conn, (await loadAssignment(conn, id))!, true),
     });
-    return (await loadAssignment(rawPool, id))!;
+    return (await loadAssignment(db, id))!;
   }, { params: roleIdParams, detail: { tags: ["roles"], summary: "Revoke (archive) a grant" } })
   .post("/roles/:roleId/restore", async ({ params, actor, requestId }) => {
     const id = params.roleId;
-    const cur = await loadAssignment(rawPool, id);
+    const cur = await loadAssignment(db, id);
     if (!cur) throw new NotFoundError(`role assignment #${id} not found`);
     await authorizeGrantChange(actor, cur);
     await withAudit({
@@ -372,11 +372,11 @@ export const roleRoutes = new Elysia({ name: "roles" })
       projectId: cur.project_id ?? null, requestId,
       run: async (conn) => setGrantArchived(conn, (await loadAssignment(conn, id))!, false),
     });
-    return (await loadAssignment(rawPool, id))!;
+    return (await loadAssignment(db, id))!;
   }, { params: roleIdParams, detail: { tags: ["roles"], summary: "Restore an archived grant" } })
   .get("/projects/:projectId/integration-manager", async ({ params, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    return jsonOrNull(await loadIntegrationManager(rawPool, params.projectId));
+    return jsonOrNull(await loadIntegrationManager(db, params.projectId));
   }, { params: projectIdParams, detail: { tags: ["roles"], summary: "The project's integration manager (or null)" } })
   .put("/projects/:projectId/integration-manager", async ({ params, body, actor, requestId }) => {
     const projectId = params.projectId;
@@ -388,7 +388,7 @@ export const roleRoutes = new Elysia({ name: "roles" })
       actor, entityType: "role_assignment", action: "update", table: "role_assignment", projectId, requestId,
       run: async (conn) => ({ id: await appointIntegrationManager(conn, actor, projectId, body.userId) }),
     });
-    return (await loadIntegrationManager(rawPool, projectId))!;
+    return (await loadIntegrationManager(db, projectId))!;
   }, {
     params: projectIdParams,
     body: t.Object({ userId: t.Integer({ minimum: 1 }) }),
@@ -401,10 +401,10 @@ export const roleRoutes = new Elysia({ name: "roles" })
     let where = "archived_at_UTC IS NULL";
     if (query.q) {
       const like = `%${query.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-      where += " AND (email LIKE ? OR display_name LIKE ?)";
+      where += " AND (email ILIKE ? OR display_name ILIKE ?)";
       args.push(like, like);
     }
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    const rows = await db.query(
       `SELECT id, email, display_name FROM app_user WHERE ${where}
         ORDER BY email ASC, id DESC${pageClause(parsePagination(query, { default: 50, max: 200 }))}`,
       args,
@@ -418,8 +418,8 @@ export const roleRoutes = new Elysia({ name: "roles" })
     await requireDirectoryAccess(actor);
     const args: unknown[] = [];
     let where = "archived_at_UTC IS NULL";
-    if (query.q) { where += " AND name LIKE ?"; args.push(`%${query.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`); }
-    const [rows] = await rawPool.query<RowDataPacket[]>(
+    if (query.q) { where += " AND name ILIKE ?"; args.push(`%${query.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`); }
+    const rows = await db.query(
       `SELECT id, name FROM user_group WHERE ${where}
         ORDER BY name ASC, id DESC${pageClause(parsePagination(query, { default: 50, max: 200 }))}`,
       args,

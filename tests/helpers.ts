@@ -1,21 +1,21 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { rawPool } from "../src/db/client.ts";
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
+import { db, exec as dbExec, insertReturningId, query, type Row } from "../src/db/client.ts";
 import { hashPassword } from "../src/auth/passwords.ts";
 
 // Helpers for the integration tests (files that talk to the test API and the
 // test database). Unit tests must NOT import this file.
 //
-// Every integration test file calls resetDb() + resetStubs() in beforeAll and
-// then drives everything through the public REST API, so tests exercise the
-// same code paths users hit. Direct SQL is used only to create users quickly
-// (bypassing the forced password change of /admin/users) and to assert on
-// engine state.
+// Every integration test file calls setupIntegrationFile() (resetDb()) in
+// beforeAll and then drives everything through the public REST API, so tests
+// exercise the same code paths users hit. Direct SQL is used only to create
+// users quickly (bypassing the forced password change of /admin/users) and to
+// assert on stored state (audit entries, archived rows).
 
 export const API_BASE = process.env.IMP_PUBLIC_API_BASE_URL ?? "http://localhost:28611";
-export const CRM_URL = process.env.IMP_STUB_CRM_URL ?? "http://localhost:28602";
-export const BILLING_URL = process.env.IMP_STUB_BILLING_URL ?? "http://localhost:28603";
+// Placeholder base URLs for the designed systems. IMP never calls them.
+const CRM_URL = "https://crm.example.test";
+const BILLING_URL = "https://billing.example.test";
 export const ALLOWED_ORIGIN = (process.env.IMP_CORS_ORIGINS ?? "http://localhost:28600").split(",")[0]!.trim();
 
 export const ADMIN_EMAIL = "admin@test.local";
@@ -39,53 +39,45 @@ export function assertTestDb(): void {
 }
 
 // TEST-ONLY. The global standard is archive-only (no hard deletes). This helper
-// TRUNCATEs every table of the *_test schema (except schema_migrations), which
+// TRUNCATEs every table of the *_test database (except schema_migrations), which
 // is permitted only here because the data is ephemeral and the test runner owns
 // the database. Do NOT copy this pattern into seed/admin scripts or runtime
-// code paths. Tables are discovered from information_schema so new migrations
-// are covered automatically.
+// code paths. Tables are discovered from pg_tables so new migrations are
+// covered automatically. Afterwards the reference rows that 0001_initial.sql
+// seeds are restored, so the database looks like a freshly migrated one.
 export async function resetDb(): Promise<void> {
   assertTestDb();
-  const conn = await rawPool.getConnection();
-  try {
-    const [rows] = await conn.query<RowDataPacket[]>(
-      `SELECT TABLE_NAME AS t FROM information_schema.TABLES
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME <> 'schema_migrations'`,
-    );
-    const [[dbRow]] = await conn.query<RowDataPacket[]>("SELECT DATABASE() AS db");
+  await db.transaction(async (tx) => {
+    const [dbRow] = await tx.query<{ db: string }>("SELECT current_database() AS db");
     if (!/_test$/.test(String(dbRow?.db ?? ""))) throw new Error(`connected to '${dbRow?.db}', not a *_test database`);
-    // FOREIGN_KEY_CHECKS is per session: everything must run on this one connection.
-    await conn.query("SET FOREIGN_KEY_CHECKS = 0");
-    try {
-      for (const r of rows) await conn.query(`TRUNCATE TABLE \`${String(r.t)}\``);
-    } finally {
-      await conn.query("SET FOREIGN_KEY_CHECKS = 1");
+    const rows = await tx.query<{ t: string }>(
+      `SELECT tablename AS t FROM pg_tables
+        WHERE schemaname = 'public' AND tablename <> 'schema_migrations' ORDER BY tablename`,
+    );
+    for (const r of rows) {
+      if (!/^[a-z0-9_]+$/.test(r.t)) throw new Error(`unexpected table name '${r.t}'`);
     }
-  } finally {
-    conn.release();
-  }
+    if (rows.length > 0) {
+      // One statement: CASCADE covers foreign keys, RESTART IDENTITY resets ids.
+      await tx.exec(`TRUNCATE TABLE ${rows.map((r) => `"${r.t}"`).join(", ")} RESTART IDENTITY CASCADE`);
+    }
+    await tx.exec(
+      "INSERT INTO id_sequence (project_id, entity_type, next_value) VALUES (0, 'project', 1) ON CONFLICT DO NOTHING",
+    );
+    await tx.exec("INSERT INTO platform_setting (id) VALUES (1) ON CONFLICT DO NOTHING");
+  });
   await createUser(ADMIN_EMAIL, "admin", ADMIN_PASSWORD);
-}
-
-// Restores the stub services' in-memory state (CRM reseeds c-1001..c-1003,
-// Billing is emptied).
-export async function resetStubs(): Promise<void> {
-  for (const base of [CRM_URL, BILLING_URL]) {
-    const r = await fetch(`${base}/__reset`, { method: "POST" });
-    if (!r.ok) throw new Error(`stub reset failed for ${base}: ${r.status}`);
-  }
 }
 
 export async function createUser(
   email: string, role: "admin" | "editor" | "viewer", password = USER_PASSWORD,
 ): Promise<number> {
   const hash = await hashPassword(password);
-  const [res] = await rawPool.query<any>(
+  return insertReturningId(
     `INSERT INTO app_user (email, display_name, password_hash, role, created_at_UTC, updated_at_UTC)
-     VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+     VALUES (?, ?, ?, ?, now(), now())`,
     [email, email.split("@")[0], hash, role],
   );
-  return Number(res.insertId);
 }
 
 export interface CallResult<T = any> { status: number; body: T; headers: Headers }
@@ -152,34 +144,13 @@ export async function waitForApi(): Promise<void> {
   throw new Error("API did not become reachable within 30s");
 }
 
-// Polls `fn` until it returns a truthy value or the timeout passes.
-export async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, timeoutMs = 20_000, label = "condition"): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await Bun.sleep(200);
-  }
+// Direct SQL against the test database (PostgreSQL; `?` placeholders).
+export async function q<T = Row>(sql: string, args: unknown[] = []): Promise<T[]> {
+  return query<T>(sql, args);
 }
 
-// Waits until the worker has finished a queued job; returns the job row.
-export async function waitForJobDone(jobId: number, timeoutMs = 30_000): Promise<RowDataPacket> {
-  return waitFor(async () => {
-    const [rows] = await rawPool.query<RowDataPacket[]>("SELECT * FROM job_queue WHERE id = ?", [jobId]);
-    const j = rows[0];
-    return j && (j.status === "done" || j.status === "failed") ? j : null;
-  }, timeoutMs, `job #${jobId} to finish`);
-}
-
-export async function q<T extends RowDataPacket = RowDataPacket>(sql: string, args: unknown[] = []): Promise<T[]> {
-  const [rows] = await rawPool.query<T[]>(sql, args);
-  return rows;
-}
-
-export async function exec(sql: string, args: unknown[] = []): Promise<ResultSetHeader> {
-  const [res] = await rawPool.query<ResultSetHeader>(sql, args);
-  return res;
+export async function exec(sql: string, args: unknown[] = []): Promise<{ count: number }> {
+  return dbExec(sql, args);
 }
 
 export interface BuiltProject {
@@ -187,7 +158,7 @@ export interface BuiltProject {
   fieldRules: any[];
 }
 
-// A complete two-system project (CRM → Billing customer sync) built purely via
+// A complete two-system design (CRM → Billing customer sync) built purely via
 // REST. Reused by several test files.
 export async function buildProject(c: TestClient, name: string): Promise<BuiltProject> {
   const proj = await c.post("/api/v1/projects", { name });
@@ -215,7 +186,7 @@ export async function buildProject(c: TestClient, name: string): Promise<BuiltPr
   });
   const conn = await c.post(`/api/v1/projects/${projId}/connections`, {
     name: "CRM → Billing", sourceEndpointId: epA.id, destEndpointId: epB.id,
-    direction: "outbound", protocol: "https", ports: "28603",
+    direction: "outbound", protocol: "https", ports: "443",
     sourceHost: new URL(CRM_URL).hostname, destHost: new URL(BILLING_URL).hostname,
   });
   await c.post(`/api/v1/projects/${projId}/sor-entries`, {
@@ -243,23 +214,9 @@ export async function buildProject(c: TestClient, name: string): Promise<BuiltPr
   return { projId, sysA, sysB, epA, epB, conn, map, flow, fieldRules };
 }
 
-export async function billingCustomers(): Promise<any[]> {
-  const r = await fetch(`${BILLING_URL}/customers`);
-  return ((await r.json()) as { items: any[] }).items;
-}
-
-// Adds/overwrites a customer in the CRM stub (stub's own upsert API).
-export async function upsertCrmCustomer(body: Record<string, unknown>): Promise<void> {
-  const r = await fetch(`${CRM_URL}/customers/upsert`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  });
-  if (!r.ok) throw new Error(`CRM upsert failed: ${r.status}`);
-}
-
 export async function setupIntegrationFile(): Promise<void> {
   await waitForApi();
   await resetDb();
-  await resetStubs();
 }
 
 // Clients, groups and grants via the API (admin client expected).

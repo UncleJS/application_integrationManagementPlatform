@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: CC-BY-NC-SA-4.0
-// Copyright (C) 2026 Jaco Steyn
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
 // Design export, step 2: turn a loaded Design into a flat list of Blocks
 // (issue 8). Pure: no DB, no clock unless `now` is omitted. Internal numeric
 // ids are only used to resolve labels and never end up in a Cell.

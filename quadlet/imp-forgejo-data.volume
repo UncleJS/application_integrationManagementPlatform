@@ -1,0 +1,7 @@
+# Optional Forgejo data (Git repositories, LFS, app.ini, avatars, logs).
+# Installed only with ./scripts/install.sh --with-forgejo; removed only by
+# ./scripts/uninstall.sh --purge. Users, tokens and repository metadata live
+# in the forgejo database on imp-postgres.
+[Volume]
+VolumeName=imp-forgejo-data
+Label=io.imp.project=imp

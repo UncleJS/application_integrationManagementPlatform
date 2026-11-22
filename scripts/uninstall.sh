@@ -14,7 +14,10 @@
 # The optional bundled n8n (install.sh --with-n8n) is handled too: the imp-n8n
 # container and the pinned n8n image (unless another container uses it) are
 # removed; its data (imp-n8n-data volume and the n8n database, which lives in
-# the imp-postgres-data volume) only with --purge.
+# the imp-postgres-data volume) only with --purge. The optional bundled Forgejo
+# (install.sh --with-forgejo) is handled the same way: the imp-forgejo
+# container and the pinned Forgejo image are removed; its data (imp-forgejo-data
+# volume with the Git repositories, and the forgejo database) only with --purge.
 #
 # Volumes (data) and the installed Quadlet units are KEPT unless asked.
 #
@@ -22,7 +25,8 @@
 #
 # Options:
 #   --purge            Also remove the named volumes and their data (the
-#                      PostgreSQL databases imp and n8n, the n8n data volume!),
+#                      PostgreSQL databases imp, n8n and forgejo, the n8n and
+#                      Forgejo data volumes with all Git repositories!),
 #                      including legacy MariaDB volumes.
 #   --remove-quadlets  Also remove the repo's units from ~/.config/containers/systemd/
 #                      and run systemctl --user daemon-reload.
@@ -150,6 +154,9 @@ else
   if podman volume exists "${VOL_N8N}" 2>/dev/null; then
     kept+=("n8n data: volume ${VOL_N8N} and the n8n database in ${VOL_POSTGRES} (use --purge to delete data)")
   fi
+  if podman volume exists "${VOL_FORGEJO}" 2>/dev/null; then
+    kept+=("Forgejo data: volume ${VOL_FORGEJO} (Git repositories) and the forgejo database in ${VOL_POSTGRES} (use --purge to delete data)")
+  fi
   for v in "${LEGACY_VOLUMES[@]}"; do
     if podman volume exists "${v}" 2>/dev/null; then kept+=("legacy volume ${v} (use --purge to delete data)"); fi
   done
@@ -158,10 +165,10 @@ fi
 # ── 8. Quadlet units (only with --remove-quadlets) ──────────────────────────
 if (( remove_quadlets )); then
   mapfile -t units < <(quadlet_files)
-  for u in "${units[@]}" "${N8N_QUADLET_FILES[@]}" "${LEGACY_QUADLET_FILES[@]}"; do
+  for u in "${units[@]}" "${N8N_QUADLET_FILES[@]}" "${FORGEJO_QUADLET_FILES[@]}" "${LEGACY_QUADLET_FILES[@]}"; do
     rm -f "${QUADLET_DST}/${u}"
   done
-  rmdir "${QUADLET_DST}/${N8N_DROPIN_DIR}" 2>/dev/null || true
+  rmdir "${QUADLET_DST}/${POD_DROPIN_DIR}" 2>/dev/null || true
   systemctl --user daemon-reload
   log "removed Quadlet units and reloaded systemd"
 else
@@ -200,12 +207,12 @@ if (( purge )); then
 fi
 if (( remove_quadlets )); then
   mapfile -t units < <(quadlet_files)
-  for u in "${units[@]}" "${N8N_QUADLET_FILES[@]}" "${LEGACY_QUADLET_FILES[@]}"; do
+  for u in "${units[@]}" "${N8N_QUADLET_FILES[@]}" "${FORGEJO_QUADLET_FILES[@]}" "${LEGACY_QUADLET_FILES[@]}"; do
     [[ -e "${QUADLET_DST}/${u}" ]] && add_left "quadlet unit" "${QUADLET_DST}/${u}"
   done
-  if [[ -d "${QUADLET_DST}/${N8N_DROPIN_DIR}" ]]; then
-    warn "kept ${QUADLET_DST}/${N8N_DROPIN_DIR}: it contains drop-ins this repo did not install"
-    kept+=("directory ${QUADLET_DST}/${N8N_DROPIN_DIR} (holds drop-ins not installed by this repo)")
+  if [[ -d "${QUADLET_DST}/${POD_DROPIN_DIR}" ]]; then
+    warn "kept ${QUADLET_DST}/${POD_DROPIN_DIR}: it contains drop-ins this repo did not install"
+    kept+=("directory ${QUADLET_DST}/${POD_DROPIN_DIR} (holds drop-ins not installed by this repo)")
   fi
 fi
 

@@ -71,6 +71,11 @@ TEST_ENV=(
   # process (tests/execution-adapter.test.ts); no background sync.
   -e "IMP_SECRET_N8N_TEST=imp-test-n8n-key"
   -e "IMP_EXECUTION_SYNC_MINUTES=0"
+  # Git target tests: local bare repositories (file://) inside the container,
+  # a dummy token, no background retry (tests/git-target.test.ts).
+  -e "IMP_GIT_ALLOW_FILE_REMOTES=1"
+  -e "IMP_SECRET_GIT_TEST=imp-test-git-token"
+  -e "IMP_GIT_RETRY_MINUTES=0"
 )
 stop_pidfile() {
   podman exec "${CTR_DEV}" sh -c "[ -f $1 ] && kill \$(cat $1) 2>/dev/null; rm -f $1" >/dev/null 2>&1 || true

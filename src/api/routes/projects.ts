@@ -12,6 +12,7 @@ import { authPlugin, isAdmin, projectRoleOf, requireProjectManage, requireProjec
 import { lockedMessage, projectLockState } from "../../repo/scope.ts";
 import { type PageParams, literalUnion, parsePagination, pageClause, paginationQuery, projectIdParams } from "../pagination.ts";
 import { PROJECT_STATUS } from "../../shared/enums.ts";
+import { maybeAutoRelease } from "../../adapters/release.ts";
 
 const projectBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -221,6 +222,7 @@ export const projectRoutes = new Elysia({ name: "projects" })
     await requireProjectWrite(actor, id);
     const b = body as ProjectPatchBody;
     if (b.clientId !== undefined) await assertMayMoveProject(actor, id, b.clientId);
+    let becameApproved = false;
     await withAudit({
       actor, entityType: "project", entityId: id, action: "update", table: "project", projectId: id, requestId,
       run: async (conn) => {
@@ -250,6 +252,7 @@ export const projectRoutes = new Elysia({ name: "projects" })
         }
         if (set.status === "approved" && cur.status !== "approved") {
           await assertAccountableExists(conn, "project", id);
+          becameApproved = true;
         }
         const cols = Object.keys(set);
         if (cols.length > 0) {
@@ -262,6 +265,8 @@ export const projectRoutes = new Elysia({ name: "projects" })
         return (await loadProject(conn, id)) as Row;
       },
     });
+    // Design release on approval (optional Git target); runs after the commit, never fails the request.
+    if (becameApproved) void maybeAutoRelease(actor, id, "approve", requestId);
     return loadProjectView(actor, id);
   }, { params: projectIdParams, body: projectPatchBody, detail: { tags: ["projects"], summary: "Update project" } })
   .post("/projects/:projectId/lock", async ({ params, body, actor, requestId }) => {
@@ -287,6 +292,8 @@ export const projectRoutes = new Elysia({ name: "projects" })
         return (await loadProject(conn, id)) as Row;
       },
     });
+    // Design release on lock (optional Git target); runs after the commit, never fails the request.
+    void maybeAutoRelease(actor, id, "lock", requestId);
     return loadProjectView(actor, id);
   }, {
     params: projectIdParams,

@@ -21,6 +21,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [2. Creating a new project](#2-creating-a-new-project)
 - [3. Tour of the project shell](#3-tour-of-the-project-shell)
   - [3.1 Export the design](#31-export-the-design)
+  - [3.2 Releases: design versions in Git](#32-releases-design-versions-in-git)
 - [4. Filling in the model, tab by tab](#4-filling-in-the-model-tab-by-tab)
   - [4.1 People](#41-people)
   - [4.2 Systems](#42-systems)
@@ -57,6 +58,8 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [14.4 Settings: the owning company](#144-settings-the-owning-company)
   - [14.5 Settings: the execution adapter](#145-settings-the-execution-adapter)
   - [14.6 Execution targets](#146-execution-targets)
+  - [14.7 Settings: the Git target](#147-settings-the-git-target)
+  - [14.8 Git targets](#148-git-targets)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
 
@@ -173,6 +176,21 @@ A flow lists its **Endpoint A** and **Endpoint B**, and its **Direction** names 
 **JSON and YAML.** The same design as data, with the same content as the PDF minus the layout. The document starts with `formatVersion` (currently `1`) and `exportedAt_UTC`. Records are identified by their stable IDs (`SYS-A`, `CONN-01`, `FLOW-01`, …) only; no numeric database ids appear, and cross-references use stable IDs too. Credential secrets are never included.
 
 The same files are available from the API as `GET /api/v1/projects/:projectId/export.pdf`, `export.json` and `export.yaml`; members without one of these roles get `403`, non-members `404`. See [api-reference.md](./api-reference.md).
+
+[↑ Back to TOC](#table-of-contents)
+
+### 3.2 Releases: design versions in Git
+
+The **Releases** tab lists the project's numbered design releases, newest first. A release is a snapshot of the whole design, committed to the client's Git repository and tagged with the project ID and version, for example `PROJ-03-v2`. Releases are only made while a platform admin has switched on the optional Git target ([14.7](#147-settings-the-git-target)); otherwise the tab says so, earlier releases stay listed, and design export ([3.1](#31-export-the-design)) still works as a file download.
+
+A release is made:
+
+- **on approval**, when the project's status changes to **Approved**, and **on lock**, when the integration manager locks it ([13.1](#131-locking-a-project)), if the client's Git target has these switched on (the **Git target** card shows which);
+- **on request**, when the integration manager types an optional **Note** and presses **Release now**. This works on locked and approved projects too.
+
+Each release shows its tag, its status (**pushed**, **pending** or **failed**), how it was made (**on approval**, **on lock** or **manual**), when (local time) and by whom, the note, the number of files, and, once pushed, the commit with a link to it and to the tag (for Forgejo, GitHub and GitLab). Automatic releases are pushed in the background; the tab refreshes itself while one is pending. When a push fails, the reason is shown and the integration manager can press **Retry push**; IMP also retries on its own every few minutes. A retry sends exactly the same files.
+
+What is committed, under `projects/<project ID>/` in the repository: the design as `design/design.yaml` and `design/design.json` (the same data as the JSON and YAML export), the documentation as `docs/design.md`, a `release.json` summary and, while the execution adapter is on ([7.1](#71-implementation-linked-n8n-workflows)), each linked n8n workflow as `workflows/<flow ID>.<environment>.json`. Credential values are never included, and values in a workflow that look like passwords, tokens or API keys, as well as webhook addresses, are replaced with `[redacted by IMP]`; code in Code nodes is committed as it is. An existing tag is never changed. If an older release is pushed after a newer one (for example a retried failure), it gets its tag but the branch keeps showing the newest release. Every release is recorded on the **Audit** tab.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -659,7 +677,7 @@ IMP has roles at three levels. Your **global role** is set by a platform admin. 
 | Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it; manage the client's people directory. Acts as integration manager on every project in the client |
 | | editor | Editor on every project in the client |
 | | viewer | Viewer on every project in the client |
-| Project | integration manager | Editor rights, plus managing the project's **Project roles** list (on Overview), locking or unlocking the project, and linking or unlinking n8n workflows on flows when the execution adapter is on ([7.1](#71-implementation-linked-n8n-workflows)). Exactly one per project, always a user |
+| Project | integration manager | Editor rights, plus managing the project's **Project roles** list (on Overview), locking or unlocking the project, linking or unlinking n8n workflows on flows when the execution adapter is on ([7.1](#71-implementation-linked-n8n-workflows)), and making design releases or retrying their push when the Git target is on ([3.2](#32-releases-design-versions-in-git)). Exactly one per project, always a user |
 | | editor | Change project data |
 | | viewer | Read-only |
 
@@ -826,6 +844,27 @@ Before adding a target, the n8n API key has to be in the app's `.env` file under
 - Each target shows its engine (`n8n`), the client it is restricted to, **key set** or **`IMP_SECRET_…` not set** (whether the variable exists in `.env`), the result of the last test, and how many workflows are linked to it.
 - **Test connection** checks the URL and the API key against n8n and shows the result and its time (local time).
 - **Edit** changes the fields. **Archive** hides the target from the **Link a workflow** form; its links stay but are no longer refreshed. Tick **Show archived** to see archived targets and **Restore** them.
+
+Creating, editing, archiving and restoring a target is recorded in the audit log.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 14.7 Settings: the Git target
+
+The **Git target (design releases)** card on the **Settings** tab switches design releases to Git on or off for the whole installation. It is **off** by default; press **Switch on** or **Switch off**. While it is on, projects get numbered, tagged releases in their client's repository ([3.2](#32-releases-design-versions-in-git)). Switching it off keeps every release already made; new ones are not made and pending pushes wait. The change is recorded in the audit log.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 14.8 Git targets
+
+The **Git targets** tab lists the repositories releases go to: one per client, plus an optional **default** target for every client without its own (and for projects without a client). You can prepare targets while Git publishing is off; a notice says so.
+
+Before adding a target, the access token has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_GIT_ACME`), and the app restarted. IMP never stores the token itself, only that name. The token needs permission to push commits and tags to the repository. An installation can run its own Git host, Forgejo, next to IMP; see [operations.md → Git host (Forgejo, optional)](./operations.md#git-host-forgejo-optional).
+
+- **New target**: **Name**, **Host** (`forgejo`, `github`, `gitlab` or `generic`, used for links to commits and tags), **Remote URL** (the HTTPS clone URL, e.g. `https://git.example.com/acme/designs.git`, without a user name or password; plain `http://` only for the bundled Forgejo on `127.0.0.1`), **Branch** (default `main`; created by the first release if the repository is empty), **Username** (the account the token belongs to), **Token variable** (the `IMP_SECRET_…` name), **Client** (or **Default**), **Commit author name** and **e-mail**, the two **Release automatically** boxes (on approval, on lock) and **Notes**. Press **Save**. A client can have only one active target.
+- Each target shows its host, its client (or **default**), **token set** or **`IMP_SECRET_…` not set**, the result of the last test, the branch, which automatic releases are on and how many releases it has received.
+- **Test connection** checks the remote, the token and the branch, and shows the result and its time (local time).
+- **Edit** changes the fields. **Archive** stops releases to the target; its client's projects fall back to the default target, if there is one. Tick **Show archived** to see archived targets and **Restore** them.
 
 Creating, editing, archiving and restoring a target is recorded in the audit log.
 

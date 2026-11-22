@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 UncleJS
 # Start the IMP pod and its services via systemctl --user, then print the URLs.
-# Also starts the optional imp-n8n when it is installed (install.sh --with-n8n).
+# Also starts the optional imp-n8n and imp-forgejo when they are installed
+# (install.sh --with-n8n / --with-forgejo).
 #
 # Usage: ./scripts/start.sh
 #
@@ -31,6 +32,14 @@ if n8n_installed; then
     warn "the running pod does not publish ${N8N_PORT} yet (n8n was enabled after it started) — run ./scripts/restart.sh"
   fi
 fi
+if forgejo_installed; then
+  guard_env_forgejo
+  podman image exists "${IMAGE_FORGEJO}" \
+    || die "image ${IMAGE_FORGEJO} not found — run ./scripts/build.sh --with-forgejo"
+  if systemctl --user is-active --quiet "${POD_UNIT}" 2>/dev/null && ! pod_publishes_forgejo; then
+    warn "the running pod does not publish ${FORGEJO_PORT} yet (Forgejo was enabled after it started) — run ./scripts/restart.sh"
+  fi
+fi
 
 for u in "${START_UNITS[@]}"; do
   log "starting ${u}"
@@ -46,4 +55,7 @@ done
 log "API: ${API_URL}  (docs: ${API_URL}/docs)"
 if n8n_installed; then
   log "n8n: ${N8N_URL}  (loopback only; first start creates the owner account in the UI)"
+fi
+if forgejo_installed; then
+  log "Forgejo: ${FORGEJO_URL}  (loopback only; create the admin with ./scripts/forgejo-admin.sh; Git remotes from IMP: ${FORGEJO_URL}/<owner>/<repo>.git)"
 fi

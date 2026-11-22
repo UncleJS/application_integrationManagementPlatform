@@ -2,7 +2,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](../package.json)
-[![Status](https://img.shields.io/badge/status-phase_1_done-green.svg)](#summary)
+[![Status](https://img.shields.io/badge/status-phase_2_done-green.svg)](#summary)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![n8n](https://img.shields.io/badge/n8n-optional-EA4B71?logo=n8n&logoColor=white)](https://n8n.io)
 [![Forgejo](https://img.shields.io/badge/Forgejo-optional-FB923C?logo=forgejo&logoColor=white)](https://forgejo.org)
@@ -241,7 +241,8 @@ One repository per client (proposal):
 │   └── PROJ-01/
 │       ├── design/            # IMP design release (YAML/JSON), tagged PROJ-01-vN
 │       ├── docs/              # rendered Markdown
-│       └── workflows/         # exported n8n workflows (FLOW-01.json, …)
+│       ├── workflows/         # exported n8n workflows (FLOW-01.DEV.json, …)
+│       └── release.json       # manifest of the release
 └── .forgejo/workflows/        # optional CI: drift check, deploy (Phase 4)
 ```
 
@@ -387,7 +388,7 @@ Around 30 source and SQL files contained MariaDB-specific SQL. Effort: large.
 
 ## Phases
 
-Phase 0 is required. Everything after it is optional. Git phases do not need n8n, and Phase 1 does not need Git. Phases 0 and 1 are done.
+Phase 0 is required. Everything after it is optional. Git phases do not need n8n, and Phase 1 does not need Git. Phases 0, 1 and 2 are done.
 
 ```mermaid
 flowchart LR
@@ -407,7 +408,7 @@ flowchart LR
 |---|---|---|---|
 | 0 Standalone IMP | — | Clear product, smaller attack surface, PostgreSQL base | L |
 | 1 Link and observe (done) | n8n | Design linked to implementation, real run evidence | S–M |
-| 2 Version and snapshot | Git | Released, reviewable design history | M |
+| 2 Version and snapshot (done) | Git | Released, reviewable design history | M |
 | 3 Drift check | n8n + Git | Docs and implementation stay honest | M |
 | 4 Generate and deploy | n8n + Git | Faster delivery with review gates | L |
 
@@ -473,7 +474,25 @@ flowchart LR
 - With the execution adapter: export linked workflows to the same repository.
 - Optional bundled `imp-forgejo` container on the shared PostgreSQL.
 
-**Exit criteria:** each approved project has a tagged release in Git; with Git disabled, design export still works as a file download.
+**Status: done, 2026-11-22.**
+
+**What shipped:**
+
+- **Switch.** Platform setting `gitTargetEnabled` (Admin › Settings, `PATCH /api/v1/settings`), off by default. While off, `GET /projects/:id/releases` returns `enabled: false`, creating or retrying a release answers `409 git_target_disabled`, and design export stays a file download.
+- **Git targets** (Admin › **Git targets**, platform admin): host kind (`forgejo`, `github`, `gitlab`, `generic`), HTTPS remote URL (no credentials; plain http only for loopback, e.g. the bundled Forgejo), branch, user name, the *name* of the token secret (`IMP_SECRET_…`), client (or the default target), commit author, and whether approval and lock release automatically. One active target per client plus one default. **Test connection** runs `git ls-remote`. Create, update, archive and restore are audited.
+- **Releases** (`design_release`, `design_release_file`): version N+1 per project, tag `<PROJECT>-vN`, made on approval, on lock (both in the background, as the user who approved or locked) or by the integration manager with an optional note. The files are built once and stored, so a failed push is retried with the same content (by the integration manager, and in the background every `IMP_GIT_RETRY_MINUTES`). Creating a release is audited; the push outcome is technical state.
+- **Content** under `projects/<PROJECT>/`: `design/design.yaml` and `design/design.json` (the export model, `formatVersion` 1), `docs/design.md` (the PDF's document model as Markdown), `release.json`, and with the execution adapter on `workflows/<FLOW>.<ENV>.json` with the workflow's version ID pinned in `release.json`. Workflows keep only their definition; sensitive-looking parameter values and URL query parameters, webhook IDs and webhook paths are redacted, keys are sorted.
+- **Git mechanics.** The git CLI in the app image commits and pushes over HTTPS; the token is passed via `GIT_ASKPASS`, never in a URL, file or log. The commit is built in git's index only (no checkout), so nothing from the remote is written to or followed on disk. The project's directory is replaced as a whole; tags are annotated and never moved, and a retry recognises its own tag by an `IMP-Release:` marker. An older release pushed after a newer one (a retried failure) is tagged on a side commit and does not move the branch, which always shows the newest design. Releases of one project are numbered in the order they are built.
+- **UI.** Project › **Releases** tab (status, trigger, local time, commit and tag links, **Release now**, **Retry push**); Admin › **Git targets**; the switch on Admin › **Settings**.
+- **Bundled Forgejo.** Optional `imp-forgejo` container (`codeberg.org/forgejo/forgejo:15.0.12-rootless`, Forgejo 15 LTS) in `imp-pod`, installed with `./scripts/install.sh --with-forgejo`, removed with `--without-forgejo`; own `forgejo` database and role on `imp-postgres`; web and Git on `127.0.0.1:28605` only. See [`operations.md`](./operations.md#git-host-forgejo-optional).
+
+**Decisions taken:**
+
+- **Format: YAML and JSON, plus Markdown docs** (answers open question 2). Both carry the stable-ID export model with `formatVersion`; keys and lists are in a fixed order so diffs between releases stay small.
+- **Integration manager releases** (answers open question 3). Automatic releases run as whoever approves or locks; Git targets are platform-admin only. Deployments are Phase 4.
+- **One repository per client** (answers open question 4), with a default target for clients without one.
+
+**Exit criteria (met):** each approved project has a tagged release in Git; with Git disabled, design export still works as a file download.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -543,7 +562,7 @@ IMP talking to a customer's own n8n over its API carries little risk. **Shipping
 ## Operations
 
 - **Production:** IMP connects to customer-owned n8n and Git hosts. The bundled containers are a convenience, not a requirement.
-- **Dev and self-hosted:** optional `imp-n8n` and `imp-forgejo` Quadlet units in `imp-pod`, enabled with flags on `scripts/install.sh` (e.g. `--with-n8n`, `--with-forgejo`). `uninstall.sh` removes them and their databases' data only with `--purge`. `imp-n8n` and `--with-n8n` / `--without-n8n` exist since Phase 1 (see [`operations.md`](./operations.md)); `imp-forgejo` does not exist yet.
+- **Dev and self-hosted:** optional `imp-n8n` and `imp-forgejo` Quadlet units in `imp-pod`, enabled with flags on `scripts/install.sh` (e.g. `--with-n8n`, `--with-forgejo`). `uninstall.sh` removes them and their databases' data only with `--purge`. `imp-n8n` and `--with-n8n` / `--without-n8n` exist since Phase 1, `imp-forgejo` and `--with-forgejo` / `--without-forgejo` since Phase 2 (see [`operations.md`](./operations.md)).
 - **Pinning:** pin the PostgreSQL major, an n8n version and a Forgejo LTS release. n8n node `typeVersion`s change between releases, which affects drift checks and generated workflows.
 - **n8n encryption key:** `N8N_ENCRYPTION_KEY` must be a stable value in the n8n env file (`.env.n8n`, separate from the app's `.env`); losing it makes stored n8n credentials unreadable.
 - **Forgejo Actions** needs a separate runner (`forgejo-runner`) able to run jobs in containers; it is only needed for Phase 3 CI and Phase 4 deploys.
@@ -554,9 +573,9 @@ IMP talking to a customer's own n8n over its API carries little risk. **Shipping
 ## Open questions
 
 1. ~~Environments in n8n: one instance per environment, or one instance with Enterprise environments?~~ **Answered in Phase 1: one instance per environment.**
-2. Design release format: YAML or JSON, and how stable must it be for diffs?
-3. Who may create releases and trigger deployments: integration manager only, or also designers?
-4. Git repository granularity: one per client (proposed) or one per project?
+2. ~~Design release format: YAML or JSON, and how stable must it be for diffs?~~ **Answered in Phase 2: both, plus Markdown docs; stable key order and `formatVersion`.**
+3. ~~Who may create releases and trigger deployments: integration manager only, or also designers?~~ **Answered in Phase 2: the integration manager (automatic releases run as whoever approves or locks).** Deployments are decided in Phase 4.
+4. ~~Git repository granularity: one per client (proposed) or one per project?~~ **Answered in Phase 2: one per client.**
 5. ~~Data migration: is an export/import from existing MariaDB installs needed, or can installs start fresh?~~ **Answered: start fresh.** There is no MariaDB to PostgreSQL data copy. Existing installs run `uninstall.sh --purge` and re-seed.
 6. ~~Which n8n edition is the baseline: Community or Enterprise?~~ **Answered in Phase 1: Community.**
 

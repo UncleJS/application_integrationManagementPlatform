@@ -2,6 +2,7 @@ planning
 .env
 .env.postgres
 .env.n8n
+.env.forgejo
 node_modules
 dist
 build

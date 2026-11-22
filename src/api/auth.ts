@@ -105,7 +105,9 @@ export async function projectIdFor(table: ScopedTable, id: number): Promise<numb
 
 // projectIdFor + requireProjectRole. A row in a project the actor can't see
 // is reported as "<table> not found" (404), never 403. Write needs editor or
-// higher.
+// higher. A central person (global / client contact) has no owning project,
+// so lookupScope returns null and this is 404 too: by-id access to central
+// people goes through a project route (personOnProject) or the directory.
 export async function authorizeRow(
   actor: Actor,
   table: ScopedTable,

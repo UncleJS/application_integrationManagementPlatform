@@ -7,7 +7,8 @@ import { Elysia, t } from "elysia";
 import type { RowDataPacket } from "mysql2/promise";
 import { rawPool } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
-import { authPlugin, authorizeRow } from "../auth.ts";
+import { personOnProject } from "../../repo/scope.ts";
+import { authPlugin, requireProjectRead } from "../auth.ts";
 
 // One linked record. `tab` is the path under /projects/:id that opens it
 // (same convention as the relationship map); null when nothing can open it.
@@ -147,9 +148,10 @@ export async function loadPersonLinks(projectId: number, personId: number): Prom
 export const personLinkRoutes = new Elysia({ name: "person-links" })
   .use(authPlugin())
   .get("/projects/:projectId/people/:id/links", async ({ params, actor }) => {
-    // 404 for a person the actor can't see or one from another project.
-    const owner = await authorizeRow(actor, "person", params.id, "read");
-    if (owner !== params.projectId) throw new NotFoundError(`person #${params.id} not found`);
+    // 404 for a project the actor can't see, and for a person that is neither
+    // owned by the project nor a (current or former) central member of it.
+    await requireProjectRead(actor, params.projectId);
+    if (!(await personOnProject(rawPool, params.projectId, params.id))) throw new NotFoundError(`person #${params.id} not found`);
     return loadPersonLinks(params.projectId, params.id);
   }, {
     params: t.Object({ projectId: t.Numeric(), id: t.Numeric() }),

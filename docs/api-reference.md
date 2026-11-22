@@ -170,7 +170,7 @@ Every list endpoint accepts `?limit=<n>&offset=<n>`.
   - **`null`** clears a nullable field;
   - a field that's required on create (a `NOT NULL` column) only accepts a value.
 - On a flow, `null` for `direction`, `operationTypes` or `deletePropagation` resets the column to its default.
-- Foreign keys in a body (for example `systemId`, `personId`, `triggerEndpointId`) must point at an **active row in the same project**; otherwise you get `422`.
+- Foreign keys in a body (for example `systemId`, `personId`, `triggerEndpointId`) must point at an **active row in the same project**; otherwise you get `422`. For a `personId` that means one of the project's people: an own project person, or a central (client or global) person with an active membership on the project. An archived person or membership also gives `422`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -333,7 +333,11 @@ The relationship map is read-only and open to any project member (viewer or edit
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| — | `/projects/:projectId/people` | Generic CRUD | People (contacts) in the project. These aren't login users |
+| — | `/projects/:projectId/people` | Generic CRUD | People (contacts) in the project. These aren't login users. The list returns the project's own people plus its active central members; each row carries `scope_type` (`project`, `client`, `global`), `client_id` and `membership_id` (NULL for own people). `PATCH`, archive or restore of a central row through this route returns `409` `central_person`: edit it in its directory |
+| `GET` | `/projects/:projectId/people/directory?q=&limit=10` | Editor | Type-ahead for **Add from directory**: candidates not yet on the project, either `{kind: "person", personId, scope_type, full_name, email, org}` (global people and the client's people) or `{kind: "user", userId, display_name, email, personId}` (platform users; `personId` is the user's global person, or `null`) |
+| `POST` | `/projects/:projectId/people/members` | Editor | Body `{personId}` or `{userId}`. Adds a central person to the project and returns `201 {membershipId, personId}`. With `userId`, the user's global person is found or created. `409` `already_member`; `422` if the person isn't eligible (a project person, or a client person of another client); `409` while the project is locked or archived |
+| `POST` | `/projects/:projectId/people/members/:membershipId/archive` | Editor | Remove a central person from the project. Existing role, RACI, system and connection links stay as history |
+| `POST` | `/projects/:projectId/people/:id/promote` | Editor, plus `client_admin` (scope `client`) or global `admin` (scope `global`) | Body `{scope: "client" \| "global"}`. Turns an own project person into a central person and adds it to the project as a member, keeping its links. `409` `duplicate_user_person` if the linked user already has a global person |
 | — | `/projects/:projectId/project-people` | Generic CRUD | A person's roles on the project, `{personId, role, notes?}`, one row per role. `role` must be a code in the project's People roles list (see below), or the `POST`/`PATCH` returns `422` `unknown_person_role`. Rows whose role was archived later, or legacy values, still read back |
 | `GET` | `/clients/:clientId/person-role-options` | Client read | The client's own People roles options, active and archived |
 | `POST` | `/clients/:clientId/person-role-options` | Global `admin` or `client_admin` | Body `{code, label, sortOrder?}`. Adds a People roles option for every project of the client |
@@ -350,6 +354,20 @@ The relationship map is read-only and open to any project member (viewer or edit
 
 A second active Accountable on the same work item returns `409`.
 
+**People directories.** Central people live in a global directory and in one directory per client. Both have the same routes; the client versions sit under `/clients/:clientId/people`.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/people[?q&includeArchived=true]` | Any signed-in user | Global people |
+| `POST` | `/people` | Global `admin` | Body as for a project person (`{fullName, email?, phone?, channel?, org?, department?, notes?}`). Creates a global person |
+| `GET` / `PATCH` | `/people/:id` | Read: any signed-in user; write: global `admin` | One global person |
+| `POST` | `/people/:id/archive`, `/restore` | Global `admin` | Lifecycle |
+| `GET` | `/people/:id/projects` | Any signed-in user | The projects the person is a member of ("Used on projects") |
+| `GET` | `/clients/:clientId/people[?q&includeArchived=true]`, `/clients/:clientId/people/:id`, `/clients/:clientId/people/:id/projects` | Client read | The client's people |
+| `POST` / `PATCH` | `/clients/:clientId/people`, `/clients/:clientId/people/:id`, `…/:id/archive`, `…/:id/restore` | Global `admin` or `client_admin` | Write the client's people. An archived client is rejected |
+
+A change to a central person shows on every project it is on. Directory edits are audited with `project_id` NULL; adding, removing and promoting on a project are audited on that project.
+
 **People roles.** The list a `project_person.role` must come from is the built-in defaults (`sponsor`, `delivery_manager`, `project_manager`, `business_analyst`, `solution_architect`, `lead_engineer`, `integration_developer`, `system_sme`, `firewall_engineer`, `security_approver`, `tester`, `product_owner`), plus the client's active options, plus the project's own active options. Options can only be added: built-ins and inherited options can't be hidden. Option errors:
 
 - `422` if `code` isn't snake_case (`^[a-z][a-z0-9_]{0,63}$`) or `label` is empty.
@@ -365,7 +383,7 @@ A second active Accountable on the same work item returns `409`.
 | `GET` / `POST` | `/projects/:projectId/systems` | Read / Editor | List or create a system. Create issues `SYS-A`, `SYS-B`, … |
 | `GET` / `PATCH` | `/systems/:systemId` | Read / Editor | Get or update |
 | `POST` | `/systems/:systemId/archive`, `/restore` | Editor | Lifecycle |
-| `GET` / `POST` | `/systems/:systemId/people` | Read / Editor | Per-system responsibilities (business owner, SME, …) |
+| `GET` / `POST` | `/systems/:systemId/people` | Read / Editor | Per-system responsibilities (business owner, SME, …). `personId` must be one of the project's people (own or member) |
 
 Network address fields in the create / update body (both optional; an empty string or `null` skips the check):
 
@@ -399,7 +417,7 @@ On a webhook endpoint, `webhookSecretEnvVar` holds the **name** of the env var w
 | `GET` / `PATCH` | `/connections/:id` | Read / Editor | Get or update |
 | `POST` | `/connections/:id/archive`, `/restore` | Editor | Lifecycle |
 | `GET` / `POST` | `/connections/:id/overlays` | Read / Editor | Per-environment host, IP, CIDR and port overrides. `POST` upserts |
-| `GET` / `POST` | `/connections/:id/people` | Read / Editor | Attach people with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`) |
+| `GET` / `POST` | `/connections/:id/people` | Read / Editor | Attach people with a `responsibility` and a `side` (`source`/`destination`/`network`/`both`). `personId` must be one of the project's people (own or member) |
 
 Network fields in the connection create / update body and in the overlay `POST` body (all optional; an empty string or `null` skips the check):
 

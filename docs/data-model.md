@@ -37,6 +37,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [`environment`](#environment)
 - [People and RACI](#people-and-raci)
   - [`person`](#person)
+  - [`project_person_member`](#project_person_member)
   - [`project_person`](#project_person)
   - [`person_role_option`](#person_role_option)
   - [`raci_assignment`](#raci_assignment)
@@ -98,6 +99,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 | `0006_project_lock.sql` | `project.lock_level` / `locked_UTC` / `locked_by_user_id` / `lock_reason` (manual project lock, with check constraint `chk_project_lock`), audit actions `lock` and `unlock` |
 | `0007_network_addresses.sql` | `system.hostname` / `ip_address`, `connection.source_ip` / `dest_ip`, and the same `source_ip` / `dest_ip` on `connection_env_overlay` |
 | `0008_person_role_options.sql` | `person_role_option` (client and project "People roles" options that extend the built-in `project_person.role` list) |
+| `0009_central_people.sql` | central people: `person.scope_type` ('global', 'client', 'project') and `person.client_id`, `person.project_id` now NULL (check constraint `chk_person_scope`), one global person per user (`global_user_active`), and `project_person_member` (a central person added to a project) |
 
 `scripts/migrate.ts` applies the files in name order and records each one in `schema_migrations` (`name`, `applied_at_UTC`). It runs inside the `imp-dev` container:
 
@@ -356,7 +358,10 @@ erDiagram
   client ||--o{ role_assignment : "scope client"
   project ||--o{ role_assignment : "scope project"
   app_user |o--o{ person : "linked contact"
-  project ||--o{ person : has
+  project |o--o{ person : "own (project scope)"
+  client |o--o{ person : "client scope"
+  project ||--o{ project_person_member : "adds central"
+  person ||--o{ project_person_member : "member of"
   client {
     bigint id PK
     varchar code
@@ -383,8 +388,15 @@ erDiagram
   }
   person {
     bigint id PK
+    enum scope_type
+    bigint client_id FK
     bigint project_id FK
     bigint user_id FK
+  }
+  project_person_member {
+    bigint id PK
+    bigint project_id FK
+    bigint person_id FK
   }
 ```
 
@@ -486,17 +498,53 @@ DEV, TEST, STG and PROD per project, created together with the project.
 
 ### `person`
 
-Project-scoped people. PII is redacted in place via `redacted_at_UTC`; the row stays so RACI assignments and audit history keep working.
+People (contacts). Since `0009` a person has a scope:
+
+- **project** (the default, and every row from before `0009`): belongs to one project, `project_id` set.
+- **client**: in the client's directory, `client_id` set. It can be added to any project of that client.
+- **global**: in the platform-wide directory, neither id set. It can be added to any project.
+
+Client and global people are *central*: they are kept once and added to projects through [`project_person_member`](#project_person_member), so the same human is not re-created on each project. PII is redacted in place via `redacted_at_UTC`; the row stays so RACI assignments and audit history keep working. Redacting a central person affects every project it is on.
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | BIGINT UNSIGNED PK | |
-| `project_id` | FK → project | |
-| `user_id` | FK → app_user NULL | since `0005`; links the contact to a platform user (set when the user is appointed integration manager). **Unique among active**: `(project_id, user_id_active)` |
+| `scope_type` | ENUM('global','client','project') | since `0009`; default `project` |
+| `client_id` | FK → client NULL | since `0009`; set only when `scope_type = 'client'` |
+| `project_id` | FK → project NULL | set only when `scope_type = 'project'` (NOT NULL before `0009`) |
+| `user_id` | FK → app_user NULL | since `0005`; links the contact to a platform user (set when the user is appointed integration manager). **Unique among active**: `(project_id, user_id_active)` for project people; one active global person per user (generated `global_user_active`, unique) |
 | `full_name` | VARCHAR(255) | |
 | `email`, `phone`, `channel`, `org`, `department` | various | optional |
 | `notes` | TEXT | area of knowledge or ownership |
 | `redacted_at_UTC` | DATETIME(6) | PII marker |
+
+The check constraint ties the ids to the scope: `project` needs `project_id` only, `client` needs `client_id` only, `global` needs neither.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `project_person_member`
+
+Since `0009`. A central (client or global) person added to a project. Only a global person, or a client person of the project's own client, can be added. This is separate from [`project_member`](#project_member), which is about user access, not contacts.
+
+```mermaid
+erDiagram
+  client |o--o{ person : "client scope"
+  project |o--o{ person : "own (project scope)"
+  project ||--o{ project_person_member : "adds central"
+  person ||--o{ project_person_member : "member of"
+```
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | the `membershipId` in the API |
+| `project_id` | FK → project | |
+| `person_id` | FK → person | a `client` or `global` person |
+| `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | DATETIME(6) | archiving removes the person from the project |
+| `person_active` | generated | `person_id` while active, NULL once archived |
+
+**Unique among active**: `(project_id, person_active)`, so a person is on a project once.
+
+The people of a project are its own project people plus the central people with an active membership. The link tables (`project_person`, `raci_assignment`, `system_person`, `connection_person`) are unchanged and keep their own `project_id`: the API accepts a `person_id` there only when it is one of the project's people (else 422, also for an archived person or membership). Archiving a membership leaves existing links in place as history.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -579,7 +627,7 @@ A second active `A` row raises a duplicate-key error, which `withAudit.ts` turns
 | `work_item_type` | VARCHAR(64) | `project`, `system`, `connection`, `flow`, `mapping`, `requirement`, … |
 | `work_item_id` | BIGINT UNSIGNED | id in the matching table (not a foreign key) |
 | `role` | ENUM('R','A','C','I') | |
-| `person_id` | FK → person | |
+| `person_id` | FK → person | an own project person or a central person with an active membership on the project |
 | `notes` | TEXT | |
 
 Index `idx_raci_work_item (work_item_type, work_item_id)`.
@@ -1042,7 +1090,7 @@ Every mutation writes one row in the same transaction as the change, via `src/re
 |---|---|
 | `actor_user_id` | NULL when the actor is a system label |
 | `actor_label` | VARCHAR(255) NOT NULL (VARCHAR(128) before `0002`): the user's email, `system:worker`, `system:webhook`, … |
-| `project_id` | `0002`; the project the change belongs to (backfilled), used for the per-project audit view |
+| `project_id` | `0002`; the project the change belongs to (backfilled), used for the per-project audit view. NULL for edits in the client and global people directories; adding, removing and promoting people on a project are audited on that project |
 | `entity_type`, `entity_id` | what changed |
 | `action` | `create`/`update`/`archive`/`restore`/`redact`/`run`/`reprocess`/`login`/`logout`/`password_reset` (since `0005`; snapshots of `app_user` never include `password_hash`)/`lock`/`unlock` (since `0006`; project lock and unlock) |
 | `before_json`, `after_json` | row state before and after |
@@ -1080,6 +1128,8 @@ Indexes `idx_outbox_pending (published_at_UTC, created_at_UTC)` and `idx_outbox_
 | One per project | `error_handling_policy` (`active_flag`) |
 | One per (project, user) | `project_member` (`user_active`) |
 | One code per client or project | `person_role_option` (`scope_type`, `scope_ref`, `code_active`) |
+| One global person per user | `person` (`global_user_active`) |
+| One membership per (project, person) | `project_person_member` (`person_active`) |
 | One per (project, entity) | `system_of_record` (`entity_active`) |
 | One Accountable per work item | `raci_assignment` (`is_accountable_active`) |
 | Idempotency | `record_sync_log.idempotency_key` (globally unique); `dead_letter (flow_id, key_active)` |

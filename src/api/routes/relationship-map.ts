@@ -31,6 +31,7 @@ const short = (s: unknown, n = 60) => {
 
 export async function buildRelationshipMap(projectId: number): Promise<{ nodes: MapNode[]; edges: MapEdge[] }> {
   const q = async (sql: string) => (await rawPool.query<RowDataPacket[]>(sql, [projectId]))[0];
+  const q2 = async (sql: string) => (await rawPool.query<RowDataPacket[]>(sql, [projectId, projectId]))[0];
   const nodes: MapNode[] = [];
   const edges: MapEdge[] = [];
   const add = (type: MapNodeType, r: RowDataPacket, stableId: string | null, label: string, tab: string) =>
@@ -49,7 +50,11 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
     q("SELECT id, secret_type, store_location, connection_id, endpoint_id FROM credential_location WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
     q("SELECT id, stable_id, dest_host, ports FROM firewall_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
     q("SELECT id, component, host FROM path_intermediary WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
-    q("SELECT id, full_name FROM person WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY full_name"),
+    // Own people and central people with an active membership.
+    q2(`SELECT id, full_name FROM person WHERE archived_at_UTC IS NULL AND (
+          (scope_type = 'project' AND project_id = ?) OR id IN
+          (SELECT person_id FROM project_person_member WHERE project_id = ? AND archived_at_UTC IS NULL))
+        ORDER BY full_name`),
     q("SELECT id, stable_id, statement FROM functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
     q("SELECT id, stable_id, category FROM non_functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),
     q("SELECT id, stable_id, rule FROM business_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id"),

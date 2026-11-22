@@ -55,6 +55,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [18. Platform admin: users and groups](#18-platform-admin-users-and-groups)
   - [18.1 Users](#181-users)
   - [18.2 Groups](#182-groups)
+  - [18.3 People directory](#183-people-directory)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
 
@@ -160,9 +161,24 @@ Add people on the **People** tab whenever you know them (it sits near the end of
 
 ### 4.1 People
 
-The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are project data; they do not sign in (for sign-in access, see [4.12 Project roles and People roles](#412-project-roles-and-people-roles)). The integration manager's contact is linked to their login user (see [section 17](#17-the-integration-manager)).
+The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are contacts; they do not sign in (for sign-in access, see [4.12 Project roles and People roles](#412-project-roles-and-people-roles)). The integration manager's contact is linked to their login user (see [section 17](#17-the-integration-manager)).
 
-Columns: #, Name, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
+Columns: #, Name, Scope, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
+
+**Project, client and global people.** The **Scope** pill shows where a person is kept:
+
+- **Project**: belongs to this project only. **New** on the People tab always creates a project person.
+- **Client**: kept in the client's directory (the client page's **People** tab, see [section 16](#16-clients)) and usable on every project of that client.
+- **Global**: kept in the platform-wide directory (**Admin**, **People**, see [18.3](#183-people-directory)) and usable on every project.
+
+Client and global people are *central*: one record, added to as many projects as needed, so you do not re-type the same person on each project.
+
+- **Add from directory**: start typing a name or email and pick a match. The list offers global contacts, the client's contacts and platform users who are not on the project yet. Picking a user adds that user's global contact, created from their name and email if they have none. Needs editor access on an unlocked project.
+- A central row is **read-only** on the project. It has a link to its directory record (edit it there; changes show on every project) and **Remove from project**. Removing takes the person off the project's list and pickers, but their existing roles, RACI assignments and system and connection links stay as history.
+- **Make central** on an own project person moves it into the client directory (needs client admin) or the global directory (needs platform admin) and keeps it on this project with all its links. It is refused when the linked user already has a global contact.
+- Redacting a central person's personal data affects every project it is on.
+
+Roles, RACI and system links can use any person on the list, own or central.
 
 In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing SME, Eve Net Eng and Frank Sec. Each person can have a **Phone** (contact number), which is shown next to them wherever they are linked to a system. To put a person on a system, use **Manage people** on the Systems tab (see [4.2 Systems](#42-systems)). Per-connection responsibilities are still attached through the API only (`/connections/:id/people`).
 
@@ -610,10 +626,10 @@ IMP has roles at three levels. Your **global role** is set by a platform admin. 
 
 | Level | Role | What it allows |
 |---|---|---|
-| Platform (global) | admin | Everything: users, groups, clients, all projects and all role grants |
+| Platform (global) | admin | Everything: users, groups, clients, the global people directory, all projects and all role grants |
 | | editor | May create projects (in clients where you are client admin or editor) and may run, preflight and reprocess in PROD |
 | | viewer | No extra platform rights |
-| Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it. Acts as integration manager on every project in the client |
+| Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it; manage the client's people directory. Acts as integration manager on every project in the client |
 | | editor | Editor on every project in the client |
 | | viewer | Viewer on every project in the client |
 | Project | integration manager | Editor rights, plus managing the project's **Project roles** list (on Overview) and locking or unlocking the project. Exactly one per project, always a user |
@@ -645,12 +661,13 @@ A **client** (shown as "Client / System") groups projects, for example all the i
 
 The **Clients** page (in the header) lists the clients you hold a role on; admins see all of them. Columns are Code, Name, Projects (the number of projects) and My role. Click a row to open the client. Admins also see **New client**, which opens the **New client** page (`/clients/new`: Code, Name and Description; the code is a short unique tag such as `ACME`) and **Archive** / **Restore**. A client with active projects cannot be archived (409); move or archive its projects first.
 
-The client page has four in-page tabs:
+The client page has five in-page tabs:
 
 - **Details**: the description and its created and updated times. Admins and client admins can **Edit** them (the **Edit** button opens the Details tab);
 - **Projects** (with the number of projects): the client's active projects with their integration manager and your role. **New project in this client** opens the new-project form with the client already set (you need the global role admin or editor, and client admin or editor on this client);
 - **Client roles** (they apply to every project in this client): the same grant list as the project's **Project roles** tab on Overview, with the roles client admin, editor and viewer. Admins and client admins can grant, change, remove and restore them;
-- **People roles**: extra roles for people on every project of this client, added on top of the built-in roles (see [4.1 People](#41-people)). Admins and client admins can add a role (a lowercase snake_case **Code** that cannot change later, a **Label** and an optional sort order), edit its label and order, and **Archive** or **Restore** it. A code that is already a built-in role is refused. Archiving a role removes it from the picker on every project of the client, but people who already have it keep it. Others see the tab read-only.
+- **People roles**: extra roles for people on every project of this client, added on top of the built-in roles (see [4.1 People](#41-people)). Admins and client admins can add a role (a lowercase snake_case **Code** that cannot change later, a **Label** and an optional sort order), edit its label and order, and **Archive** or **Restore** it. A code that is already a built-in role is refused. Archiving a role removes it from the picker on every project of the client, but people who already have it keep it. Others see the tab read-only;
+- **People**: the client's people directory, contacts that can be added to any project of this client (see [4.1 People](#41-people)). Admins and client admins can add, edit, **Archive** and **Restore** them; anyone who can see the client can read the list. A person's record shows **Used on projects**. An archived client's directory cannot be changed.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -662,7 +679,7 @@ The **Integration manager** tab on the project Overview shows the IM's name and 
 
 1. ends the previous IM's grant;
 2. makes the chosen user the IM;
-3. links the user to a person in the project's **People** tab: an existing person with the same email, or a new one created from the user's name and email.
+3. links the user to a person on the project's **People** tab: an own project person already linked to the user (or with the same email) if there is one; otherwise the user's **global** contact (created from the user's name and email if needed) is added to the project. The same IM on several projects therefore shares one contact instead of a copy per project.
 
 A group cannot be the integration manager, and a project cannot have two.
 
@@ -705,7 +722,7 @@ stateDiagram-v2
 
 ## 18. Platform admin: users and groups
 
-Platform admins see **Admin** in the header. It has two tabs, **Users** and **Groups**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
+Platform admins see **Admin** in the header. It has three tabs, **Users**, **Groups** and **People**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -733,6 +750,18 @@ The **Groups** tab lists the user groups: Name, Description and Created.
 - Clicking a row or **Edit** opens the group's page to change the name and description; **Close** returns to the list. **Archive** / **Restore** (tick **Show archived** to see archived groups).
 
 To give a group a role, grant it on a client page or on the **Project roles** tab of a project's Overview, choosing **Group** under **Grant to**. To see what a group's members can reach, open **Access** for one of them on the Users tab.
+
+[↑ Back to TOC](#table-of-contents)
+
+### 18.3 People directory
+
+The **People** tab is the global people directory: contacts that can be added to any project (see [4.1 People](#41-people)). These are contacts, not login users. The fields are the same as on a project's People tab.
+
+- **New person** adds a global contact; clicking a row opens it to **Edit**. **Archive** / **Restore** (tick **Show archived** to see archived people).
+- A person's record shows **Used on projects**: every project it is on, with a link.
+- A change here shows on every project the person is on.
+
+Only platform admins can change the global directory. Every signed-in user can read it, and editors find its people through **Add from directory** on a project's People tab. Client contacts are kept on the client page instead ([section 16](#16-clients)).
 
 [↑ Back to TOC](#table-of-contents)
 

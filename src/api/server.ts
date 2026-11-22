@@ -16,6 +16,8 @@ import { groupRoutes } from "./routes/groups.ts";
 import { clientRoutes } from "./routes/clients.ts";
 import { roleRoutes } from "./routes/roles.ts";
 import { entityRoutes } from "./routes/entities.ts";
+import { projectPeopleRoutes } from "./routes/project-people.ts";
+import { peopleDirectoryRoutes } from "./routes/people-directory.ts";
 import { systemRoutes } from "./routes/systems.ts";
 import { endpointRoutes } from "./routes/endpoints.ts";
 import { connectionRoutes } from "./routes/connections.ts";
@@ -158,6 +160,9 @@ export const app = baseApp
       .use(groupRoutes)
       .use(clientRoutes)
       .use(roleRoutes)
+      // Static /people/directory and /people/members before /people/:id.
+      .use(peopleDirectoryRoutes)
+      .use(projectPeopleRoutes)
       .use(entityRoutes)
       .use(systemRoutes)
       .use(endpointRoutes)

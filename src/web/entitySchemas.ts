@@ -11,6 +11,9 @@ import { SystemSorList } from "./components/SystemSorList.tsx";
 import { SystemPeoplePanel } from "./components/SystemPeoplePanel.tsx";
 import { RaciPanel } from "./components/RaciPanel.tsx";
 import { PersonLinksRowPanel } from "./components/PersonLinksRowPanel.tsx";
+import { scopeColumn } from "./components/PeopleDirectory.tsx";
+import { AddFromDirectory, CentralRowActions, PersonDetailExtras } from "./components/ProjectPeopleExtras.tsx";
+import { isCentral, personFields } from "./personFields.ts";
 import {
   SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD,
   CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
@@ -47,7 +50,18 @@ export interface EntityScreenSchema {
   columns: ColumnDef[];
   fields: FieldDef[];
   rowExtras?: (row: any, ctx: { projectId?: string }) => React.ReactNode;
+  /** Extra buttons in the list header, shown to project writers next to New. */
+  headerActions?: (ctx: { projectId: string; reload: () => void }) => React.ReactNode;
+  /** Replaces the default Edit / Archive row actions for this row when it returns something. */
+  rowActions?: (row: any, ctx: RowActionCtx) => React.ReactNode | undefined;
+  /** Rows that are not edited here (e.g. shared people): the record page shows no form. */
+  readOnlyRow?: (row: any) => boolean;
+  /** Extra content on the record page, after the form (or instead of it for read-only rows). */
+  detailExtras?: (row: any, ctx: DetailCtx) => React.ReactNode;
 }
+
+export interface RowActionCtx { projectId: string; open: () => void; reload: () => void; setErr: (msg: string | null) => void }
+export interface DetailCtx { projectId: string; canWrite: boolean; back: () => void; reload: () => void }
 
 const projScopedItem = (path: string) =>
   (p: string, id: number) => `/api/v1/${path}/${id}`;
@@ -78,29 +92,30 @@ const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
 export const entityScreens: EntityScreenSchema[] = [
   {
     path: "people", label: "People",
-    description: "Contacts and owners involved in this project.",
+    description: "Contacts and owners involved in this project: its own, and shared client / global contacts.",
     listUrl: (p) => `/api/v1/projects/${p}/people`,
     createUrl: (p) => `/api/v1/projects/${p}/people`,
     columns: [
       { key: "id", label: "#", className: "tabnum" },
       { key: "full_name", label: "Name" },
+      scopeColumn,
       { key: "email", label: "Email" },
       { key: "org", label: "Org" },
       { key: "notes", label: "Notes" },
       createdCol,
     ],
-    fields: [
-      { key: "fullName", label: "Full name", kind: "text", required: true },
-      { key: "email", label: "Email", kind: "text" },
-      { key: "phone", label: "Phone", kind: "text" },
-      { key: "channel", label: "Channel (slack/teams/…)", kind: "text" },
-      { key: "org", label: "Organisation", kind: "text" },
-      { key: "department", label: "Department", kind: "text" },
-      { key: "notes", label: "Notes / area of ownership", kind: "textarea" },
-    ],
+    fields: personFields,
     // Everything the person is linked to: project roles, systems, connections, RACI.
     rowExtras: (row, { projectId }) =>
       projectId ? React.createElement(PersonLinksRowPanel, { person: row, projectId }) : null,
+    // Shared (client / global) contacts are picked from the directory and
+    // edited there; on the project they can only be removed.
+    headerActions: ({ projectId, reload }) => React.createElement(AddFromDirectory, { projectId, onAdded: reload }),
+    rowActions: (row, { projectId, open, reload, setErr }) => isCentral(row)
+      ? React.createElement(CentralRowActions, { row, projectId, onOpen: open, onDone: reload, onError: setErr })
+      : undefined,
+    readOnlyRow: isCentral,
+    detailExtras: (row, ctx) => React.createElement(PersonDetailExtras, { row, ...ctx }),
   },
   {
     path: "systems", label: "Systems",

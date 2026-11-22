@@ -101,6 +101,41 @@ function jsonOrNull(v: unknown): string | null {
   });
 }
 
+async function insertAuditEntry(conn: Pick<Connection, "query">, e: {
+  actor: Actor; entityType: string; entityId: number | null; action: Action; projectId: number | null;
+  requestId?: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null;
+}): Promise<void> {
+  await conn.query(
+    `INSERT INTO audit_entry (actor_user_id, actor_label, project_id, entity_type, entity_id, action, before_json, after_json, request_id, occurred_at_UTC)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))`,
+    [
+      e.actor.kind === "user" ? e.actor.userId : null,
+      actorLabel(e.actor).slice(0, 255),
+      e.projectId,
+      e.entityType,
+      e.entityId,
+      e.action,
+      jsonOrNull(e.before),
+      jsonOrNull(e.after),
+      truncRequestId(e.requestId),
+    ],
+  );
+}
+
+// A second audited change inside a withAudit transaction (e.g. a row created
+// as a side effect). `before` is what the caller read before changing the row
+// (null for a create); the after-snapshot is loaded here.
+export async function auditSideEffect(conn: PoolConnection, e: {
+  actor: Actor; entityType: string; table: string; entityId: number; action: Action;
+  projectId: number | null; requestId?: string | null; before?: Record<string, unknown> | null;
+}): Promise<void> {
+  const after = await loadRow(conn, e.table, e.entityId);
+  await insertAuditEntry(conn, {
+    actor: e.actor, entityType: e.entityType, entityId: e.entityId, action: e.action,
+    projectId: e.projectId, requestId: e.requestId, before: e.before ?? null, after,
+  });
+}
+
 export async function withAudit<T>(w: AuditedWrite<T>): Promise<T> {
   const conn = await rawPool.getConnection();
   try {
@@ -130,21 +165,10 @@ export async function withAudit<T>(w: AuditedWrite<T>): Promise<T> {
     }
     const after = w.table ? await loadRow(conn, w.table, entityId) : null;
 
-    await conn.query(
-      `INSERT INTO audit_entry (actor_user_id, actor_label, project_id, entity_type, entity_id, action, before_json, after_json, request_id, occurred_at_UTC)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))`,
-      [
-        w.actor.kind === "user" ? w.actor.userId : null,
-        actorLabel(w.actor).slice(0, 255),
-        deriveProjectId(w, entityId, before, after),
-        w.entityType,
-        entityId,
-        w.action,
-        jsonOrNull(before),
-        jsonOrNull(after),
-        truncRequestId(w.requestId),
-      ],
-    );
+    await insertAuditEntry(conn, {
+      actor: w.actor, entityType: w.entityType, entityId, action: w.action,
+      projectId: deriveProjectId(w, entityId, before, after), requestId: w.requestId, before, after,
+    });
 
     if (w.outbox) {
       await conn.query(

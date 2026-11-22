@@ -129,7 +129,7 @@ A project can be **locked** against design edits. An approved project is always 
 
 ## Users, roles and project membership
 
-**Users** (`app_user`) are the people who sign in to IMP. They are separate from [persons](#person-and-raci), which are project data. A user has one **global role**:
+**Users** (`app_user`) are the people who sign in to IMP. They are separate from [persons](#person-and-raci), which are contact data. A user has one **global role**:
 
 | Global role | What it allows |
 |---|---|
@@ -170,7 +170,25 @@ Env-invariant fields (mapping rules, RACI, business rules, and so on) stay on th
 
 ## Person and RACI
 
-A **person** is somebody involved with the project: a sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact. People are project-scoped (a person row belongs to one project). They carry `full_name`, `email`, `phone`, `channel` (Slack/Teams/…), `org`, `department`, and `notes`. People are not IMP users; they do not sign in.
+A **person** is somebody involved with the project: a sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact. They carry `full_name`, `email`, `phone`, `channel` (Slack/Teams/…), `org`, `department`, and `notes`. People are contacts, not IMP users; they do not sign in (a person can be linked to a user, for example the integration manager).
+
+Every person has a **scope**:
+
+- **Project person**: belongs to one project only. This is what you get when you add somebody on a project's People tab, and every person created before central people existed.
+- **Client person**: kept once in the client's **People** directory. It can be added to any project of that client.
+- **Global person**: kept once in the platform-wide **People** directory (Admin). It can be added to any project.
+
+Client and global people are *central*. A central person is put on a project by a **membership** (`project_person_member`), so the same human is not re-created on every project. A project's people are its own project people plus its central members; only those can be used in the project's roles, RACI, system and connection links. Removing a member from a project ends the membership, but the RACI, system, connection and role rows already made stay as history.
+
+```mermaid
+flowchart LR
+  G["Global directory<br/>(global people)"] -->|membership| P["Project people"]
+  C["Client directory<br/>(client people)"] -->|"membership<br/>(projects of that client)"| P
+  O["Own project people"] --> P
+  P --> L["project_person, RACI,<br/>system_person, connection_person"]
+```
+
+A central person is edited in its directory, not on the project, and a change (or a redaction) shows on every project it is on. An own project person can be **made central** (promoted to the client or global directory) once it turns out to be needed elsewhere. Who can edit: anyone signed in can read the global directory, platform admins edit it; client directory access follows the client role (client admins and platform admins edit). Adding and removing members needs project write access. See [`person`](./data-model.md#person) and [`project_person_member`](./data-model.md#project_person_member).
 
 The schema has a `redacted_at_UTC` column on `app_user` and `person` for in-place PII redaction (see [Archive-only lifecycle](#archive-only-lifecycle)). There is no redaction API route yet; see [operations.md](./operations.md#pii-redaction).
 
@@ -442,6 +460,7 @@ The worker's outbox loop claims unpublished `outbox_event` rows, writes each to 
 
 - **Accountable**: the single person on the hook for a work item; at most one active per work item, enforced by the database.
 - **Archive**: soft-delete by setting `archived_at_UTC`. There is no hard delete.
+- **Central person**: a client or global person, kept in a people directory and added to projects through a membership (`project_person_member`). The opposite is an own project person.
 - **Connection**: the network path between a source endpoint and a destination endpoint, with hosts, CIDRs, ports, protocol and direction.
 - **Connector**: the engine adapter that talks to a system through one mechanism. `rest` and `webhook` are implemented; `soap`, `graphql`, `file_sftp`, `message_queue` and `db` are stubs. The interface is in `src/engine/types.ts`.
 - **CONFIG**: the data layer (project, systems, endpoints, mappings, flows, RACI, …) that lives in MariaDB and is changed through the API and UI.
@@ -456,7 +475,7 @@ The worker's outbox loop claims unpublished `outbox_event` rows, writes each to 
 - **Idempotency key**: `v2:` plus a SHA-256 over flow, environment, mapping, target endpoint, source system, source PK and source version. Unique on `record_sync_log`.
 - **Job**: a queued unit of work. The worker claims it with `SELECT ... FOR UPDATE SKIP LOCKED`.
 - **Mapping**: how an entity (Customer, Order, …) moves between two endpoints. Owns an ordered list of field rules.
-- **Member**: a user with a project role (`editor` or `viewer`) in one project.
+- **Member**: a user with a project role (`editor` or `viewer`) in one project. Not the same as a person's *membership* (see Central person).
 - **Outbox**: the table the engine writes events to instead of publishing directly. The worker's outbox loop logs and marks them published.
 - **Overlay**: a row in an `*_env_overlay` table that overrides parent fields for one environment.
 - **Path intermediary**: a network component (egress proxy, gateway, bastion, …) between source and destination on the wire.

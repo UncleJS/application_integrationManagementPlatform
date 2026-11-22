@@ -410,6 +410,8 @@ WHERE id = 123;
 SQL
 ```
 
+A client or global person (`scope_type` `client` or `global`) is one row shared by every project it is a member of (`project_person_member`), so redacting it affects all of those projects. To see which projects first: `SELECT project_id FROM project_person_member WHERE person_id = 123 AND archived_at_UTC IS NULL;`.
+
 For an app user, the equivalent is to set `email = CONCAT('redacted+', id, '@local.invalid')`, `display_name = CONCAT('Redacted #', id)`, `password_hash = ''`, `redacted_at_UTC = UTC_TIMESTAMP(6)` and `archived_at_UTC = UTC_TIMESTAMP(6)`, and to delete that user's `app_session` rows so open sessions end. Direct SQL bypasses `withAudit`, so record the redaction in your change log.
 
 [↑ Back to TOC](#table-of-contents)

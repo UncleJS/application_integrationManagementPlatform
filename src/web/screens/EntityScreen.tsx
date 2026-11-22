@@ -70,6 +70,10 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
   const actionColumn: ColumnDef = {
     key: "_actions", label: "",
     render: (r) => {
+      const custom = schema.rowActions?.(r, {
+        projectId: projectId!, open: () => openRecord(String(r.id)), reload: afterMutate, setErr,
+      });
+      if (custom !== undefined) return custom;
       const archived = r.archived_at_UTC != null;
       const working = busy === r.id;
       return (
@@ -102,6 +106,7 @@ export function EntityScreen({ schema }: { schema: EntityScreenSchema }): JSX.El
             Show archived
             {archivedCount > 0 && <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-foreground tabnum">{archivedCount}</span>}
           </label>
+          {canWrite && projectId && schema.headerActions?.({ projectId, reload: afterMutate })}
           {canWrite && <Button onClick={() => openRecord("new")}>New</Button>}
         </div>
       } />

@@ -34,16 +34,6 @@ async function validateProjectPersonRole(
   }
 }
 
-const peopleBody = t.Object({
-  fullName: t.String({ minLength: 1, maxLength: 255 }),
-  email: t.Optional(t.String({ maxLength: 255 })),
-  phone: t.Optional(t.String({ maxLength: 64 })),
-  channel: t.Optional(t.String({ maxLength: 255 })),
-  org: t.Optional(t.String({ maxLength: 255 })),
-  department: t.Optional(t.String({ maxLength: 255 })),
-  notes: t.Optional(t.String()),
-});
-
 const projectPersonBody = t.Object({
   personId: t.Integer({ minimum: 1 }),
   role: t.String({ minLength: 1, maxLength: 64 }),
@@ -122,17 +112,12 @@ const envBody = t.Object({
 });
 
 export const entityRoutes = new Elysia({ name: "entities" })
-  .use(crudRoutes({
-    basePath: "/projects/:projectId/people", parentParam: "projectId", parentColumn: "project_id",
-    table: "person", entityType: "person", bodySchema: peopleBody,
-    cols: { fullName: "full_name", email: "email", phone: "phone", channel: "channel", org: "org", department: "department", notes: "notes" },
-    tags: ["people"],
-  }))
+  // /projects/:projectId/people (own + central members) is in project-people.ts.
   .use(crudRoutes({
     basePath: "/projects/:projectId/project-people", parentParam: "projectId", parentColumn: "project_id",
     table: "project_person", entityType: "project_person", bodySchema: projectPersonBody,
     cols: { personId: "person_id", role: "role", notes: "notes" }, tags: ["people"],
-    fkChecks: { personId: "person" },
+    fkChecks: { personId: "person" },   // own person or active central member
     validate: validateProjectPersonRole,
   }))
   .use(crudRoutes({

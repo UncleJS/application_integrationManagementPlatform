@@ -9,6 +9,7 @@ import { api } from "./api.ts";
 import { EndpointsRowPanel } from "./components/EndpointsRowPanel.tsx";
 import { SystemSorList } from "./components/SystemSorList.tsx";
 import { SystemPeoplePanel } from "./components/SystemPeoplePanel.tsx";
+import { RaciPanel } from "./components/RaciPanel.tsx";
 import {
   SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD,
   CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
@@ -137,7 +138,8 @@ export const entityScreens: EntityScreenSchema[] = [
       projectId
         ? React.createElement("div", { className: "space-y-1" },
             React.createElement(EndpointsRowPanel, { system: row, projectId }),
-            React.createElement(SystemPeoplePanel, { system: row, projectId }))
+            React.createElement(SystemPeoplePanel, { system: row, projectId }),
+            React.createElement(RaciPanel, { projectId, workItemType: "system", workItemId: row.id, label: row.name ?? row.stable_id, variant: "row" }))
         : null,
   },
   {
@@ -174,6 +176,10 @@ export const entityScreens: EntityScreenSchema[] = [
       { key: "destCidr", label: "Dest CIDR", kind: "text" },
       { key: "notes", label: "Notes", kind: "textarea" },
     ],
+    rowExtras: (row, { projectId }) =>
+      projectId
+        ? React.createElement(RaciPanel, { projectId, workItemType: "connection", workItemId: row.id, label: row.name ?? row.stable_id, variant: "row" })
+        : null,
   },
   {
     path: "mappings", label: "Mappings",

@@ -9,7 +9,7 @@
 [![MariaDB](https://img.shields.io/badge/MariaDB-12.3_LTS-003545?logo=mariadb&logoColor=white)](https://mariadb.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-This guide walks a project manager or integration lead through the IMP web UI, from signing in to signing off a project, using the sample **ACME Sync** project as the running example. It describes what the UI does today. Some parts of the model (RACI, field rules, firewall and path links, overlays) can only be edited through the API for now; each section says so where it matters, and [What's not in this guide](#whats-not-in-this-guide) lists them in one place.
+This guide walks a project manager or integration lead through the IMP web UI, from signing in to signing off a project, using the sample **ACME Sync** project as the running example. It describes what the UI does today. Some parts of the model (field rules, firewall and path links, overlays) can only be edited through the API for now; each section says so where it matters, and [What's not in this guide](#whats-not-in-this-guide) lists them in one place.
 
 For the model behind the screens, read [concepts.md](./concepts.md) first. To install and start IMP and load the sample project, see [operations.md → First start and sample data](./operations.md#first-start-and-sample-data).
 
@@ -102,7 +102,7 @@ You need the global role `admin` or `editor`, and (unless you are an admin) the 
 
 Inside a project the top bar shows **← Projects**, the project's client (a link to the client page), its stable ID, its name, an **archived** tag if it is archived, your role on the project, and a lock pill when the project is locked (**Locked by admin**, **Locked by integration manager** or **Approved — locked**; hover it to see when, by whom and why). Integration managers and admins also see **Lock**, **Unlock**, **Admin lock** or **Back to draft** there; see [17.1 Locking a project](#171-locking-a-project). If you open a project you have no role on (or one that does not exist), you see "Project not found, or you are not a member of it."
 
-The project has 18 tabs:
+The project has 19 tabs:
 
 | Tab | What it holds |
 |---|---|
@@ -121,11 +121,12 @@ The project has 18 tabs:
 | Validate | The readiness check |
 | Dead-letter | Failed records and reprocessing |
 | Access | Who can see and change the project |
+| RACI | A read-only RACI matrix of work items and people |
 | People | People involved in the project |
 | Map | A relationship map of every active record in the project |
 | Audit | Every write to the project |
 
-**Overview** shows the project name, ID and status, a **Description** card (client, problem, desired outcome, scope, out of scope, created, updated), an **Integration manager** card (see [section 17](#17-the-integration-manager)) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
+**Overview** shows the project name, ID and status, a **Description** card (client, problem, desired outcome, scope, out of scope, created, updated), an **Integration manager** card (see [section 17](#17-the-integration-manager)), a **RACI** card for the project (see [4.11](#411-raci-assignments)) and an **Active counts** card: systems, connections, mappings, flows, firewall rules, people, credential locations and SoR entries. Counts are taken from at most 1000 rows; beyond that the card says "(first 1000 rows)".
 
 Most data tabs share one layout:
 
@@ -144,7 +145,7 @@ Fields marked `*` are required. Viewers can open every tab, but see it read-only
 
 A practical order is: Systems and their Endpoints, Connections, SoR, Mappings, then Credentials, Firewall, Path, and the requirements tabs. Flows come last (section 7). The project tabs follow this order. The Validate tab tells you what is still missing at any point.
 
-Add people on the **People** tab whenever you know them (it sits near the end of the tab bar). You need them before you can link them to a system in [4.2 Systems](#42-systems).
+Add people on the **People** tab whenever you know them (it sits near the end of the tab bar). You need them before you can link them to a system in [4.2 Systems](#42-systems) or give them a RACI role in [4.11](#411-raci-assignments).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -174,6 +175,8 @@ Under each active system row a line lists its people, for example "People (3): B
 - roles are **Manager**, **SME** and **Backup SME**. A system can have any number of each, so you can add several backup SMEs. One person can also hold more than one role on the same system;
 - to add someone, pick a person and a role and press **Add**. The same person with the same role cannot be added twice ("Already has that role.");
 - changing the dropdown saves the new role straight away. **Remove** archives the link, and the person can be added again later.
+
+Below the people line, a "└─ RACI: …" line and a **Manage RACI** button handle the system's RACI assignments (see [4.11](#411-raci-assignments)).
 
 Every change is written to the Audit tab. The API is `GET`/`POST /systems/:id/people`, `PATCH /systems/:id/people/:linkId` and `POST /systems/:id/people/:linkId/archive`.
 
@@ -207,6 +210,8 @@ A connection records the network path from a source endpoint to a destination en
 Form fields: **Name** (required), **Source endpoint** and **Dest endpoint** (required, picked from the project's endpoints), Ports, Protocol, **Direction** (required: outbound / inbound), Source host, Source IP, Source CIDR, Dest host, Dest IP, Dest CIDR, Notes.
 
 When you pick a source or dest endpoint, any empty host and IP fields on that side are filled from the endpoint's system (its **Hostname** and **IP address**). Fields you already typed are left alone. The values are saved on the connection itself: changing the system later does not change existing connections. Hosts must be RFC 1123 hostnames and IPs valid IPv4 or IPv6 addresses.
+
+Each active connection row has a "└─ RACI: …" line with a **Manage RACI** button (see [4.11](#411-raci-assignments)).
 
 The flow's preflight shows each connection as `host (ip) → host (ip) : ports`, using the environment's overlay values where they exist.
 
@@ -280,15 +285,28 @@ IMP issues the IDs (`FR-01`, `NFR-01`, `BR-01`, …) itself. The create form has
 
 ### 4.11 RACI assignments
 
-RACI (Responsible, Accountable, Consulted, Informed) ties a person to a work item, such as the project or a flow. The UI has no RACI screen yet; assignments are made through `/api/v1/projects/:projectId/raci` (try it from **API docs**) with a work item type, work item ID, role (`R`, `A`, `C` or `I`) and person.
+RACI (Responsible, Accountable, Consulted, Informed) ties a person to a work item, such as the project, a system, a connection or a flow, with one role. Add the people on the **People** tab first; a RACI assignment always points at an existing person.
 
-Rules that affect you in the UI:
+**The RACI card.** The project **Overview** has a **RACI** card for the project itself, and each flow's page has one for that flow. It lists the assignments grouped by role (R, A, C, I); each name is a link to that person on the **People** tab. A **No Accountable** warning pill is shown while the work item has no Accountable. Editors of an unlocked project also see:
 
-- At most one active Accountable per work item. To change it, archive the old assignment first (`POST /api/v1/raci/:id/archive`).
-- A project can only be set to **Approved** (Projects, Edit) once it has an active Accountable on the project itself.
+- an add row: pick a **person**, a **role** and, optionally, **notes**, then press **Add**. The **A** option is disabled while an Accountable exists ("Remove the current Accountable first");
+- **Remove** on each assignment. It archives the assignment, so it stays in the Audit tab and can be added again later.
+
+A role cannot be changed in place: remove the assignment and add it again with the new role. Viewers, and everyone while the project is locked or approved, see the card read-only.
+
+**Systems and connections.** On the **Systems** and **Connections** tabs, each active row has a line such as "└─ RACI: Bob Lead (Accountable), Cara CRM SME (Responsible)" with a **Manage RACI** button that opens a dialog with the same controls as the card. Viewers and locked projects see **View RACI** instead, with no edit controls.
+
+**The RACI tab.** The **RACI** tab (just before **People**) is a read-only matrix of every work item with assignments against the people in the project: work items are the rows (Project, Systems, Connections, Flows, then any others), people are the columns, and each cell shows the role letter. A legend explains R, A, C and I. The project and flow rows are flagged **No Accountable** when they have none. Each work item is a link to its record. Narrow the matrix with the **work item type** filter, or tick **Missing Accountable only** to see just the rows that still need one. Use it as the RACI check before sign-off.
+
+Rules that affect you:
+
+- At most one active Accountable per work item. To change it, remove the current Accountable first, then add the new one.
+- A project can only be set to **Approved** (Projects, Edit) once it has an active Accountable on the project itself. Validate reports `raci.project.accountable.required` for an approved project without one.
 - Preflight warns when a flow has no Accountable.
 
-ACME Sync has Ada Sponsor Accountable on the project, and on FLOW-01 Bob Lead (A), Cara CRM SME (R) and Frank Sec (C).
+ACME Sync has Ada Sponsor Accountable on the project, and on FLOW-01 Bob Lead (Accountable), Cara CRM SME (Responsible) and Frank Sec (Consulted).
+
+The same data is available through the API: `GET`/`POST /api/v1/projects/:projectId/raci` (with a work item type, work item ID, role `R`, `A`, `C` or `I`, and person) and `POST /api/v1/raci/:id/archive`. See [api-reference.md](./api-reference.md#people-and-raci).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -413,7 +431,7 @@ The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Cr
 
 A flow also needs its **mappings** and **connections** linked, in order. Open the flow and use the **Mappings & connections** panel: pick an item and click **Link**, reorder with **↑**/**↓** (mappings run in that order), and **Unlink** to remove one (the link is archived; linking it again reactivates it). Click a linked item's name to open that mapping or connection. Until both lists have at least one item, Validate lists the flow as blocked.
 
-Click a flow's row to open it. The flow page shows its ID, name and trigger, an **Environment** select (DEV, TEST, STG, PROD), **Preflight** and **Run now** buttons, and **Recent runs**.
+Click a flow's row to open it. The flow page shows its ID, name and trigger, an **Environment** select (DEV, TEST, STG, PROD), **Preflight** and **Run now** buttons, a **RACI** card for the flow (see [4.11](#411-raci-assignments)), and **Recent runs**.
 
 ACME Sync has three flows: FLOW-01 Nightly Customer sync (schedule, `@daily`), FLOW-02 Order webhook (webhook), and FLOW-03 Notify customers (on demand, aimed at the unreachable Notifier to show a failure).
 
@@ -546,7 +564,7 @@ Before you set the project to **Approved**:
 - [ ] Credentials: every endpoint that needs a secret has an `IMP_SYS_*` env var name, and the value is set in `.env`.
 - [ ] Firewall: every rule linked to its connection and `verified`.
 - [ ] Requirements and business rules captured.
-- [ ] RACI: an Accountable on the project and on each flow (API).
+- [ ] RACI: an Accountable on the project and on each flow (RACI tab, **Missing Accountable only** shows none).
 - [ ] Flows: mappings and connections linked on each flow's page; Validate shows **ready** for every flow.
 - [ ] Preflight on DEV is **ok** for every flow; a DEV run succeeds; Dead-letter is empty or explained.
 - [ ] Then edit the project on **Projects** and set Status to **Approved**.
@@ -692,7 +710,6 @@ These parts of IMP work through the API (see **API docs**, or [api-reference.md]
 
 - field rules on mappings;
 - linking firewall rules to connections and flows, and path intermediaries to their targets;
-- RACI assignments;
 - project roles of people, and people per connection;
 - per-environment overlays for endpoints and connections;
 - the webhook secret variable on an endpoint;

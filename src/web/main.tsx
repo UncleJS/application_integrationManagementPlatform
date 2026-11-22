@@ -25,6 +25,7 @@ import { Groups } from "./screens/admin/Groups.tsx";
 import { Home } from "./screens/Home.tsx";
 import { UserGuide } from "./screens/Documents.tsx";
 import { RelationshipMap } from "./screens/RelationshipMap.tsx";
+import { Raci } from "./screens/Raci.tsx";
 import { entityScreens } from "./entitySchemas.ts";
 
 const root = document.getElementById("root")!;
@@ -50,6 +51,7 @@ createRoot(root).render(
             <Route index element={<ProjectOverview />} />
             <Route path="validate" element={<Validate />} />
             <Route path="map" element={<RelationshipMap />} />
+            <Route path="raci" element={<Raci />} />
             <Route path="flows" element={<Flows />} />
             <Route path="flows/:flowId" element={<FlowDetail />} />
             <Route path="dead-letter" element={<DeadLetter />} />

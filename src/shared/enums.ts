@@ -19,6 +19,18 @@ export type SystemAuthMethod = (typeof SYSTEM_AUTH_METHOD)[number];
 export const SYSTEM_PERSON_ROLE = ["manager", "sme", "backup_sme"] as const;
 export type SystemPersonRole = (typeof SYSTEM_PERSON_ROLE)[number];
 
+// RACI role on a work item (raci_assignment.role). At most one active
+// Accountable per work item (enforced by the DB unique key).
+export const RACI_ROLE = ["R", "A", "C", "I"] as const;
+export type RaciRole = (typeof RACI_ROLE)[number];
+
+export const RACI_ROLE_LABEL: Record<RaciRole, string> = {
+  R: "Responsible",
+  A: "Accountable",
+  C: "Consulted",
+  I: "Informed",
+};
+
 export const ENDPOINT_MECHANISM = ["rest", "soap", "graphql", "webhook", "file_sftp", "message_queue", "db"] as const;
 export type EndpointMechanism = (typeof ENDPOINT_MECHANISM)[number];
 

@@ -12,7 +12,6 @@ import { SummaryLinks } from "./SummaryLinks.tsx";
 import { useCanWriteProject } from "../access.ts";
 
 const ALL = 1000; // API max page size.
-const SUMMARY_LIMIT = 3;
 
 interface FlowRow { id: number; stable_id?: string; name?: string }
 
@@ -47,7 +46,7 @@ export function FlowLinkRowPanel({ flow, projectId, kind: kindName }: {
   }, [load]);
 
   const summary = (
-    <SummaryLinks title={kind.title} limit={SUMMARY_LIMIT} emptyText="none yet — flow not ready"
+    <SummaryLinks title={kind.title} emptyText="none yet — flow not ready"
       items={links == null ? null : links.map((l) => ({
         key: String(l.id),
         label: kind.label(l),
@@ -57,12 +56,12 @@ export function FlowLinkRowPanel({ flow, projectId, kind: kindName }: {
 
   return (
     <div className="flex items-center justify-between gap-2 text-sm text-foreground">
-      <div className="flex items-baseline gap-2">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <span aria-hidden="true" className="text-foreground/80">└─</span>
-        <span className={links?.length === 0 ? "text-warning" : "text-foreground"}>{summary}</span>
+        <span className={`min-w-0 ${links?.length === 0 ? "text-warning" : "text-foreground"}`}>{summary}</span>
         {err && !open && <span className="text-danger">— {err}</span>}
       </div>
-      <Button variant="secondary" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
+      <Button variant="secondary" className="shrink-0" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>
         {canWrite ? `Manage ${kind.noun}s` : `View ${kind.noun}s`}
       </Button>
       <Modal

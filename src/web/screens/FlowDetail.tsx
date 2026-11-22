@@ -8,6 +8,7 @@ import { Pager } from "../components/Pager.tsx";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable } from "../components/EntityTable.tsx";
 import { FlowLinksPanel } from "../components/FlowLinksPanel.tsx";
+import { RaciPanel } from "../components/RaciPanel.tsx";
 import type { PreflightReport, PreflightConnectionReport } from "../../engine/preflight.ts";
 
 interface FlowRow {
@@ -135,6 +136,10 @@ export function FlowDetail(): JSX.Element {
       {notice && <Notice>{notice}</Notice>}
       {flowId && flow.project_id != null && (
         <FlowLinksPanel flowId={flowId} projectId={Number(flow.project_id)} onChanged={() => setPreflight(null)} />
+      )}
+      {flowId && flow.project_id != null && (
+        <RaciPanel variant="card" projectId={String(flow.project_id)} workItemType="flow" workItemId={Number(flowId)}
+          label={flow.name} onChanged={() => setPreflight(null)} />
       )}
       {preflight && (
         <Card>

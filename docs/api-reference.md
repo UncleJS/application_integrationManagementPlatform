@@ -335,7 +335,7 @@ The relationship map is read-only and open to any project member (viewer or edit
 |---|---|---|---|
 | — | `/projects/:projectId/people` | Generic CRUD | People (contacts) in the project. These aren't login users |
 | — | `/projects/:projectId/project-people` | Generic CRUD | Project-level role labels (sponsor, BA, …) |
-| `GET` | `/projects/:projectId/raci[?workItemType&workItemId]` | Read | RACI assignments |
+| `GET` | `/projects/:projectId/raci[?workItemType&workItemId]` | Read | RACI assignments. Each row also carries the person's `full_name` and `email` (joined from `person`) |
 | `POST` | `/projects/:projectId/raci` | Editor | `{workItemType, workItemId, role: R\|A\|C\|I, personId}`. An unknown `workItemType` returns `422` |
 | `POST` | `/raci/:id/archive`, `/raci/:id/restore` | Editor | Lifecycle |
 

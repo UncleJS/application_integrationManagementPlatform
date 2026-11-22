@@ -45,10 +45,11 @@ export const raciRoutes = new Elysia({ name: "raci" })
     const projectId = params.projectId;
     await requireProjectRead(actor, projectId);
     const args: unknown[] = [projectId];
-    let sql = "SELECT * FROM raci_assignment WHERE project_id = ?";
-    if (query.workItemType) { sql += " AND work_item_type = ?"; args.push(query.workItemType); }
-    if (query.workItemId != null) { sql += " AND work_item_id = ?"; args.push(query.workItemId); }
-    sql += ` ORDER BY created_at_UTC DESC, id DESC${pageClause(parsePagination(query))}`;
+    // Person name/email joined in so the UI can render assignments directly.
+    let sql = "SELECT ra.*, p.full_name, p.email FROM raci_assignment ra JOIN person p ON p.id = ra.person_id WHERE ra.project_id = ?";
+    if (query.workItemType) { sql += " AND ra.work_item_type = ?"; args.push(query.workItemType); }
+    if (query.workItemId != null) { sql += " AND ra.work_item_id = ?"; args.push(query.workItemId); }
+    sql += ` ORDER BY ra.created_at_UTC DESC, ra.id DESC${pageClause(parsePagination(query))}`;
     const [rows] = await rawPool.query<RowDataPacket[]>(sql, args);
     return rows;
   }, {

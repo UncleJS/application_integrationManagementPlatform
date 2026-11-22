@@ -6,6 +6,7 @@ import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { PrincipalPicker } from "../components/PrincipalPicker.tsx";
+import { RaciPanel } from "../components/RaciPanel.tsx";
 import { isClientAdmin, useMe, useReloadMe } from "../access.ts";
 
 interface ProjectRow {
@@ -92,6 +93,7 @@ export function ProjectOverview(): JSX.Element {
         </CardBody>
       </Card>
       <IntegrationManagerCard projectId={String(project.id)} clientId={project.client_id ?? null} />
+      <RaciPanel variant="card" projectId={String(project.id)} workItemType="project" workItemId={project.id} label={project.name} />
       <Card>
         <CardHeader>Active counts</CardHeader>
         <CardBody>

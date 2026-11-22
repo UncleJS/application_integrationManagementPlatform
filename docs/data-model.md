@@ -854,7 +854,9 @@ One integration pipeline.
 |---|---|---|
 | `stable_id` | VARCHAR(32) | `FLOW-NN` |
 | `name` | VARCHAR(255) | |
-| `direction` | ENUM('a_to_b','b_to_a','bidirectional') | |
+| `endpoint_a_id` | FK → endpoint NULL | side A of `direction` (same project) |
+| `endpoint_b_id` | FK → endpoint NULL | side B of `direction` (same project; ≠ `endpoint_a_id`) |
+| `direction` | ENUM('a_to_b','b_to_a','bidirectional') | between endpoint A and endpoint B |
 | `trigger_type` | ENUM('schedule','webhook','poll','on_demand') | |
 | `trigger_cron` | VARCHAR(64) | for `schedule`/`poll`: `@minutely`, `@hourly`, `@daily` or `*/N * * * *` (other expressions never fire) |
 | `trigger_endpoint_id` | FK → endpoint NULL | required for `webhook` |

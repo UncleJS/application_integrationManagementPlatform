@@ -84,6 +84,12 @@ export type UnmappedPolicy = (typeof UNMAPPED_POLICY)[number];
 
 export const FLOW_DIRECTION = ["a_to_b", "b_to_a", "bidirectional"] as const;
 export type FlowDirection = (typeof FLOW_DIRECTION)[number];
+/** A and B are the flow's endpoint_a_id / endpoint_b_id. */
+export const FLOW_DIRECTION_LABEL: Record<FlowDirection, string> = {
+  a_to_b: "A → B",
+  b_to_a: "B → A",
+  bidirectional: "A ↔ B (both ways)",
+};
 
 export const FLOW_TRIGGER_TYPE = ["schedule", "webhook", "poll", "on_demand"] as const;
 export type FlowTriggerType = (typeof FLOW_TRIGGER_TYPE)[number];

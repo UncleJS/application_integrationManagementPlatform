@@ -125,8 +125,7 @@ describe("buildDocument", () => {
     expect(text).toContain("System: SYS-A – CRM");   // RACI work item
     expect(text).toContain("Accountable");
     expect(text).toContain("Ann Smith");
-    expect(text).toContain("Custom role");           // person_role_option label
-    expect(text).toContain("Sponsor");               // built-in role label
+    expect(text).toContain("Custom role\nSponsor");  // person_role_option label + built-in role label, one row
     expect(text).toContain("Backup SME");
     expect(text).toContain("Production");            // environment name in an overlay
     expect(text).toContain("CONN-01 – CRM to ERP");  // flow link
@@ -148,7 +147,9 @@ describe("buildDocument", () => {
     expect(f["Lock reason"]).toBe("Freeze");
     const flow = fieldsOf(doc.blocks, "FLOW-01 – Sync");
     expect(flow["Verified working"]).toBe("2026-05-06 07:08:09 UTC");
-    expect(flow.Direction).toBe("A to B");
+    expect(flow.Direction).toBe("A → B");
+    expect(flow["Endpoint A"]).toBeNull();
+    expect(flow["Endpoint B"]).toBeNull();
     expect(flow.Operations).toBe("create, update");
     expect(flow["Trigger endpoint"]).toBeNull();
     expect(fmtDate(null)).toBeNull();
@@ -157,6 +158,55 @@ describe("buildDocument", () => {
     expect(yesNo(0)).toBe("No");
     expect(enumLabel("on_prem")).toBe("On prem");
     expect(enumLabel("")).toBeNull();
+  });
+
+  test("a flow names its endpoints A and B in the direction", () => {
+    const d = fullDesign();
+    d.flows = [
+      { id: 770061, stable_id: "FLOW-01", name: "Sync", direction: "a_to_b", trigger_type: "schedule",
+        endpoint_a_id: 770031, endpoint_b_id: 770032 },
+      { id: 770062, stable_id: "FLOW-02", name: "Back", direction: "b_to_a", trigger_type: "on_demand",
+        endpoint_a_id: 770031, endpoint_b_id: 770032 },
+      { id: 770063, stable_id: "FLOW-03", name: "Both", direction: "bidirectional", trigger_type: "on_demand",
+        endpoint_a_id: 770031, endpoint_b_id: null },
+    ];
+    const doc = buildDocument(d);
+    const f1 = fieldsOf(doc.blocks, "FLOW-01 – Sync");
+    expect(f1["Endpoint A"]).toBe("SYS-A.E1 – Customers");
+    expect(f1["Endpoint B"]).toBe("SYS-A.E2 – Hook");
+    expect(f1.Direction).toBe("A → B (SYS-A.E1 – Customers → SYS-A.E2 – Hook)");
+    expect(fieldsOf(doc.blocks, "FLOW-02 – Back").Direction).toBe("B → A (SYS-A.E2 – Hook → SYS-A.E1 – Customers)");
+    expect(fieldsOf(doc.blocks, "FLOW-03 – Both").Direction).toBe("A ↔ B (both ways)");
+  });
+
+  test("people are sorted by name and a person's project roles share one row", () => {
+    const d = fullDesign();
+    d.people = [
+      { id: 770012, scope_type: "project", full_name: "zoe Brown" },
+      { id: 770011, scope_type: "client", full_name: "Ann Smith" },
+      { id: 770013, scope_type: "global", full_name: "Mark Jones" },
+    ];
+    d.projectRoles = [
+      { person_id: 770012, role: "sponsor", notes: null },
+      { person_id: 770011, role: "custom_role", notes: "Part time" },
+      { person_id: 770013, role: "sponsor", notes: null },
+      { person_id: 770011, role: "sponsor", notes: null },
+    ];
+    const doc = buildDocument(d);
+    const tableAfter = (title: string) => {
+      const i = doc.blocks.findIndex((b) => b.kind === "heading" && b.level === 2 && b.text === title);
+      const b = doc.blocks[i + 1];
+      if (!b || b.kind !== "table") throw new Error(`no table after ${title}`);
+      return b;
+    };
+    expect(tableAfter("People").rows.map((r) => r[0])).toEqual(["Ann Smith", "Mark Jones", "zoe Brown"]);
+    const roles = tableAfter("Project roles");
+    expect(roles.columns).toEqual(["Person", "Roles", "Notes"]);
+    expect(roles.rows).toEqual([
+      ["Ann Smith", "Custom role\nSponsor", "Custom role: Part time"],
+      ["Mark Jones", "Sponsor", null],
+      ["zoe Brown", "Sponsor", null],
+    ]);
   });
 
   test("no internal numeric ids leak into the document", () => {

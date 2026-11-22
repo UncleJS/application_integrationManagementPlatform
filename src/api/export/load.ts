@@ -133,7 +133,7 @@ export async function loadDesign(projectId: number): Promise<Design> {
            l.transform_args, l.required, l.default_if_empty, l.notes`, "field_rule", "mapping_id", "data_mapping", "l.mapping_id, l.ordinal, l.id"),
     own("entity, system_id, conflict_policy, notes", "system_of_record", "entity"),
 
-    run(`SELECT f.id, f.stable_id, f.name, f.direction, f.trigger_type, f.trigger_cron, f.trigger_endpoint_id,
+    run(`SELECT f.id, f.stable_id, f.name, f.endpoint_a_id, f.endpoint_b_id, f.direction, f.trigger_type, f.trigger_cron, f.trigger_endpoint_id,
                 f.operation_types, f.delete_propagation, f.expected_volume, f.ordering_notes,
                 f.verified_working_at_UTC, u.display_name AS verified_by_name, f.notes
            FROM flow f LEFT JOIN app_user u ON u.id = f.verified_working_by

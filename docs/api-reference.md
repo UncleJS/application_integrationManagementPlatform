@@ -509,6 +509,8 @@ Create body:
 ```json
 {
   "name": "Nightly Customer sync",
+  "endpointAId": 11,
+  "endpointBId": 14,
   "direction": "a_to_b",
   "triggerType": "schedule",
   "triggerCron": "@daily",
@@ -519,6 +521,7 @@ Create body:
 }
 ```
 
+- `endpointAId` and `endpointBId` (optional) name the two sides that `direction` (`a_to_b`, `b_to_a`, `bidirectional`) refers to. Both must be endpoints in the project and must differ, or the request fails with `422`. `null` clears one.
 - `triggerType` is one of `schedule`, `webhook`, `poll`, `on_demand`.
 - The scheduler understands `@minutely`, `@hourly`, `@daily` and `*/N * * * *` (UTC), and schedules only in the project's **DEV** environment.
 - For a webhook flow, set `triggerType: "webhook"` and `triggerEndpointId` to a webhook endpoint that has `idempotency_key_jsonpath` set.

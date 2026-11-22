@@ -84,7 +84,7 @@ function FkCell({ kind, id }: { kind: FkKind; id: number | null | undefined }) {
   return React.createElement(React.Fragment, null, label);
 }
 
-const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
+export const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
   key, label,
   render: (r: any) => React.createElement(FkCell, { kind, id: r[key] }),
 });

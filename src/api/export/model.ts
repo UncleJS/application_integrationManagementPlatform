@@ -3,7 +3,7 @@
 // Design export, step 2: turn a loaded Design into a flat list of Blocks
 // (issue 8). Pure: no DB, no clock unless `now` is omitted. Internal numeric
 // ids are only used to resolve labels and never end up in a Cell.
-import { PROJECT_PERSON_ROLE_LABEL, RACI_ROLE_LABEL } from "../../shared/enums.ts";
+import { FLOW_DIRECTION_LABEL, PROJECT_PERSON_ROLE_LABEL, RACI_ROLE_LABEL } from "../../shared/enums.ts";
 import type { Design, Row } from "./load.ts";
 import type { Block, Cell, DocModel } from "./types.ts";
 
@@ -54,6 +54,17 @@ export function enumLabel(v: unknown): Cell {
   if (s == null) return null;
   const t = s.split("_").map((w) => WORD[w.toLowerCase()] ?? w).join(" ");
   return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Flow direction as "A → B", followed by the endpoint names when both are known. */
+export function flowDirection(direction: unknown, a: Cell, b: Cell): Cell {
+  const d = text(direction);
+  if (d == null) return null;
+  const label = (FLOW_DIRECTION_LABEL as Record<string, string>)[d];
+  if (!label) return enumLabel(d);
+  if (a == null || b == null) return label;
+  const arrow = d === "b_to_a" ? `${b} → ${a}` : d === "bidirectional" ? `${a} ↔ ${b}` : `${a} → ${b}`;
+  return `${label} (${arrow})`;
 }
 
 const short = (v: unknown, n = 70): string => {
@@ -116,6 +127,10 @@ export function buildDocument(design: Design, now: Date = new Date()): DocModel 
     const c = String(code ?? "");
     return d.roleLabels[c] ?? (PROJECT_PERSON_ROLE_LABEL as Record<string, string>)[c] ?? enumLabel(c);
   };
+  /** Alphabetical, case- and accent-insensitive; stable for equal names. */
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
+  const sortPeople = (rows: Row[], name: (r: Row) => unknown) =>
+    [...rows].sort((a, b) => byName(String(name(a) ?? ""), String(name(b) ?? "")));
   const byParent = (rows: Row[], col: string) => {
     const m = new Map<number, Row[]>();
     for (const r of rows) {
@@ -159,7 +174,7 @@ export function buildDocument(design: Design, now: Date = new Date()): DocModel 
   h(1, "People & RACI");
   h(2, "People");
   if (!d.people.length) none();
-  else table(["Name", "Organisation", "Contact", "Scope", "Notes"], d.people.map((r) => [
+  else table(["Name", "Organisation", "Contact", "Scope", "Notes"], sortPeople(d.people, (r) => r.full_name).map((r) => [
     text(r.full_name),
     [r.org, r.department].map(text).filter(Boolean).join(" / ") || null,
     [r.email, r.phone, r.channel].map(text).filter(Boolean).join("\n") || null,
@@ -168,7 +183,25 @@ export function buildDocument(design: Design, now: Date = new Date()): DocModel 
   ]));
   h(2, "Project roles");
   if (!d.projectRoles.length) none();
-  else table(["Person", "Role", "Notes"], d.projectRoles.map((r) => [personName(r.person_id), roleLabel(r.role), text(r.notes)]));
+  else {
+    // One row per person: all of their project roles together, people sorted by name.
+    const grouped = new Map<number, Row[]>();
+    for (const r of d.projectRoles) {
+      const k = idOf(r.person_id);
+      const list = grouped.get(k);
+      if (list) list.push(r); else grouped.set(k, [r]);
+    }
+    const rows = [...grouped.values()].map((rs) => {
+      const roles = rs.map((r) => String(roleLabel(r.role) ?? "Role"));
+      const notes = rs.flatMap((r, i) => {
+        const n = text(r.notes);
+        return n ? [rs.length > 1 ? `${roles[i]}: ${n}` : n] : [];
+      });
+      return { name: String(personName(rs[0]!.person_id) ?? ""), roles, notes };
+    });
+    rows.sort((a, b) => byName(a.name, b.name));
+    table(["Person", "Roles", "Notes"], rows.map((r) => [r.name, r.roles.join("\n"), r.notes.join("\n") || null]));
+  }
   h(2, "RACI assignments");
   const fr = labels(d.functionalReqs, (r) => String(text(r.stable_id)));
   const nfr = labels(d.nonFunctionalReqs, (r) => join(r.stable_id, r.category));
@@ -229,7 +262,7 @@ export function buildDocument(design: Design, now: Date = new Date()): DocModel 
       ["System of record for", text(s.sor_for)],
     ]);
     longs(s, [["rate_limit_notes", "Rate limits"], ["notes", "Notes"]]);
-    childTable("People", ["Person", "Responsibility", "Notes"], sysPeople(s.id).map((r) => [
+    childTable("People", ["Person", "Responsibility", "Notes"], sortPeople(sysPeople(s.id), (r) => personName(r.person_id)).map((r) => [
       personName(r.person_id), SYSTEM_PERSON_LABEL[String(r.responsibility)] ?? enumLabel(r.responsibility), text(r.notes),
     ]));
     const eps = sysEndpoints(s.id);
@@ -285,7 +318,7 @@ export function buildDocument(design: Design, now: Date = new Date()): DocModel 
     childTable("Environment overrides", ["Environment", "Source", "Destination", "Ports", "Notes"], connOverlays(c.id).map((o) => [
       envName(o.environment_id), addr(o, "source"), addr(o, "dest"), text(o.ports), text(o.notes),
     ]));
-    childTable("People", ["Person", "Responsibility", "Side", "Notes"], connPeople(c.id).map((r) => [
+    childTable("People", ["Person", "Responsibility", "Side", "Notes"], sortPeople(connPeople(c.id), (r) => personName(r.person_id)).map((r) => [
       personName(r.person_id), enumLabel(r.responsibility), enumLabel(r.side), text(r.notes),
     ]));
   }
@@ -379,8 +412,12 @@ export function buildDocument(design: Design, now: Date = new Date()): DocModel 
   if (!d.flows.length) none();
   for (const f of d.flows) {
     h(3, join(f.stable_id, f.name));
+    const epA = ref(endpoint, f.endpoint_a_id);
+    const epB = ref(endpoint, f.endpoint_b_id);
     fields([
-      ["Direction", enumLabel(f.direction)],
+      ["Endpoint A", epA],
+      ["Endpoint B", epB],
+      ["Direction", flowDirection(f.direction, epA, epB)],
       ["Trigger", enumLabel(f.trigger_type)],
       ["Schedule (cron)", text(f.trigger_cron)],
       ["Trigger endpoint", ref(endpoint, f.trigger_endpoint_id)],

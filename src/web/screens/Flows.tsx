@@ -8,18 +8,26 @@ import { Pager } from "../components/Pager.tsx";
 import { Button, ErrorBox, Loading, ScreenHeader } from "../components/ui.tsx";
 import { EntityTable, type ColumnDef } from "../components/EntityTable.tsx";
 import type { FieldDef } from "../components/EntityForm.tsx";
-import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
+import { FLOW_DIRECTION, FLOW_DIRECTION_LABEL, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
 import { useCanWriteProject } from "../access.ts";
 import { FlowLinkRowPanel } from "../components/FlowLinkRowPanel.tsx";
 import { useListView, useOpenRecord } from "../listNav.ts";
+import { fkCol } from "../entitySchemas.ts";
 
 const opt = (values: readonly string[]) => values.map((v) => ({ value: v, label: v }));
 
 // Shared with FlowCreate (POST) and FlowDetail (PATCH); both send the form
 // values as-is.
 export const flowFields: FieldDef[] = [
+  // Two-column form: Name | Direction, then Endpoint A (left) | Endpoint B (right).
   { key: "name", label: "Name", kind: "text", required: true },
-  { key: "direction", label: "Direction", kind: "select", options: opt(FLOW_DIRECTION) },
+  { key: "direction", label: "Direction", kind: "select",
+    options: FLOW_DIRECTION.map((v) => ({ value: v, label: FLOW_DIRECTION_LABEL[v] })),
+    help: "Which way data moves between Endpoint A and Endpoint B." },
+  { key: "endpointAId", label: "Endpoint A", kind: "fk", fkKind: "endpoint",
+    help: "Side A of the direction (e.g. the endpoint the data is read from)." },
+  { key: "endpointBId", label: "Endpoint B", kind: "fk", fkKind: "endpoint",
+    help: "Side B of the direction (e.g. the endpoint the data is written to)." },
   { key: "triggerType", label: "Trigger", kind: "select", required: true, options: opt(FLOW_TRIGGER_TYPE) },
   { key: "triggerCron", label: "Cron (when schedule/poll)", kind: "text", placeholder: "@daily | @hourly | */5 * * * *" },
   { key: "triggerEndpointId", label: "Trigger endpoint (when webhook)", kind: "fk", fkKind: "endpoint" },
@@ -118,7 +126,10 @@ export function Flows(): JSX.Element {
           { key: "name", label: "Name" },
           { key: "trigger_type", label: "Trigger" },
           { key: "trigger_cron", label: "Cron" },
-          { key: "direction", label: "Dir" },
+          fkCol("endpoint_a_id", "Endpoint A", "endpoint"),
+          { key: "direction", label: "Dir",
+            render: (r) => FLOW_DIRECTION_LABEL[r.direction as keyof typeof FLOW_DIRECTION_LABEL] ?? r.direction },
+          fkCol("endpoint_b_id", "Endpoint B", "endpoint"),
           { key: "expected_volume", label: "Vol", className: "tabnum" },
           { key: "created_at_UTC", label: "Created" },
           ...(canWrite ? [actionColumn] : []),

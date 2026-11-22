@@ -344,7 +344,7 @@ A **flow** is one integration pipeline. It bundles an ordered set of mappings (e
 
 The scheduler fires `schedule` and `poll` flows in **DEV only**. Any flow can also be run on demand, in any environment the caller may use.
 
-A flow also has a `direction` (`a_to_b`, `b_to_a`, `bidirectional`), `operation_types` (comma-separated: `create`, `read`, `update`, `delete`, `upsert`), `delete_propagation` (`none` / `soft` / `hard`), `expected_volume`, and `notes`. Stable IDs are `FLOW-01`, `FLOW-02`, … per project.
+A flow names its two sides with `endpoint_a_id` (**Endpoint A**) and `endpoint_b_id` (**Endpoint B**), both optional, in the same project and different from each other. Its `direction` (`a_to_b`, `b_to_a`, `bidirectional`, shown as `A → B`, `B → A`, `A ↔ B`) says which way data moves between them. A flow also has `operation_types` (comma-separated: `create`, `read`, `update`, `delete`, `upsert`), `delete_propagation` (`none` / `soft` / `hard`), `expected_volume`, and `notes`. Stable IDs are `FLOW-01`, `FLOW-02`, … per project.
 
 A flow can have **flow dependencies** (`flow_dependency` rows): "FLOW-02 should not start until FLOW-01 has succeeded". They are declarative only; the engine does not block on them.
 

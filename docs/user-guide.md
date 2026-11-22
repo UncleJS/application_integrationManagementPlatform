@@ -163,7 +163,7 @@ The PDF is built on the server from the current database state each time you cli
 - the sections: Overview; People & RACI; Systems & endpoints; Connections & network; Credentials (locations and env var names, never secret values); Data mappings; Systems of record; Flows; Firewall rules; Requirements, rules & policies; Risks, assumptions & open questions; and Glossary;
 - a running header with the project's ID and name, and a footer with `Page n of m` and the license line, on every page except the title page.
 
-Each record is printed as a two-column field list, and lists of records as tables whose header row repeats on every page the table continues on. Empty values are shown as `—`. The file is named `<stable ID>-design-<yyyy-MM-dd>.pdf`, for example `PROJ-03-design-2026-11-22.pdf` (the date is the export date in UTC).
+A flow lists its **Endpoint A** and **Endpoint B**, and its **Direction** names them, for example `A → B (SYS-A.E1 – Customers → SYS-B.E1 – Invoices)`. Each record is printed as a two-column field list, and lists of records as tables whose header row repeats on every page the table continues on. Empty values are shown as `—`. People are listed alphabetically by name, and a person with more than one project role gets one row in **Project roles** with all their roles together (each role's notes are prefixed with the role). The file is named `<stable ID>-design-<yyyy-MM-dd>.pdf`, for example `PROJ-03-design-2026-11-22.pdf` (the date is the export date in UTC).
 
 The same file is available from the API as `GET /api/v1/projects/:projectId/export.pdf`; non-members get `404`. See [api-reference.md](./api-reference.md).
 
@@ -485,10 +485,11 @@ The same data is available from the API: `GET /api/v1/projects/:projectId/relati
 
 ## 7. Flows — creating and configuring
 
-The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Dir, Vol, Created. Under each active flow, two lines list its linked **Mappings** (in run order) and **Connections**, the first three of each with a count, the same way the Systems tab lists endpoints and people. A flow with none of either is marked "none yet — flow not ready". Each listed mapping or connection is a link that opens that record on the **Mappings** or **Connections** tab. **Manage mappings** and **Manage connections** open a window to link, unlink and reorder them, just like the **Mappings & connections** tab on the flow's own page. Viewers and locked projects see **View mappings** / **View connections** with no edit controls. **New flow** opens the create page (`/projects/<id>/flows/new`); **Create** opens the new flow's page:
+The **Flows** tab lists flows: ID (`FLOW-NN`), Name, Trigger, Cron, Endpoint A, Dir (`A → B`, `B → A` or `A ↔ B (both ways)`), Endpoint B, Vol, Created. Under each active flow, two lines list its linked **Mappings** (in run order) and **Connections**, the first three of each with a count, the same way the Systems tab lists endpoints and people. A flow with none of either is marked "none yet — flow not ready". Each listed mapping or connection is a link that opens that record on the **Mappings** or **Connections** tab. **Manage mappings** and **Manage connections** open a window to link, unlink and reorder them, just like the **Mappings & connections** tab on the flow's own page. Viewers and locked projects see **View mappings** / **View connections** with no edit controls. **New flow** opens the create page (`/projects/<id>/flows/new`); **Create** opens the new flow's page:
 
 - **Name** (required);
-- Direction;
+- Direction: `A → B`, `B → A` or `A ↔ B (both ways)`;
+- Endpoint A and Endpoint B, side by side (A on the left, B on the right): the two endpoints the flow moves data between. They name the "A" and "B" in Direction, must belong to the project and must be different. Both are optional;
 - **Trigger** (required): `schedule`, `poll`, `webhook` or `on_demand`;
 - Cron (when schedule/poll): `@minutely`, `@hourly`, `@daily` or `*/N * * * *`;
 - Trigger endpoint (when webhook);

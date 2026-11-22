@@ -3,7 +3,7 @@
 import { Elysia, type Static, t } from "elysia";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { rawPool } from "../../db/client.ts";
-import { NotFoundError } from "../../shared/errors.ts";
+import { NotFoundError, ValidationError } from "../../shared/errors.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { assertProjectWritable, assertSameProject } from "../../repo/scope.ts";
@@ -14,6 +14,8 @@ import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
 
 const flowBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
+  endpointAId: t.Optional(t.Integer({ minimum: 1 })),
+  endpointBId: t.Optional(t.Integer({ minimum: 1 })),
   direction: t.Optional(literalUnion(FLOW_DIRECTION)),
   triggerType: literalUnion(FLOW_TRIGGER_TYPE),
   triggerCron: t.Optional(t.String({ maxLength: 64 })),
@@ -29,11 +31,18 @@ type FlowBody = Static<typeof flowBody>;
 const linkBody = t.Object({ id: t.Integer({ minimum: 1 }), ordinal: t.Optional(t.Integer({ minimum: 0 })) });
 
 const FLOW_COLS: Record<string, string> = {
-  name: "name", direction: "direction", triggerType: "trigger_type",
+  name: "name", endpointAId: "endpoint_a_id", endpointBId: "endpoint_b_id", direction: "direction", triggerType: "trigger_type",
   triggerCron: "trigger_cron", triggerEndpointId: "trigger_endpoint_id",
   operationTypes: "operation_types", deletePropagation: "delete_propagation",
   expectedVolume: "expected_volume", orderingNotes: "ordering_notes", notes: "notes",
 };
+
+// Endpoints A and B are the sides `direction` refers to; they must differ.
+function assertDistinctEndpoints(a: unknown, b: unknown): void {
+  if (a != null && b != null && Number(a) === Number(b)) {
+    throw new ValidationError("endpointAId and endpointBId must be different endpoints", { field: "endpointBId" });
+  }
+}
 
 const connLinkParams = numericParams("id", "connectionId");
 const mapLinkParams = numericParams("id", "mappingId");
@@ -63,11 +72,14 @@ export const flowRoutes = new Elysia({ name: "flows" })
       run: async (conn) => {
         await assertProjectWritable(conn, projectId);
         await assertSameProject(conn, "endpoint", b.triggerEndpointId, projectId, { field: "triggerEndpointId" });
+        await assertSameProject(conn, "endpoint", b.endpointAId, projectId, { field: "endpointAId" });
+        await assertSameProject(conn, "endpoint", b.endpointBId, projectId, { field: "endpointBId" });
+        assertDistinctEndpoints(b.endpointAId, b.endpointBId);
         const stableId = await issueProjectScopedStableId(conn, projectId, "flow");
         const [res] = await conn.query<ResultSetHeader>(
-          `INSERT INTO flow (project_id, stable_id, name, direction, trigger_type, trigger_cron, trigger_endpoint_id, operation_types, delete_propagation, expected_volume, ordering_notes, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
-          [projectId, stableId, b.name, b.direction ?? "a_to_b", b.triggerType,
+          `INSERT INTO flow (project_id, stable_id, name, endpoint_a_id, endpoint_b_id, direction, trigger_type, trigger_cron, trigger_endpoint_id, operation_types, delete_propagation, expected_volume, ordering_notes, notes, created_at_UTC, updated_at_UTC)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+          [projectId, stableId, b.name, b.endpointAId ?? null, b.endpointBId ?? null, b.direction ?? "a_to_b", b.triggerType,
             b.triggerCron ?? null, b.triggerEndpointId ?? null,
             b.operationTypes ?? "upsert", b.deletePropagation ?? "none",
             b.expectedVolume ?? null, b.orderingNotes ?? null, b.notes ?? null],
@@ -87,8 +99,15 @@ export const flowRoutes = new Elysia({ name: "flows" })
     if (set.delete_propagation === null) set.delete_propagation = "none";
     return updateRow({
       actor, requestId, table: "flow", entityType: "flow", id, projectId, set,
-      beforeWrite: async (conn) => {
+      beforeWrite: async (conn, cur) => {
         await assertSameProject(conn, "endpoint", b.triggerEndpointId, projectId, { field: "triggerEndpointId" });
+        await assertSameProject(conn, "endpoint", b.endpointAId, projectId, { field: "endpointAId" });
+        await assertSameProject(conn, "endpoint", b.endpointBId, projectId, { field: "endpointBId" });
+        // Compare against the stored side when only one of A / B is sent.
+        assertDistinctEndpoints(
+          "endpoint_a_id" in set ? set.endpoint_a_id : cur.endpoint_a_id,
+          "endpoint_b_id" in set ? set.endpoint_b_id : cur.endpoint_b_id,
+        );
       },
     });
   }, { params: idParams, body: patchSchema(flowBody), detail: { tags: ["flows"], summary: "Update flow" } })

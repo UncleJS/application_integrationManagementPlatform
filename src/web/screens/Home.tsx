@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { LOCK_LABEL, MeContext } from "../access.ts";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
-import { Card, CardBody, CardHeader, Empty, ErrorBox, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
+import { Card, CardBody, CardHeader, Empty, ErrorBox, LinkButton, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
 
 const RECENT = 10;
 
@@ -38,7 +38,6 @@ const STEPS: { tab: string; label: string; what: string }[] = [
   { tab: "validate", label: "Validate", what: "see what is still missing" },
 ];
 
-const linkBtn = "inline-flex items-center rounded-md border border-border bg-elevated px-3 py-1.5 text-sm text-foreground hover:bg-surface";
 
 export function Home(): JSX.Element {
   const me = useContext(MeContext);
@@ -69,8 +68,8 @@ export function Home(): JSX.Element {
         subtitle={me ? `Signed in as ${me.email} (${me.role})` : undefined}
         actions={
           <div className="flex gap-2">
-            <Link to="/projects" className={linkBtn}>All projects</Link>
-            <a href="/docs" target="_blank" rel="noreferrer" className={linkBtn}>API docs</a>
+            <LinkButton to="/projects">All projects</LinkButton>
+            <LinkButton href="/docs" target="_blank" rel="noreferrer">API docs</LinkButton>
           </div>
         }
       />

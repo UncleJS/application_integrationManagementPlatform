@@ -284,7 +284,7 @@ export function RelationshipMap(): JSX.Element {
                   {reqs.map((n) => (
                     <li key={n.key}>
                       <Link to={`/projects/${projectId}/${n.tab}`} title={n.label}
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-elevated px-2 py-1 text-foreground hover:bg-surface">
+                        className="inline-flex items-center gap-1 rounded-md border border-accent bg-accent/10 px-2 py-1 text-foreground hover:bg-accent/25">
                         <Pill>{n.stableId}</Pill><span className="max-w-[24ch] truncate">{n.label}</span>
                       </Link>
                     </li>

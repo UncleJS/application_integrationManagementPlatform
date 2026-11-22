@@ -132,12 +132,17 @@ button.tab-item.tab-active:hover {
    utility can override the text colour: the text keeps --accent-fg on a
    slightly shifted background in both themes. */
 button.btn.btn-primary:hover:not(:disabled),
-button.btn.btn-primary:focus-visible {
+button.btn.btn-primary:focus-visible,
+a.btn.btn-primary:hover,
+a.btn.btn-primary:focus-visible {
   background-color: rgb(var(--accent-hover));
   color: rgb(var(--accent-fg));
 }
+a.btn { text-decoration: none; }
 button.btn.btn-danger:hover:not(:disabled),
-button.btn.btn-danger:focus-visible {
+button.btn.btn-danger:focus-visible,
+a.btn.btn-danger:hover,
+a.btn.btn-danger:focus-visible {
   background-color: rgb(var(--danger-hover));
   color: rgb(var(--accent-fg));
 }

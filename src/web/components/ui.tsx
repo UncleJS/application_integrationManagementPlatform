@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
 import React from "react";
+import { Link } from "react-router-dom";
 
 // Hand-rolled minimal "shadcn-style" primitives. Every text element uses
 // text-foreground per the global standard (never muted/zinc/gray/slate).
@@ -17,17 +18,28 @@ const VARIANT: Record<Variant, string> = {
   ghost: PRIMARY_LOOK,
 };
 
+/** The one button look. Use it (via Button / LinkButton) for anything that
+ *  should read as a button, so no control fades into the dark surfaces. */
+export function buttonCls(variant: Variant = "primary", extra = ""): string {
+  return `btn inline-flex items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 ${VARIANT[variant]} ${extra}`;
+}
+
 export function Button(
   { variant = "primary", className = "", type = "button", ...rest }:
   { variant?: Variant } & React.ButtonHTMLAttributes<HTMLButtonElement>,
 ) {
-  return (
-    <button
-      type={type}
-      {...rest}
-      className={`btn inline-flex items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 ${VARIANT[variant]} ${className}`}
-    />
-  );
+  return <button type={type} {...rest} className={buttonCls(variant, className)} />;
+}
+
+/** A link that looks like a Button: `to` for in-app routes, `href` for
+ *  external / new-tab targets (e.g. the API docs). */
+export function LinkButton(
+  { variant = "primary", className = "", to, href, ...rest }:
+  { variant?: Variant; to?: string; href?: string } & React.AnchorHTMLAttributes<HTMLAnchorElement>,
+) {
+  const cls = buttonCls(variant, className);
+  if (to != null) return <Link to={to} {...rest} className={cls} />;
+  return <a href={href} {...rest} className={cls} />;
 }
 
 export function Card({ className = "", children }: { className?: string; children: React.ReactNode }) {

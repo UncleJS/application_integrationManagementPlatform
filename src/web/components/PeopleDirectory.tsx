@@ -12,7 +12,7 @@ import { useBackToList, useListView, useOpenRecord, useReplaceRecord } from "../
 import { Pager } from "./Pager.tsx";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Loading, Notice, Pill, ScreenHeader } from "./ui.tsx";
 import { EntityTable, type ColumnDef } from "./EntityTable.tsx";
-import { EntityForm } from "./EntityForm.tsx";
+import { EntityForm, type FieldDef } from "./EntityForm.tsx";
 import { formatUTCToLocal } from "./DateTimeInput.tsx";
 import { rowToFormValues } from "../rowMap.ts";
 import { personFields, SCOPE_LABEL, type PersonRow, type PersonScope } from "../personFields.ts";
@@ -34,6 +34,7 @@ export interface PeopleDirectoryDef {
   listPath: string;           // page that shows the list (Close returns here)
   recordPath: (id: number | "new") => string;
   noun: string;               // "global contact", "client contact"
+  fields?: FieldDef[];        // form fields; defaults to personFields
 }
 
 const listColumns: ColumnDef<PersonRow>[] = [
@@ -132,7 +133,7 @@ export function DirectoryPersonCreate({ dir, canWrite, title, description }: {
         <Card>
           <CardHeader>{title}</CardHeader>
           <CardBody>
-            <EntityForm fields={personFields} submitLabel="Create" onSubmit={async (vals) => {
+            <EntityForm fields={dir.fields ?? personFields} submitLabel="Create" onSubmit={async (vals) => {
               const p = await api.post<PersonRow>(dir.apiBase, vals as any);
               if (p?.id != null) replaceRecord(dir.recordPath(p.id)); else back();
             }} />
@@ -209,7 +210,7 @@ export function DirectoryPersonDetail({ dir, personId, canWrite, description }: 
         <Card>
           <CardHeader>Edit contact</CardHeader>
           <CardBody>
-            <EntityForm key={`${row.id}-${tick}`} fields={personFields} initial={rowToFormValues(row, personFields)} submitLabel="Save changes"
+            <EntityForm key={`${row.id}-${tick}`} fields={dir.fields ?? personFields} initial={rowToFormValues(row, dir.fields ?? personFields)} submitLabel="Save changes"
               onSubmit={async (vals) => { await api.patch(url, vals as any); back(); }} />
           </CardBody>
         </Card>

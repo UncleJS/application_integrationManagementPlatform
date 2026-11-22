@@ -370,6 +370,13 @@ A second active Accountable on the same work item returns `409`.
 | `GET` | `/clients/:clientId/people[?q&includeArchived=true]`, `/clients/:clientId/people/:id`, `/clients/:clientId/people/:id/projects` | Client read | The client's people |
 | `POST` / `PATCH` | `/clients/:clientId/people`, `/clients/:clientId/people/:id`, `…/:id/archive`, `…/:id/restore` | Global `admin` or `client_admin` | Write the client's people. An archived client is rejected |
 
+**Owning company.** While the platform's owning company is set (see below), every global person's `org` is that company: `POST /people`, `PATCH /people/:id` (when `org` is sent), promotion with `scope: "global"`, and the global person created for a user all store the owner's name, whatever `org` the body carries.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/settings` | Any signed-in user | Platform settings: `{ownerCompanyName, ownerCompanyCode, updatedAtUTC}` (each `null` when unset) |
+| `PATCH` | `/settings` | Global `admin` | Body `{ownerCompanyName?, ownerCompanyCode?}`; `""` or `null` clears a value. Setting a name also sets `org` on every global person (archived ones too). `422` if the code has characters other than letters, digits, `-` and `_`. Audited as `update` of `platform_setting` #1 |
+
 A change to a central person shows on every project it is on. Directory edits are audited with `project_id` NULL; adding, removing and promoting on a project are audited on that project.
 
 **People roles.** The list a `project_person.role` must come from is the built-in defaults (`sponsor`, `delivery_manager`, `project_manager`, `business_analyst`, `solution_architect`, `lead_engineer`, `integration_developer`, `system_sme`, `firewall_engineer`, `security_approver`, `tester`, `product_owner`), plus the client's active options, plus the project's own active options. Options can only be added: built-ins and inherited options can't be hidden. Option errors:

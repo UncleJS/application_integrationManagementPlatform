@@ -7,6 +7,7 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import type { Actor } from "./context.ts";
 import { auditSideEffect } from "./withAudit.ts";
 import { ConflictError, ValidationError } from "../shared/errors.ts";
+import { ownerOrg } from "./platformSettings.ts";
 
 type Q = Pick<PoolConnection, "query">;
 
@@ -96,9 +97,9 @@ export async function findOrCreateGlobalPersonForUser(
   );
   if (!u[0]) throw new ValidationError("userId must reference an active user", { field: "userId", id: userId });
   const [res] = await conn.query<ResultSetHeader>(
-    `INSERT INTO person (scope_type, user_id, full_name, email, created_at_UTC, updated_at_UTC)
-     VALUES ('global', ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
-    [userId, u[0].display_name, u[0].email],
+    `INSERT INTO person (scope_type, user_id, full_name, email, org, created_at_UTC, updated_at_UTC)
+     VALUES ('global', ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+    [userId, u[0].display_name, u[0].email, await ownerOrg(conn)],
   );
   if (audit) {
     await auditSideEffect(conn, {

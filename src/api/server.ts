@@ -12,6 +12,7 @@ import { authRoutes } from "./routes/auth.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { memberRoutes } from "./routes/members.ts";
 import { adminUserRoutes } from "./routes/admin-users.ts";
+import { settingsRoutes } from "./routes/settings.ts";
 import { groupRoutes } from "./routes/groups.ts";
 import { clientRoutes } from "./routes/clients.ts";
 import { roleRoutes } from "./routes/roles.ts";
@@ -158,6 +159,7 @@ export const app = baseApp
       .use(projectRoutes)
       .use(memberRoutes)
       .use(adminUserRoutes)
+      .use(settingsRoutes)
       .use(groupRoutes)
       .use(clientRoutes)
       .use(roleRoutes)

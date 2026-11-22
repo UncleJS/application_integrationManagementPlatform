@@ -176,7 +176,7 @@ Every person has a **scope**:
 
 - **Project person**: belongs to one project only. This is what you get when you add somebody on a project's People tab, and every person created before central people existed.
 - **Client person**: kept once in the client's **People** directory. It can be added to any project of that client.
-- **Global person**: kept once in the platform-wide **People** directory (Admin). It can be added to any project.
+- **Global person**: kept once in the platform-wide **People** directory (Admin). It can be added to any project. The platform's own users are global people. While the platform's **owning company** is set (Admin > Settings, [`platform_setting`](./data-model.md#platform_setting)), it is the `org` of every global person and can't be changed per person.
 
 Client and global people are *central*. A central person is put on a project by a **membership** (`project_person_member`), so the same human is not re-created on every project. A project's people are its own project people plus its central members; only those can be used in the project's roles, RACI, system and connection links. Removing a member from a project ends the membership, but the RACI, system, connection and role rows already made stay as history.
 

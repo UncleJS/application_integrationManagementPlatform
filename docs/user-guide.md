@@ -57,6 +57,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [18.1 Users](#181-users)
   - [18.2 Groups](#182-groups)
   - [18.3 People directory](#183-people-directory)
+  - [18.4 Settings: the owning company](#184-settings-the-owning-company)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
 
@@ -352,7 +353,7 @@ A role cannot be changed in place: remove the assignment and add it again with t
 
 **Systems and connections.** On the **Systems** and **Connections** tabs, each active row has a line such as "└─ RACI: Bob Lead (Accountable), Cara CRM SME (Responsible)" with a **Manage RACI** button that opens a dialog with the same controls as the panel. Viewers and locked projects see **View RACI** instead, with no edit controls.
 
-**The RACI tab.** The **RACI** tab (just before **People**) is a read-only matrix of every work item with assignments against the people in the project: work items are the rows (Project, Systems, Connections, Flows, then any others), people are the columns, and each cell shows the role letter. A legend explains R, A, C and I. The project and flow rows are flagged **No Accountable** when they have none. Each work item is a link to its record. Narrow the matrix with the **work item type** filter, or tick **Missing Accountable only** to see just the rows that still need one. Use it as the RACI check before sign-off.
+**The RACI tab.** The **RACI** tab (just before **People**) is a read-only matrix of every work item with assignments against the people in the project: work items are the rows (Project, Systems, Connections, Flows, then any others), people are the columns, and each cell shows the role letter. A legend explains R, A, C and I. The project and flow rows are flagged **No Accountable** when they have none. Each work item is a link to its record. Narrow the matrix with the **work item type** filter, or tick **Missing Accountable only** to see just the rows that still need one. Every active person on the project's People list (its own people and the central people added to it) appears as a column, even with no RACI assignments yet; an archived person still appears while they hold an assignment, and the filters only narrow the work-item rows, not the people columns. Use it as the RACI check before sign-off.
 
 Rules that affect you:
 
@@ -741,7 +742,7 @@ stateDiagram-v2
 
 ## 18. Platform admin: users and groups
 
-Platform admins see **Admin** in the header. It has three tabs, **Users**, **Groups** and **People**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
+Platform admins see **Admin** in the header. It has four tabs, **Users**, **Groups**, **People** and **Settings**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -779,8 +780,21 @@ The **People** tab is the global people directory: contacts that can be added to
 - **New person** adds a global contact; clicking a row opens it to **Edit**. **Archive** / **Restore** (tick **Show archived** to see archived people).
 - A person's record shows **Used on projects**: every project it is on, with a link.
 - A change here shows on every project the person is on.
+- While an owning company is set ([18.4](#184-settings-the-owning-company)), **Organisation** is not editable here: every global person shows the owning company.
 
 Only platform admins can change the global directory. Every signed-in user can read it, and editors find its people through **Add from directory** on a project's People tab. Client contacts are kept on the client page instead ([section 16](#16-clients)).
+
+[↑ Back to TOC](#table-of-contents)
+
+### 18.4 Settings: the owning company
+
+The **Settings** tab holds platform-wide settings. **Owning company** is the company that owns this integration platform, with an optional short **Company code** (letters, digits, `-` and `_`). Press **Save changes** to apply it.
+
+- While an owning company is set, it is the **Organisation** of every global person: the platform's own users (the global person made for a user, for example when a user is added to a project's People or appointed integration manager) and the global contacts in **Admin > People**. Saving replaces the Organisation of all existing global people at once; new and promoted global people get it automatically, and the field is read-only for them.
+- Client and project people keep their own Organisation.
+- Clear **Owning company** and save to switch this off. Global people keep the value they had, and their Organisation can be edited again.
+
+Every signed-in user can read the settings; only platform admins can change them. Changes are recorded in the audit log.
 
 [↑ Back to TOC](#table-of-contents)
 

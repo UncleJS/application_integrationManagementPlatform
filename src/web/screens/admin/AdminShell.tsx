@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (C) 2026 Jaco Steyn
-// Platform admin area: users, groups and the global people directory. Only platform admins get in.
+// Platform admin area: users, groups, the global people directory and settings. Only platform admins get in.
 import React from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { RequireAdmin } from "../../access.ts";
@@ -10,6 +10,7 @@ const TABS = [
   { to: "users", label: "Users" },
   { to: "groups", label: "Groups" },
   { to: "people", label: "People" },
+  { to: "settings", label: "Settings" },
 ];
 
 export function AdminShell(): JSX.Element {

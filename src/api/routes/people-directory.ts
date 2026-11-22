@@ -18,6 +18,7 @@ import {
   PEOPLE_COLS, activeMembershipId, centralPersonError, findOrCreateGlobalPersonForUser, insertMembership,
   loadPersonOnProject,
 } from "../../repo/people.ts";
+import { ownerOrg } from "../../repo/platformSettings.ts";
 import { ConflictError, NotFoundError, ValidationError } from "../../shared/errors.ts";
 import {
   authPlugin, isAdmin, requireAdmin, requireClientAdmin, requireClientRead, requireProjectWrite, visibleProjectsFilter,
@@ -153,6 +154,8 @@ function scopeRoutes(s: ScopeDef) {
           await s.assertWritable(conn, parentId);
           const row: Record<string, unknown> = { ...pickCols(body, PEOPLE_COLS), scope_type: s.type };
           if (s.type === "client") row.client_id = parentId;
+          // Global people belong to the owning company (Admin > Settings) while one is set.
+          if (s.type === "global") { const org = await ownerOrg(conn); if (org) row.org = org; }
           const cols = Object.keys(row);
           const [res] = await conn.query<ResultSetHeader>(
             `INSERT INTO person (${cols.map(safeCol).join(",")}, created_at_UTC, updated_at_UTC)
@@ -187,6 +190,7 @@ function scopeRoutes(s: ScopeDef) {
         run: async (conn) => {
           if (!(await loadDirPerson(conn, s, parentId, id))) throw new NotFoundError(`person #${id} not found`);
           await s.assertWritable(conn, parentId);
+          if (s.type === "global" && "org" in set) { const org = await ownerOrg(conn); if (org) set.org = org; }
           const cols = Object.keys(set);
           if (cols.length > 0) {
             await conn.query<ResultSetHeader>(
@@ -410,9 +414,9 @@ const projectRoutes = new Elysia({ name: "people-directory:project" })
           if (dup[0]) throw new ConflictError("duplicate_user_person", { personId: Number(dup[0].id), userId: Number(cur.user_id) });
         }
         await conn.query<ResultSetHeader>(
-          `UPDATE person SET scope_type = ?, project_id = NULL, client_id = ?, updated_at_UTC = UTC_TIMESTAMP(6)
+          `UPDATE person SET scope_type = ?, project_id = NULL, client_id = ?, org = COALESCE(?, org), updated_at_UTC = UTC_TIMESTAMP(6)
             WHERE id = ? AND scope_type = 'project' AND project_id = ?`,
-          [scope, scope === "client" ? clientId : null, id, projectId],
+          [scope, scope === "client" ? clientId : null, scope === "global" ? await ownerOrg(conn) : null, id, projectId],
         );
         await insertMembership(conn, projectId, id, { actor, requestId });
         return (await loadPersonOnProject(conn, projectId, id))!;

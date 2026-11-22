@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Jaco Steyn
 // RACI tab: a read-only, project-wide matrix of who is Responsible,
 // Accountable, Consulted and Informed for each work item. Rows are work items
-// grouped by type, columns are the people holding any active assignment.
+// grouped by type, columns are every active person on the project's People
+// list (even with no assignments) plus anyone holding an active assignment.
 // The project row and every active flow are always listed so a missing
 // Accountable stands out (validation requires one on the project; preflight
 // warns per flow). Assignments are edited on Overview, Flow detail, Systems
@@ -174,9 +175,15 @@ export function Raci(): JSX.Element {
     }
     for (const row of rows.values()) for (const l of row.roles.values()) l.sort((a, b) => ROLES.indexOf(a) - ROLES.indexOf(b));
 
-    const columns = [...new Set(raci.map((r) => Number(r.person_id)))]
+    // Columns: every active person on the project's People list (own rows
+    // plus active central members), even without assignments, plus anyone
+    // (e.g. an archived person) who still holds an active assignment.
+    const columnIds = new Set<number>();
+    for (const p of lists.people ?? []) if (p.archived_at_UTC == null) columnIds.add(Number(p.id));
+    for (const r of raci) columnIds.add(Number(r.person_id));
+    const columns = [...columnIds]
       .map((id) => ({ id, name: people.get(id) ?? `Person #${id}` }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
 
     const order = (t: string) => { const i = TYPE_ORDER.indexOf(t); return i < 0 ? TYPE_ORDER.length : i; };
     const groups = new Map<string, MatrixRow[]>();
@@ -239,7 +246,7 @@ export function Raci(): JSX.Element {
             {missingCount > 0 && <Pill tone="warning">{missingCount} without an Accountable</Pill>}
           </div>
 
-          {model.columns.length === 0 && (
+          {raci?.length === 0 && (
             <Empty>No RACI assignments yet. Add them on the Overview, Flow detail, Systems or Connections screens.</Empty>
           )}
 

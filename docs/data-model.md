@@ -28,6 +28,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [`client`](#client)
   - [`user_group`](#user_group)
   - [`user_group_member`](#user_group_member)
+  - [`platform_setting`](#platform_setting)
   - [`role_assignment`](#role_assignment)
   - [Effective roles](#effective-roles)
 - [ID sequencing](#id-sequencing)
@@ -328,6 +329,20 @@ Added in `0005`. Membership of a user in a group.
 
 [↑ Back to TOC](#table-of-contents)
 
+### `platform_setting`
+
+Added in `0011`. Platform-wide settings, exactly one row (`id = 1`, enforced by the check `chk_platform_setting_single`; seeded by the migration and recreated by `PATCH /settings` if missing).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TINYINT UNSIGNED PK | always `1` |
+| `owner_company_name` | VARCHAR(255) NULL | the company that owns the platform; while set, it is `person.org` of every global person |
+| `owner_company_code` | VARCHAR(32) NULL | optional short code (letters, digits, `-`, `_`) |
+| `updated_by` | FK → app_user NULL | last admin to change it |
+| `created_at_UTC`, `updated_at_UTC` | DATETIME(6) | UTC |
+
+[↑ Back to TOC](#table-of-contents)
+
 ### `role_assignment`
 
 Added in `0005`. A role granted to a user or a group, at client or project scope.
@@ -514,7 +529,7 @@ Client and global people are *central*: they are kept once and added to projects
 | `project_id` | FK → project NULL | set only when `scope_type = 'project'` (NOT NULL before `0009`) |
 | `user_id` | FK → app_user NULL | since `0005`; links the contact to a platform user (set when the user is appointed integration manager). **Unique among active**: `(project_id, user_id_active)` for project people; one active global person per user (generated `global_user_active`, unique) |
 | `full_name` | VARCHAR(255) | |
-| `email`, `phone`, `channel`, `org`, `department` | various | optional |
+| `email`, `phone`, `channel`, `org`, `department` | various | optional. For a global person, `org` is the owning company while [`platform_setting`](#platform_setting)`.owner_company_name` is set |
 | `notes` | TEXT | area of knowledge or ownership |
 | `redacted_at_UTC` | DATETIME(6) | PII marker |
 

@@ -184,6 +184,39 @@ wants_help() {
   return 1
 }
 
+# Remove a pod or container (kind: pod|container) and tolerate it vanishing
+# concurrently, e.g. the Quadlet pod service's ExecStopPost removing the pod
+# while we run: "no such pod/container" errors count as success. Retries a few
+# times, then succeeds only if the object is really gone. Never fatal itself.
+rm_gone() {
+  local kind="$1" name="$2" _
+  for _ in 1 2 3; do
+    podman "${kind}" exists "${name}" >/dev/null 2>&1 || return 0
+    podman "${kind}" rm -f --ignore "${name}" >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  podman "${kind}" exists "${name}" >/dev/null 2>&1 || return 0
+  warn "could not remove ${kind} ${name}"
+  return 1
+}
+
+# Wait (bounded, default 30 s) until none of the given systemd user units is
+# active/deactivating, so asynchronous ExecStopPost cleanup has finished.
+wait_units_inactive() {
+  local timeout="${WAIT_TIMEOUT:-30}" waited=0 u busy
+  while :; do
+    busy=0
+    for u in "$@"; do
+      case "$(systemctl --user is-active "${u}" 2>/dev/null || true)" in
+        active|activating|deactivating|reloading) busy=1 ;;
+      esac
+    done
+    (( busy )) || return 0
+    (( waited < timeout )) || { warn "units still busy after ${timeout}s"; return 1; }
+    sleep 1; waited=$((waited + 1))
+  done
+}
+
 require_podman() {
   command -v podman >/dev/null 2>&1 || die "podman not found in PATH"
 }

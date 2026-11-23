@@ -8,6 +8,7 @@ import { FlowLinksPanel } from "../components/FlowLinksPanel.tsx";
 import { RaciPanel } from "../components/RaciPanel.tsx";
 import { ImplementationPanel } from "../components/ImplementationPanel.tsx";
 import { DriftReport } from "../components/DriftReport.tsx";
+import { DeployPanel } from "../components/DeployPanel.tsx";
 import { usePlatformSettings } from "../platformSettings.ts";
 import { Tabs } from "../components/Tabs.tsx";
 import { EntityForm } from "../components/EntityForm.tsx";
@@ -38,7 +39,7 @@ export function FlowDetail(): JSX.Element {
   // The Implementation tab exists only while the optional execution adapter is on.
   const settings = usePlatformSettings();
   const adapterOn = settings?.executionAdapterEnabled === true;
-  // The Drift tab needs both optional adapters (a linked workflow and a design release).
+  // The Drift and Deploy tabs need both optional adapters (n8n and the Git target).
   const driftOn = adapterOn && settings?.gitTargetEnabled === true;
 
   useEffect(() => {
@@ -99,6 +100,9 @@ export function FlowDetail(): JSX.Element {
         ) },
         { key: "drift", label: "Drift", hidden: !(driftOn && flowId && flow.project_id != null), content: driftOn && flowId && flow.project_id != null && (
           <DriftReport base={`/api/v1/flows/${flowId}/drift`} projectId={String(flow.project_id)} showFlow={false} />
+        ) },
+        { key: "deploy", label: "Deploy", hidden: !(driftOn && flowId && flow.project_id != null), content: driftOn && flowId && flow.project_id != null && (
+          <DeployPanel flowId={Number(flowId)} projectId={Number(flow.project_id)} />
         ) },
       ]} />
     </div>

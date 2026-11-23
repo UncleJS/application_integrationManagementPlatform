@@ -50,6 +50,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [`execution`](#execution)
   - [`git`](#git)
   - [`drift`](#drift)
+  - [`deploy`](#deploy)
   - [`ci`](#ci)
 - [API-only by design](#api-only-by-design)
 - [API examples with `curl`](#api-examples-with-curl)
@@ -61,6 +62,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
   - [Run the completeness check](#run-the-completeness-check)
   - [Link a flow to an n8n workflow](#link-a-flow-to-an-n8n-workflow)
   - [Run the drift check from CI](#run-the-drift-check-from-ci)
+  - [Generate and deploy a flow](#generate-and-deploy-a-flow)
 - [License](#license)
 
 ## Conventions
@@ -702,17 +704,40 @@ The answer is `{enabled, release, status, counts, items}`, and the `POST` routes
 - `status`: the overall status: `no_release`, `drift` (any link drifts), `error` (a check failed), `unchecked` (a link has no result yet, or one made against an older release), else `in_sync`.
 - `counts`: `{error, warning, info}` over all links.
 - `truncated`: `true` when the project has more than 200 active links; the rest are not checked or listed, and an otherwise `in_sync` status becomes `unchecked`.
-- `items[]`: `implementation_id`, `flow_id`, `flow_stable_id`, `flow_name`, `environment`, `workflow_id`, `workflow_name`, `workflow_url`, `status` (`in_sync`, `drift`, `error`, `no_release`, `unchecked`), `error_count`, `warning_count`, `info_count`, `findings[]` (`{severity, rule, message, entityRef, nodeName}`, errors first), `message`, `release_version`, `stale`, `checked_at_UTC`, `checked_via` (`sync`, `manual`, `ci`, `release`) and `checked_by_name`.
+- `items[]`: `implementation_id`, `flow_id`, `flow_stable_id`, `flow_name`, `environment`, `workflow_id`, `workflow_name`, `workflow_url`, `status` (`in_sync`, `drift`, `error`, `no_release`, `unchecked`), `error_count`, `warning_count`, `info_count`, `findings[]` (`{severity, rule, message, entityRef, nodeName}`, errors first), `message`, `release_version`, `stale`, `checked_at_UTC`, `checked_via` (`sync`, `manual`, `ci`, `release`, `deploy`) and `checked_by_name`.
 
 Results are also refreshed after each successful sync of a link (background sync and **Refresh**) and in the background after each release. Rules and severities are listed in [`integration-adapters-design.md`](./integration-adapters-design.md#phase-3-drift-check); a link drifts on any error or warning, notes (`info`) never make it drift. A credential location whose store location is `n8n:<credential name>` (or `n8n:<ID>`) documents an n8n credential.
 
-**API tokens** for CI (platform admin):
+**API tokens** for CI (platform admin; scope `deploy:write` is for the [`deploy`](#deploy) route in [`ci`](#ci)):
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | `GET` | `/admin/api-tokens[?includeRevoked=true]` | Global `admin` | List tokens: `name`, `token_prefix`, `scopes`, `client_id`/`client_name`, `notes`, `created_by_name`, `created_at_UTC`, `expires_at_UTC`, `last_used_at_UTC`, `revoked_at_UTC`. Never the token or its hash |
-| `POST` | `/admin/api-tokens` | Global `admin` | Body `{name, scopes: ("drift:read"\|"drift:check")[], clientId?, expiresAtUTC?, notes?}`. `expiresAtUTC` is full ISO 8601 in the future (`2027-01-31T00:00:00Z`), `null` = never. Returns the row plus `token` (`imp_…`), **the only time it is shown**. `409` for a duplicate active name or an archived client. Audited (the hash is left out of the snapshot) |
+| `POST` | `/admin/api-tokens` | Global `admin` | Body `{name, scopes: ("drift:read"\|"drift:check"\|"deploy:write")[], clientId?, expiresAtUTC?, notes?}`. `expiresAtUTC` is full ISO 8601 in the future (`2027-01-31T00:00:00Z`), `null` = never. Returns the row plus `token` (`imp_…`), **the only time it is shown**. `409` for a duplicate active name or an archived client. Audited (the hash is left out of the snapshot) |
 | `POST` | `/admin/api-tokens/:id/revoke` | Global `admin` | Revoke; the token stops working at once. `409` when already revoked. Audited as `archive` |
+
+[↑ Back to TOC](#table-of-contents)
+
+### `deploy`
+
+Generate and deploy (Phase 4 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-4-generate-and-deploy), `src/api/routes/generate.ts`, `src/api/routes/deploy.ts`, `src/generate/`, `src/deploy/`). IMP generates an inactive n8n workflow skeleton for a flow, delivers it as a pull request on the client's Git target ([`git`](#git)), and deploys the merged workflow to the n8n target of an environment ([`execution`](#execution)). It is on only while both `executionAdapterEnabled` and `gitTargetEnabled` are on (like [`drift`](#drift)). Otherwise the `GET` routes return `{ "enabled": false, "items": [] }` and the `POST` routes return `409 {"error":"deploy_disabled"}`.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `POST` | `/flows/:id/generate` | Integration manager | Generate a skeleton and open its pull request. No body. Returns `{id, status, message, branch, prUrl, warnings[]}` (`warnings[]`: `{code, message}`). A failed push or pull request is not an HTTP error: the row stays `pushed` or `failed` and can be retried |
+| `GET` | `/flows/:id/generations` | Read | `{enabled, items}`, newest first (at most 50): `id`, `design_release_id`, `release_tag`, `branch`, `base_branch`, `path`, `commit_sha`, `pr_number`, `pr_url`, `status` (`pending`, `pushed`, `pr_open`, `failed`), `message`, `warnings_json`, `generated_at_UTC`, `updated_at_UTC`, `generated_by_name` |
+| `POST` | `/workflow-generations/:id/retry` | Integration manager | Push the branch and open the pull request again, from the same release and with the same files |
+| `POST` | `/flows/:id/deploy` | Integration manager | Body `{environment, commitSha?, activate?}`. `environment` is an environment code (`DEV`); `commitSha` is a full hex commit ID on the Git target's branch (default: its head); `activate` (default `false`) activates the workflow. Returns `{id, status: "ok", environment, commitSha, workflowId, errorWorkflowId, workflowUrl, activated, activationError, flowImplementationId, created, sync}`. When n8n refuses to activate the workflow (for example a credential still to pick), the deploy still succeeds and links it: `activated` is `false` and `activationError` says why |
+| `GET` | `/flows/:id/deployments` | Read | `{enabled, items}`: deployments of the flow, newest first |
+| `GET` | `/projects/:projectId/deployments` | Read | `{enabled, items}`: deployments of every flow of the project (at most 200) |
+
+**Generate.** Gates: the project is approved or locked (`409 generate_requires_approval`), the flow has no error-level completeness finding (`409 flow_incomplete`), the flow and project are active and a Git target exists for the project's client. The design comes from the latest release when it still equals the current design; otherwise a release is created first. IMP pushes the branch `imp/<PROJECT>-<FLOW>-g<id>` from the target branch with `projects/<PROJECT>/src/<FLOW>.json`, `<FLOW>.error.json` and `<FLOW>.md`, then opens a pull request on `forgejo`, `github` and `gitlab` hosts (a `generic` host gets the branch only). The API of the host is derived from the https remote URL, or taken from the target's `apiBaseUrl`. Node IDs are stable and keys sorted. Creating a generation is audited as `create` of `workflow_generation`; push and pull request state is technical state. Retries stop at n8n's limits (5 tries, 5000 ms) and add a warning when the error-handling policy asks for more.
+
+**Deploy.** IMP reads the workflow files from the Git target's branch at a commit that is on that branch, so only merged files deploy and the body never carries workflow JSON. Placeholders `__IMP_BASE_URL__[<endpoint>]__` are replaced by the environment's base URL from the latest release. The error workflow is deployed first and set as the main workflow's error workflow; the main workflow is updated (`PUT`) when the flow is linked in that environment, otherwise created (`POST`) and linked. A sync and a drift check (`checked_via` `deploy`) follow. Every attempt, also a refused one, is a `workflow_deployment` row (`status` `ok`, `failed` or `refused`) and is audited as `create`.
+
+Deployment rows carry `id`, `flow_id`, flow and environment names, `commit_sha`, `source_path`, `workflow_id`, `error_workflow_id`, `activated`, `status`, `message`, `deployed_via` (`ui`, `ci`), `deployed_by_name` (the token name for `ci`) and `deployed_at_UTC`.
+
+Errors: `409 deploy_disabled`; `409 deploy_requires_approval` (any environment but DEV needs an approved or locked project); `409 no_deploy_target` (no active link for that environment and no execution target with that **Deploy environment**); `422 source_unavailable` (the commit is not on the branch, or the files are missing); `409 linked_workflow_missing` (the linked workflow was deleted in n8n: unlink it on the Implementation tab, then deploy again); `422 source_rejected` (a secret-looking value in the workflow, including a quoted literal inside an expression in a sensitive field); `502` when n8n is unreachable or refuses the call. Every attempt that reached n8n is recorded with the workflow ids it created, and the main workflow is linked before it is activated, so a retry after a failure reuses those workflows instead of creating copies. A CI deploy that is refused (`4xx`) can be retried at once; after a `502` the 30 s throttle applies. The n8n API key of the target needs the scopes `workflow:create`, `workflow:update`, `workflow:activate` and `workflow:deactivate` ([`operations.md`](./operations.md#switching-it-on-and-the-n8n-key)).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -723,11 +748,12 @@ Routes for CI pipelines (`src/api/routes/ci.ts`), authenticated **only** by an A
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
 | `GET` | `/ci/projects/:stableId/drift[?failOn=drift\|error]` | `drift:read` | The stored project report |
+| `POST` | `/ci/projects/:stableId/flows/:flowStableId/deploy` | `deploy:write` | Deploy the merged workflow of a flow. Body as `POST /flows/:id/deploy` (`{environment, commitSha?, activate?}`). One deploy per flow and environment every 30 seconds (`429 deploy_throttled`, with `retryAfterSeconds`). Recorded as `deployed_via` `ci`, `deployed_by_name` `ci:<token name>`. Returns `{project, flow, ok: true, …}` plus the [`deploy`](#deploy) result |
 | `POST` | `/ci/projects/:stableId/drift/check[?failOn=drift\|error]` | `drift:check` | Check every link now, then the report. At most one fresh check per project every 30 seconds; inside that window the call waits for a check still running and then returns the stored report with `throttled: true` |
 
 The answer is the project report above (without `checked_by_name`) plus `project`, `projectName`, `failOn` and `ok` (and `checked`, `throttled` on `POST`). With `failOn=drift` (default), `ok` is true only when `status` is `in_sync`. With `failOn=error`, warnings pass and `ok` is false when there is no release, the report is `truncated`, or any link has an error finding or is `error`, `no_release`, `unchecked` or stale.
 
-Errors: `401` for a missing, unknown, revoked or expired token (or a session cookie instead of a token); `403` for a missing scope; `404` for a project that does not exist, is archived or belongs to another client than the token's; `409 drift_check_disabled` while the drift check is off. `last_used_at_UTC` is updated at most once a minute.
+Errors: `401` for a missing, unknown, revoked or expired token (or a session cookie instead of a token); `403` for a missing scope; `404` for a project that does not exist, is archived or belongs to another client than the token's; `409 drift_check_disabled` while the drift check is off (`409 deploy_disabled` on the deploy route). A client-restricted token sees only its client's projects; a project or flow of another client answers `404`. Deploy errors are those of the [`deploy`](#deploy) route. `last_used_at_UTC` is updated at most once a minute.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -739,6 +765,7 @@ Almost every route has a screen in the web UI. These routes intentionally have n
 |---|---|
 | `GET` / `POST` / `PATCH /projects/:projectId/members`, `POST …/members/:id/archive`, `…/restore` | Legacy. Superseded by `/projects/:projectId/roles` and the **Project roles** tab on the project Overview; kept for API compatibility |
 | `GET` / `POST /ci/projects/:stableId/drift…` | For CI pipelines with an API token; the same report is on Project › **Drift** |
+| `POST /ci/projects/:stableId/flows/:flowStableId/deploy` | For CI pipelines with a `deploy:write` token; the same deploy is on Flow › **Deploy** |
 | `GET /health`, `GET /openapi.json` | Machine use: health checks and the OpenAPI spec for tools |
 
 [↑ Back to TOC](#table-of-contents)
@@ -841,6 +868,26 @@ curl -s -X POST -H "Authorization: Bearer $IMP_TOKEN" \
 ```
 
 A pipeline step fails when `ok` is false, for example with `jq -e '.ok'`. See [`operations.md`](./operations.md#drift-check-in-ci) for a Forgejo Actions workflow.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Generate and deploy a flow
+
+Needs both adapters on, an approved or locked project, a Git target and a signed-in integration manager (cookie in `cookies.txt`, see [Log in and keep the cookie](#log-in-and-keep-the-cookie)). Generate a skeleton, review and merge the pull request it opens, then deploy to DEV:
+
+```sh
+# Branch and pull request
+curl -s -b cookies.txt -X POST "http://127.0.0.1:28601/api/v1/flows/4/generate" \
+  | jq '{id, status, branch, prUrl, warnings}'
+
+# After the merge: deploy and activate on DEV
+curl -s -b cookies.txt -H "Content-Type: application/json" \
+  -X POST "http://127.0.0.1:28601/api/v1/flows/4/deploy" \
+  -d '{"environment":"DEV","activate":true}' \
+  | jq '{status, workflowId, workflowUrl, activated, created}'
+```
+
+From CI the same deploy uses a `deploy:write` token and stable IDs: `POST /api/v1/ci/projects/PROJ-01/flows/FLOW-01/deploy` with the same body. See [`operations.md`](./operations.md#deploy-from-ci) for a Forgejo Actions workflow.
 
 [↑ Back to TOC](#table-of-contents)
 

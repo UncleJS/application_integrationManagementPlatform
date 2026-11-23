@@ -39,6 +39,8 @@ import { startReleaseRetry } from "../adapters/release.ts";
 import { driftRoutes } from "./routes/drift.ts";
 import { apiTokenRoutes } from "./routes/api-tokens.ts";
 import { ciRoutes } from "./routes/ci.ts";
+import { generateRoutes } from "./routes/generate.ts";
+import { deployRoutes } from "./routes/deploy.ts";
 
 const PORT = Number(process.env.IMP_API_PORT ?? 28601);
 const IS_PROD = process.env.IMP_NODE_ENV === "production";
@@ -185,6 +187,8 @@ export const app = baseApp
       .use(executionRoutes)
       .use(gitRoutes)
       .use(driftRoutes)
+      .use(generateRoutes)
+      .use(deployRoutes)
       .use(apiTokenRoutes),
   )
   .listen({ port: PORT, hostname: "0.0.0.0" });

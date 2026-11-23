@@ -58,6 +58,15 @@ export interface DriftFacts {
   tokensTruncated?: boolean;
 }
 
+/** A workflow definition to create or update in the engine (Phase 4 deploys). */
+export interface WorkflowDefinition {
+  name: string;
+  nodes: Record<string, unknown>[];
+  connections: Record<string, unknown>;
+  settings?: Record<string, unknown>;
+  staticData?: Record<string, unknown> | null;
+}
+
 export interface ExecutionAdapter {
   readonly kind: EngineKind;
   testConnection(): Promise<{ ok: boolean; message: string }>;
@@ -74,6 +83,11 @@ export interface ExecutionAdapter {
   exportWorkflow(id: string): Promise<WorkflowExport>;
   /** Normalised facts about a workflow for the drift check. */
   describeForDrift(id: string): Promise<DriftFacts>;
+  /** Create a workflow (always inactive) from a definition. */
+  createWorkflow(def: WorkflowDefinition): Promise<WorkflowSummary>;
+  /** Replace a workflow's definition (name, nodes, connections, settings). */
+  updateWorkflow(id: string, def: WorkflowDefinition): Promise<WorkflowSummary>;
+  setWorkflowActive(id: string, active: boolean): Promise<void>;
   /** Link to a workflow in the engine's own UI. */
   workflowUrl(id: string): string;
   executionUrl(workflowId: string, executionId: string): string;

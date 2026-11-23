@@ -20,6 +20,7 @@
 //   POST  /design-releases/:id/retry       integration manager: push a pending or failed release again
 // Releases are also created automatically when a project is approved or
 // locked, if its Git target says so (release_on_approve / release_on_lock).
+import { normalizeApiBaseUrl } from "../../adapters/gitHost.ts";
 import { Elysia, t } from "elysia";
 import { db, type Queryable, type Row } from "../../db/client.ts";
 import { ConflictError, NotFoundError, ValidationError } from "../../shared/errors.ts";
@@ -41,6 +42,8 @@ const targetBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
   hostKind: t.Optional(literalUnion(HOST_KINDS)),
   remoteUrl: t.String({ minLength: 1, maxLength: 500 }),
+  // Phase 4: host API for pull requests; derived from an https remote when empty.
+  apiBaseUrl: nullableString(500),
   branch: t.Optional(t.String({ minLength: 1, maxLength: 200 })),
   username: nullableString(128),
   tokenSecretName: nullableString(128),
@@ -54,7 +57,7 @@ const targetBody = t.Object({
 const targetPatch = t.Partial(targetBody);
 
 const TARGET_SELECT = `
-  SELECT t.id, t.name, t.host_kind, t.remote_url, t.branch, t.username, t.token_secret_name,
+  SELECT t.id, t.name, t.host_kind, t.remote_url, t.api_base_url, t.branch, t.username, t.token_secret_name,
          t.client_id, c.name AS client_name, t.author_name, t.author_email, t.release_on_approve, t.release_on_lock,
          t.notes, t.last_test_at_UTC, t.last_test_ok, t.last_test_message, t.created_at_UTC, t.updated_at_UTC, t.archived_at_UTC,
          (SELECT COUNT(*)::int FROM design_release r WHERE r.git_target_id = t.id) AS release_count
@@ -152,6 +155,7 @@ export const gitRoutes = new Elysia({ name: "git" })
     const remoteUrl = normalizeRemoteUrl(body.remoteUrl);
     const branch = body.branch?.trim() || "main";
     assertBranch(branch);
+    const apiBaseUrl = body.apiBaseUrl?.trim() ? normalizeApiBaseUrl(body.apiBaseUrl) : null;
     const username = body.username?.trim() || null;
     if (username) assertUsername(username);
     const tokenSecretName = body.tokenSecretName?.trim() || null;
@@ -166,10 +170,10 @@ export const gitRoutes = new Elysia({ name: "git" })
         await assertClient(conn, body.clientId);
         await assertClientFree(conn, body.clientId ?? null, null);
         const id = await conn.insertReturningId(
-          `INSERT INTO git_target (name, host_kind, remote_url, branch, username, token_secret_name, client_id,
+          `INSERT INTO git_target (name, host_kind, remote_url, api_base_url, branch, username, token_secret_name, client_id,
               author_name, author_email, release_on_approve, release_on_lock, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
-          [body.name.trim(), body.hostKind ?? "forgejo", remoteUrl, branch, username, tokenSecretName, body.clientId ?? null,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
+          [body.name.trim(), body.hostKind ?? "forgejo", remoteUrl, apiBaseUrl, branch, username, tokenSecretName, body.clientId ?? null,
             authorName, authorEmail, body.releaseOnApprove ?? true, body.releaseOnLock ?? true, body.notes ?? null],
         );
         return { id };
@@ -185,6 +189,7 @@ export const gitRoutes = new Elysia({ name: "git" })
     if (body.name !== undefined) put("name", body.name.trim());
     if (body.hostKind !== undefined) put("host_kind", body.hostKind);
     if (body.remoteUrl !== undefined) put("remote_url", normalizeRemoteUrl(body.remoteUrl));
+    if (body.apiBaseUrl !== undefined) put("api_base_url", body.apiBaseUrl?.trim() ? normalizeApiBaseUrl(body.apiBaseUrl) : null);
     if (body.branch !== undefined) { const b = body.branch.trim(); assertBranch(b); put("branch", b); }
     if (body.username !== undefined) { const u = body.username?.trim() || null; if (u) assertUsername(u); put("username", u); }
     if (body.tokenSecretName !== undefined) {

@@ -11,17 +11,17 @@ import { usePlatformSettings } from "../../platformSettings.ts";
 
 interface TargetRow {
   id: number; name: string; engine_kind: string; base_url: string; api_key_secret_name: string;
-  client_id: number | null; client_name: string | null; notes: string | null;
+  client_id: number | null; client_name: string | null; notes: string | null; deploy_env_code: string | null;
   last_test_at_UTC: string | null; last_test_ok: boolean | null; last_test_message: string | null;
   archived_at_UTC: string | null; link_count: number; secret_configured: boolean;
 }
 interface ClientOpt { id: number; name: string; code: string }
-interface Draft { name: string; baseUrl: string; apiKeySecretName: string; clientId: string; notes: string }
+interface Draft { name: string; baseUrl: string; apiKeySecretName: string; clientId: string; deployEnvCode: string; notes: string }
 
-const EMPTY: Draft = { name: "", baseUrl: "", apiKeySecretName: "IMP_SECRET_", clientId: "", notes: "" };
+const EMPTY: Draft = { name: "", baseUrl: "", apiKeySecretName: "IMP_SECRET_", clientId: "", deployEnvCode: "", notes: "" };
 
 function toDraft(t: TargetRow): Draft {
-  return { name: t.name, baseUrl: t.base_url, apiKeySecretName: t.api_key_secret_name, clientId: t.client_id ? String(t.client_id) : "", notes: t.notes ?? "" };
+  return { name: t.name, baseUrl: t.base_url, apiKeySecretName: t.api_key_secret_name, clientId: t.client_id ? String(t.client_id) : "", deployEnvCode: t.deploy_env_code ?? "", notes: t.notes ?? "" };
 }
 
 export function ExecutionTargets(): JSX.Element {
@@ -55,7 +55,7 @@ export function ExecutionTargets(): JSX.Element {
   const save = () => run(async () => {
     const body = {
       name: draft.name, baseUrl: draft.baseUrl, apiKeySecretName: draft.apiKeySecretName.trim(),
-      clientId: draft.clientId ? Number(draft.clientId) : null, notes: draft.notes.trim() || null,
+      clientId: draft.clientId ? Number(draft.clientId) : null, deployEnvCode: draft.deployEnvCode.trim() || null, notes: draft.notes.trim() || null,
     };
     if (editing === "new") await api.post("/api/v1/admin/execution-targets", body);
     else await api.patch(`/api/v1/admin/execution-targets/${editing}`, body);
@@ -107,6 +107,9 @@ export function ExecutionTargets(): JSX.Element {
                 {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select>
             </Field>
+            <Field label="Deploy environment" help="Optional environment code (DEV, TEST, STG, PROD). The first deploy of a flow to this environment goes to this target; later deploys follow the linked workflow. One active target per client and code.">
+              <Input value={draft.deployEnvCode} maxLength={16} placeholder="e.g. DEV" onChange={(e) => setDraft({ ...draft, deployEnvCode: e.target.value.toUpperCase() })} />
+            </Field>
             <Field label="Notes">
               <Textarea value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
             </Field>
@@ -132,6 +135,7 @@ export function ExecutionTargets(): JSX.Element {
                   <Pill>{t.engine_kind}</Pill>
                   {t.archived_at_UTC && <Pill tone="archived">archived</Pill>}
                   {t.client_name && <Pill tone="neutral">{t.client_name}</Pill>}
+                  {t.deploy_env_code && <Pill tone="neutral">deploys {t.deploy_env_code}</Pill>}
                   <Pill tone={t.secret_configured ? "success" : "warning"}>
                     {t.secret_configured ? "key set" : `${t.api_key_secret_name} not set`}
                   </Pill>

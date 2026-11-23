@@ -62,10 +62,10 @@ After seeding, open the ACME Sync project, browse its tabs (**Systems**, **Mappi
 - [`concepts.md`](concepts.md) — the domain model and glossary. Every entity in IMP, what it represents, how it relates to the others, and the cross-cutting rules (archive-only lifecycle, stable IDs, environment overlays, UTC convention, secrets-by-name, idempotency, project membership).
 - [`user-guide.md`](user-guide.md) — in-depth UI walkthrough using the seeded ACME sample as the worked example. Tab by tab, screen by screen.
 - [`architecture.md`](architecture.md) — system architecture: container topology, the layered design, where atomicity lives, production split.
-- [`data-model.md`](data-model.md) — reference for every table created by the SQL migrations in `src/db/migrations/` (`0001_initial.sql`, `0002_execution_adapter.sql`), grouped by domain, including the optional execution adapter tables. Includes the generated-column patterns that enforce active-uniqueness and the exactly-one-Accountable rule.
+- [`data-model.md`](data-model.md) — reference for every table created by the SQL migrations in `src/db/migrations/` (`0001_initial.sql` to `0005_generate_deploy.sql`), grouped by domain, including the optional execution adapter tables. Includes the generated-column patterns that enforce active-uniqueness and the exactly-one-Accountable rule.
 - [`api-reference.md`](api-reference.md) — REST API by OpenAPI tag. Conventions (cookie session, roles, pagination, error shape), the auth flow, the design export endpoints, the optional `execution` endpoints.
 - [`operations.md`](operations.md) — lifecycle scripts, Quadlet unit layout, secrets and rotation, the optional execution adapter and bundled n8n container, PostgreSQL backup and restore, troubleshooting.
-- [`integration-adapters-design.md`](integration-adapters-design.md) — IMP as a standalone design platform (engine removed, PostgreSQL), with an optional n8n execution adapter (Phase 1, link and observe, shipped 2026-11-22) and a Git (Forgejo) target as later phases.
+- [`integration-adapters-design.md`](integration-adapters-design.md) — IMP as a standalone design platform (engine removed, PostgreSQL), with an optional n8n execution adapter and Git target: link and observe (Phase 1), design releases (Phase 2), drift check (Phase 3), and generate and deploy (Phase 4, shipped 2026-11-23).
 - [`development.md`](development.md) — repo layout, the container-only workflow, how to add a new entity / transform operator, the test suite, UI conventions.
 
 [↑ Back to TOC](#table-of-contents)

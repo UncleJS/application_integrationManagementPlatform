@@ -17,7 +17,7 @@ import { authPlugin, requireAdmin } from "../auth.ts";
 import { idParams } from "../pagination.ts";
 
 const tags = ["ci"];
-export const TOKEN_SCOPES = ["drift:read", "drift:check"] as const;
+export const TOKEN_SCOPES = ["drift:read", "drift:check", "deploy:write"] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 const PREFIX_LEN = 12;
 

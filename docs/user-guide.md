@@ -23,6 +23,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
   - [3.1 Export the design](#31-export-the-design)
   - [3.2 Releases: design versions in Git](#32-releases-design-versions-in-git)
   - [3.3 Drift: does n8n still match the design?](#33-drift-does-n8n-still-match-the-design)
+  - [3.4 Deployments: what reached n8n](#34-deployments-what-reached-n8n)
 - [4. Filling in the model, tab by tab](#4-filling-in-the-model-tab-by-tab)
   - [4.1 People](#41-people)
   - [4.2 Systems](#42-systems)
@@ -46,6 +47,7 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [7. Flows — creating and configuring](#7-flows--creating-and-configuring)
   - [7.1 Implementation: linked n8n workflows](#71-implementation-linked-n8n-workflows)
   - [7.2 Drift on a flow](#72-drift-on-a-flow)
+  - [7.3 Deploy: generate a skeleton and deploy it](#73-deploy-generate-a-skeleton-and-deploy-it)
 - [8. Audit](#8-audit)
 - [9. Archiving and restoring entities](#9-archiving-and-restoring-entities)
 - [10. Project-manager checklist (sign-off)](#10-project-manager-checklist-sign-off)
@@ -218,6 +220,12 @@ What is checked, for each linked workflow:
 A workflow **drifts** when it has any error or warning. IMP reads only the names of hosts and credentials from n8n, never parameter values or secrets.
 
 Results are refreshed after every sync of a link (every 15 minutes by default, and on **Refresh**), after every release, and when an editor or the integration manager presses **Check now**. A CI pipeline can run the same check with an API token ([14.9](#149-api-tokens-for-ci)).
+
+[↑ Back to TOC](#table-of-contents)
+
+### 3.4 Deployments: what reached n8n
+
+The **Deployments** tab lists every deploy of a generated workflow to an environment's n8n, newest first, for all flows of the project: when (local time), the flow, the environment, the status (**ok**, **failed** or **refused**), the commit it came from, the n8n workflow with a link, whether it was activated, how (**UI** or **CI**) and by whom (a CI deploy shows `ci:<token name>`), and the message of a failed or refused attempt. It needs both optional adapters (n8n and Git publishing); otherwise the tab says so. Deploys are started from a flow's **Deploy** tab ([7.3](#73-deploy-generate-a-skeleton-and-deploy-it)) or from CI. Every attempt is also recorded on the **Audit** tab.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -657,6 +665,19 @@ While both optional adapters are on, a flow with a linked workflow also has a **
 
 [↑ Back to TOC](#table-of-contents)
 
+### 7.3 Deploy: generate a skeleton and deploy it
+
+While both optional adapters are on, a flow also has a **Deploy** tab. It is for the integration manager; other roles see the history read-only. The way from design to a running workflow has four steps:
+
+1. **Generate skeleton.** The project must be approved or locked, and the flow must be complete (no error on the **Completeness** tab), or IMP refuses. IMP builds an inactive n8n workflow from the design: a trigger, an HTTP node per endpoint with the retry settings of the error-handling policy ([4.11](#411-error-handling)), a Code node that applies the field rules, and an error workflow. It uses the latest release ([3.2](#32-releases-design-versions-in-git)), and makes a new one first if the design changed. The files go to a new branch in the client's repository, and a pull request is opened on Forgejo, GitHub and GitLab (other hosts get the branch only). The table **Generated skeletons** shows the release, branch, status (**pending**, **pushed**, **pr_open** or **failed**), a link to the pull request and the number of items to finish. If a push fails, **Retry** sends the same files again.
+2. **Review and finish.** Developers finish the workflow in the pull request, for example credentials and anything the generator warned about (n8n retries stop at 5 tries and 5 seconds, so a longer policy shows a warning). Endpoint addresses in the skeleton are placeholders that IMP fills in per environment when it deploys. Then a reviewer merges.
+3. **Deploy.** Under **Deploy the merged workflow**, pick the **Environment**, optionally a **Commit** (the full 40-character ID, on the repository's branch; empty = the newest) and tick **Activate** to switch the workflow on in n8n, then press **Deploy**. IMP reads the merged files from Git, refuses values that look like secrets, creates or updates the error workflow and the workflow in the environment's n8n, links it to the flow (**Implementation**, [7.1](#71-implementation-linked-n8n-workflows)) and checks for drift ([7.2](#72-drift-on-a-flow)). Anything but DEV needs an approved or locked project. The first deploy to an environment needs an execution target with that **Deploy environment** ([14.6](#146-execution-targets)), unless the flow is already linked there.
+4. **Observe.** The **Implementation** tab shows the runs n8n reports; the **Deployments** list on this tab, and on the project's **Deployments** tab ([3.4](#34-deployments-what-reached-n8n)), keeps the history.
+
+A pipeline can do step 3 by itself when a pull request is merged; see [operations.md → Deploy from CI](./operations.md#deploy-from-ci). Generating and deploying are recorded on the **Audit** tab.
+
+[↑ Back to TOC](#table-of-contents)
+
 ## 8. Audit
 
 The **Audit** tab lists every write to the project, newest first: #, When (local time), Actor, Entity, Id, Action. Each entry is written in the same transaction as the change it records, so there is no change without an audit row. Actions are `create`, `update`, `archive`, `restore`, `lock`, `unlock`, `redact`, `login`, `logout` and `password_reset`. The **Changes** column counts the fields the write changed. Select a row to expand it and see a **Field / Before / After** table: the old value is tinted red and the new value green. Only changed fields are shown; tick **Show unchanged fields** to see the full record. A `create` has no before state and an action such as `run` may have no snapshot at all; the expanded row says so. Secrets (such as password hashes) are never stored in the audit trail. The same values are available through `GET /api/v1/projects/:projectId/audit`.
@@ -870,12 +891,13 @@ The switch is recorded in the audit log. Set up at least one execution target ([
 
 ### 14.6 Execution targets
 
-The **Execution targets** tab lists the n8n instances IMP may read from, usually one per environment (for example `n8n DEV` and `n8n PROD`). You can prepare targets while the execution adapter is off; a notice says so, and nobody else sees them until it is on.
+The **Execution targets** tab lists the n8n instances IMP may read from and deploy to, usually one per environment (for example `n8n DEV` and `n8n PROD`). You can prepare targets while the execution adapter is off; a notice says so, and nobody else sees them until it is on.
 
-Before adding a target, the n8n API key has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_N8N_DEV`), and the app restarted. IMP never stores the key itself, only that name. See [operations.md → Execution adapter (n8n)](./operations.md#execution-adapter-n8n). The bundled n8n of the pod can be wired in one step by running `./scripts/n8n-admin.sh` on the host; it creates the key, the **Bundled n8n** target and switches the adapter on.
+Before adding a target, the n8n API key has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_N8N_DEV`), and the app restarted. IMP never stores the key itself, only that name. See [operations.md → Execution adapter (n8n)](./operations.md#execution-adapter-n8n). For deploys the key also needs the workflow create, update, activate and deactivate scopes; on an existing install run `./scripts/n8n-admin.sh --rotate-key` to get a key with them. The bundled n8n of the pod can be wired in one step by running `./scripts/n8n-admin.sh` on the host; it creates the key, the **Bundled n8n** target and switches the adapter on.
 
 - **New target**: **Name** (e.g. `n8n DEV`), **Base URL** (the n8n address as browsers reach it, e.g. `https://n8n-dev.example.com`, without `/api`, a user name, a query or a fragment), **API key variable** (the `IMP_SECRET_…` name), **Client** (restrict the target to one client's projects, or **All clients**) and **Notes**. Press **Save**.
 - Each target shows its engine (`n8n`), the client it is restricted to, **key set** or **`IMP_SECRET_…` not set** (whether the variable exists in `.env`), the result of the last test, and how many workflows are linked to it.
+- **Deploy environment** (optional): an environment code such as `DEV`. The first deploy of a flow to that environment goes to this target ([7.3](#73-deploy-generate-a-skeleton-and-deploy-it)); later deploys follow the flow's link. One active target per client and code.
 - **Test connection** checks the URL and the API key against n8n and shows the result and its time (local time).
 - **Edit** changes the fields. **Archive** hides the target from the **Link a workflow** form; its links stay but are no longer refreshed. Tick **Show archived** to see archived targets and **Restore** them.
 
@@ -893,9 +915,9 @@ The **Git target (design releases)** card on the **Settings** tab switches desig
 
 The **Git targets** tab lists the repositories releases go to: one per client, plus an optional **default** target for every client without its own (and for projects without a client). You can prepare targets while Git publishing is off; a notice says so.
 
-Before adding a target, the access token has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_GIT_ACME`), and the app restarted. IMP never stores the token itself, only that name. The token needs permission to push commits and tags to the repository. An installation can run its own Git host, Forgejo, next to IMP; see [operations.md → Git host (Forgejo, optional)](./operations.md#git-host-forgejo-optional).
+Before adding a target, the access token has to be in the app's `.env` file under a name that starts with `IMP_SECRET_` (for example `IMP_SECRET_GIT_ACME`), and the app restarted. IMP never stores the token itself, only that name. The token needs permission to push commits and tags to the repository, and to push branches and open pull requests for generated workflows ([7.3](#73-deploy-generate-a-skeleton-and-deploy-it)). An installation can run its own Git host, Forgejo, next to IMP; see [operations.md → Git host (Forgejo, optional)](./operations.md#git-host-forgejo-optional).
 
-- **New target**: **Name**, **Host** (`forgejo`, `github`, `gitlab` or `generic`, used for links to commits and tags), **Remote URL** (the HTTPS clone URL, e.g. `https://git.example.com/acme/designs.git`, without a user name or password; plain `http://` only for the bundled Forgejo on `127.0.0.1`), **Branch** (default `main`; created by the first release if the repository is empty), **Username** (the account the token belongs to), **Token variable** (the `IMP_SECRET_…` name), **Client** (or **Default**), **Commit author name** and **e-mail**, the two **Release automatically** boxes (on approval, on lock) and **Notes**. Press **Save**. A client can have only one active target.
+- **New target**: **Name**, **Host** (`forgejo`, `github`, `gitlab` or `generic`, used for links to commits and tags), **Remote URL** (the HTTPS clone URL, e.g. `https://git.example.com/acme/designs.git`, without a user name or password; plain `http://` only for the bundled Forgejo on `127.0.0.1`), **Branch** (default `main`; created by the first release if the repository is empty), **Username** (the account the token belongs to), **Token variable** (the `IMP_SECRET_…` name), **Client** (or **Default**), **API base URL** (optional; the host API used to open pull requests, derived from the remote URL when empty), **Commit author name** and **e-mail**, the two **Release automatically** boxes (on approval, on lock) and **Notes**. Press **Save**. A client can have only one active target.
 - Each target shows its host, its client (or **default**), **token set** or **`IMP_SECRET_…` not set**, the result of the last test, the branch, which automatic releases are on and how many releases it has received.
 - **Test connection** checks the remote, the token and the branch, and shows the result and its time (local time).
 - **Edit** changes the fields. **Archive** stops releases to the target; its client's projects fall back to the default target, if there is one. Tick **Show archived** to see archived targets and **Restore** them.
@@ -906,13 +928,13 @@ Creating, editing, archiving and restoring a target is recorded in the audit log
 
 ### 14.9 API tokens for CI
 
-The **API tokens** tab manages tokens that let a CI pipeline read a project's drift report or run a drift check, over `/api/v1/ci/…`. A token works only there, never for signing in or for other screens.
+The **API tokens** tab manages tokens that let a CI pipeline read a project's drift report, run a drift check or deploy a merged workflow, over `/api/v1/ci/…`. A token works only there, never for signing in or for other screens.
 
-- **New token**: **Name**, **Scopes** (`drift:read` to read the stored report, `drift:check` to run a fresh check), **Client** (only that client's projects; **All clients** by default), **Expires** (your local time; empty = never) and **Notes**. Press **Create token**.
+- **New token**: **Name**, **Scopes** (`drift:read` to read the stored report, `drift:check` to run a fresh check, `deploy:write` to deploy merged workflows to n8n), **Client** (only that client's projects; **All clients** by default), **Expires** (your local time; empty = never) and **Notes**. Press **Create token**.
 - The token (`imp_…`) is shown **once**. Press **Copy** and store it as a secret in your CI, then **Done**. IMP keeps only a hash, so a lost token cannot be shown again: revoke it and create a new one.
 - Each token shows its first characters, scopes, client, when it was created and by whom, when it expires and when it was last used. **Revoke** stops it at once; tick **Show revoked** to see revoked tokens.
 
-Creating and revoking a token is recorded in the audit log. For a pipeline example, see [operations.md → Drift check in CI](./operations.md#drift-check-in-ci).
+Creating and revoking a token is recorded in the audit log. For pipeline examples, see [operations.md → Drift check in CI](./operations.md#drift-check-in-ci) and [Deploy from CI](./operations.md#deploy-from-ci).
 
 [↑ Back to TOC](#table-of-contents)
 

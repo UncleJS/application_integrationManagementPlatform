@@ -313,3 +313,127 @@ export async function publishToGit(t: GitTargetConfig, req: PublishRequest): Pro
     await closeSession(s);
   }
 }
+
+// ── Phase 4: review branches and reading merged files ──────────────────────
+
+export interface BranchPublishRequest {
+  /** Branch to create; must start with "imp/". It is never the target's own branch. */
+  branch: string;
+  /** Files relative to the repository root, added or replaced on top of the target branch. */
+  files: { path: string; content: string }[];
+  /** Directory every file must be inside (e.g. projects/PROJ-01/src). */
+  prefix: string;
+  message: string;
+  /** Unique line in the commit message; a branch whose head carries it was pushed before (a retry). */
+  marker: string;
+}
+
+export function assertReviewBranch(b: string): void {
+  assertBranch(b);
+  if (!b.startsWith("imp/")) throw new GitError(`review branch ${JSON.stringify(b)} must start with imp/`);
+}
+
+/**
+ * Push a new review branch: one commit on top of the target branch that adds
+ * or replaces the given files (other files are kept). An existing branch is
+ * accepted only when its head commit carries the same marker (a retry); it is
+ * never overwritten.
+ */
+export async function publishBranch(t: GitTargetConfig, req: BranchPublishRequest): Promise<{ commitSha: string; baseSha: string | null; alreadyPushed: boolean }> {
+  assertReviewBranch(req.branch);
+  if (req.branch === t.branch) throw new GitError("the review branch cannot be the target branch");
+  if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(req.prefix) || req.prefix.split("/").includes("..")) {
+    throw new GitError(`invalid path prefix ${JSON.stringify(req.prefix)}`);
+  }
+  for (const f of req.files) safeRelPath(f.path, req.prefix);
+  const s = await openSession(t);
+  try {
+    const repo = join(s.dir, "repo");
+    await mkdir(repo);
+    await git(s, ["init", "-q"]);
+    await git(s, ["remote", "add", "origin", t.remote_url]);
+
+    const ref = `refs/heads/${req.branch}`;
+    if ((await git(s, ["ls-remote", "--heads", "origin", ref])).trim()) {
+      await git(s, ["fetch", "-q", "--depth", "1", "--no-tags", "origin", ref]);
+      const head = (await git(s, ["rev-parse", "FETCH_HEAD^{commit}"])).trim();
+      const msg = await git(s, ["log", "-1", "--format=%B", head]);
+      if (msg.includes(req.marker)) {
+        let base: string | null = null;
+        try { base = (await git(s, ["rev-parse", `${head}^`])).trim(); } catch { /* shallow: parent not fetched */ }
+        return { commitSha: head, baseSha: base, alreadyPushed: true };
+      }
+      throw new GitError(`branch ${req.branch} already exists on the remote; it is never overwritten`);
+    }
+
+    let parent: string | null = null;
+    if ((await git(s, ["ls-remote", "--heads", "origin", `refs/heads/${t.branch}`])).trim()) {
+      await git(s, ["fetch", "-q", "--depth", "1", "--no-tags", "origin", `refs/heads/${t.branch}`]);
+      parent = (await git(s, ["rev-parse", "FETCH_HEAD^{commit}"])).trim();
+      await git(s, ["read-tree", parent]);
+    }
+    const blobDir = join(s.dir, "blobs");
+    await mkdir(blobDir);
+    for (const [i, f] of req.files.entries()) {
+      const blobFile = join(blobDir, String(i));
+      await writeFile(blobFile, f.content);
+      const blob = (await git(s, ["hash-object", "-w", "--", blobFile])).trim();
+      await git(s, ["update-index", "--add", "--cacheinfo", `100644,${blob},${f.path}`]);
+    }
+    const tree = (await git(s, ["write-tree"])).trim();
+    const sha = (await git(s, ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", req.message])).trim();
+    // A plain (non-force) push of a new ref: fails if someone created it meanwhile.
+    await git(s, ["push", "-q", "--no-verify", "origin", `${sha}:${ref}`]);
+    return { commitSha: sha, baseSha: parent, alreadyPushed: false };
+  } finally {
+    await closeSession(s);
+  }
+}
+
+const MAX_READ_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Read files as they are at a commit that is on the target branch (merged,
+ * so reviewed). commitSha null means the branch head. Missing files come
+ * back as null. Throws GitError when the commit is not on the branch.
+ */
+export async function readFromBranch(t: GitTargetConfig, commitSha: string | null, paths: string[]): Promise<{ commitSha: string; files: Record<string, string | null> }> {
+  if (commitSha !== null && !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commitSha)) throw new GitError("commitSha must be a full commit hash");
+  for (const p of paths) {
+    const n = normalize(p);
+    if (n !== p || p.startsWith("/") || p.split("/").some((seg) => seg === ".." || seg === "" || seg === ".git")) {
+      throw new GitError(`refusing unsafe path ${JSON.stringify(p)}`);
+    }
+  }
+  const s = await openSession(t);
+  try {
+    const repo = join(s.dir, "repo");
+    await mkdir(repo);
+    await git(s, ["init", "-q", "--bare"], repo);
+    await git(s, ["remote", "add", "origin", t.remote_url], repo);
+    if (!(await git(s, ["ls-remote", "--heads", "origin", `refs/heads/${t.branch}`], repo)).trim()) {
+      throw new GitError(`branch ${t.branch} does not exist on the remote`);
+    }
+    await git(s, ["fetch", "-q", "--no-tags", "origin", `+refs/heads/${t.branch}:refs/remotes/origin/${t.branch}`], repo);
+    const head = (await git(s, ["rev-parse", `refs/remotes/origin/${t.branch}^{commit}`], repo)).trim();
+    const sha = commitSha ?? head;
+    try {
+      await git(s, ["merge-base", "--is-ancestor", sha, head], repo);
+    } catch {
+      throw new GitError(`commit ${sha.slice(0, 12)} is not on branch ${t.branch} (only merged commits can be deployed)`);
+    }
+    const files: Record<string, string | null> = {};
+    for (const p of paths) {
+      let size: number;
+      try {
+        if ((await git(s, ["cat-file", "-t", `${sha}:${p}`], repo)).trim() !== "blob") { files[p] = null; continue; }
+        size = Number((await git(s, ["cat-file", "-s", `${sha}:${p}`], repo)).trim());
+      } catch { files[p] = null; continue; }
+      if (!Number.isFinite(size) || size > MAX_READ_BYTES) throw new GitError(`${p} is larger than 5 MB`);
+      files[p] = await git(s, ["cat-file", "blob", `${sha}:${p}`], repo);
+    }
+    return { commitSha: sha, files };
+  } finally {
+    await closeSession(s);
+  }
+}

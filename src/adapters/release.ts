@@ -171,7 +171,7 @@ export async function createRelease(opts: {
 const creating = new Map<number, Promise<unknown>>();
 
 /** Runs fn after the previous call with the same key has settled. */
-function serialized<T>(m: Map<number, Promise<unknown>>, key: number, fn: () => Promise<T>): Promise<T> {
+export function serialized<T>(m: Map<number, Promise<unknown>>, key: number, fn: () => Promise<T>): Promise<T> {
   const run = (m.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
   const tail = run.then(() => {}, () => {});
   m.set(key, tail);

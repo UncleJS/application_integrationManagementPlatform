@@ -182,7 +182,7 @@ Env-invariant fields (mapping rules, RACI, business rules, and so on) stay on th
 
 There is **one table of humans**: `app_user`. A sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact and a platform admin are all users. They differ only in **access**: the application role, whether login is on, and the client and project grants they hold. There is no separate "person" or contact record.
 
-Each user carries `email` (required, unique among active users), `display_name`, `phone`, `org` (defaults to the platform owner company), `department`, `notes`, and any number of **channels** (`user_channel`): a type from a fixed list (Slack, Microsoft Teams, Google Chat, Mattermost, Discord, WhatsApp, Signal, Telegram, SMS, other), a handle and one primary. The fixed type list is the hook for future channel integrations.
+Each user carries `email` (required, unique among active users), `display_name`, `phone`, `org` (defaults to the project's client when the user is created on a project's People tab, otherwise to the platform owner company), `department`, `notes`, and any number of **channels** (`user_channel`): a type from a fixed list (Slack, Microsoft Teams, Google Chat, Mattermost, Discord, WhatsApp, Signal, Telegram, SMS, other), a handle and one primary. The fixed type list is the hook for future channel integrations.
 
 A project's **People list** is `project_member(project_id, user_id)`. Adding someone by an email that already belongs to a user reuses that user. A new person added on a project becomes a user with application role `none` ("Project access only") and login off, with a generated password nobody sees. Being on the People list is separate from access: a member may have no grant at all.
 

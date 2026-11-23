@@ -240,7 +240,7 @@ Add people on the **People** tab whenever you know them (it sits near the end of
 
 The **People** tab is the project's People list: the users involved in the project, such as sponsors, SMEs, engineers, approvers and vendor contacts. There is one table of people in IMP, the user table (**Admin › Users**, see [14.1](#141-users)). A user on this list may or may not be able to sign in; being on the list gives no access by itself. Access comes from client and project roles (see [4.14](#414-project-roles-and-people-roles)). The integration manager is always on the list (see [section 13](#13-the-integration-manager)).
 
-Columns: #, Name, Email, Org, Channel (the primary one), Project access, Login, Created. Form fields: **Name** (required), **Email** (required), Phone, Organisation (empty means the platform's owner company), Department, **Channels** and Notes / area of ownership.
+Columns: #, Name, Email, Org, Channel (the primary one), Project access, Login, Created. Form fields: **Name** (required), **Email** (required), Phone, Organisation (empty means the project's client, or the platform's owner company when the project has no client), Department, **Channels** and Notes / area of ownership.
 
 **Channels.** A person can have several channels. Each has a type, a handle (the address or username in that channel) and one can be marked primary. The types are a fixed list: Slack, Microsoft Teams, Google Chat, Mattermost, Discord, WhatsApp, Signal, Telegram, SMS and Other. The list is the hook for future channel integrations.
 
@@ -862,7 +862,7 @@ To give a group a role, grant it on a client page or on the **Project roles** ta
 
 The **Settings** tab holds platform-wide settings. **Owning company** is the company that owns this integration platform, with an optional short **Company code** (letters, digits, `-` and `_`). Press **Save changes** to apply it.
 
-- While an owning company is set, it is the default **Organisation** for new users: the **Organisation** field of a new user (in **Admin › Users** and the **New** form on a project's People tab) is pre-filled with it when you leave it empty. It does not rewrite existing users.
+- While an owning company is set, it is the default **Organisation** for new users: the **Organisation** field of a new user in **Admin › Users**, and on a project's People tab when the project has no client, is set to it when you leave it empty. People created on a client's project default to that client instead. It does not rewrite existing users.
 - A user's own Organisation can still be set to anything else.
 - Clear **Owning company** and save to switch the default off.
 

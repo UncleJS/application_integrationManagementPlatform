@@ -43,7 +43,7 @@ export const userFields: FieldDef[] = [
   { key: "email", label: "Email", kind: "text", required: true,
     help: "An existing user with this email is added as they are." },
   { key: "phone", label: "Phone", kind: "text" },
-  { key: "org", label: "Organisation", kind: "text", help: "Empty: the platform's owner company." },
+  { key: "org", label: "Organisation", kind: "text", help: "Empty: the project's client (or the platform's owner company when there is none)." },
   { key: "department", label: "Department", kind: "text" },
   { key: "channels", label: "Channels", kind: "channels" },
   { key: "notes", label: "Notes / area of ownership", kind: "textarea" },

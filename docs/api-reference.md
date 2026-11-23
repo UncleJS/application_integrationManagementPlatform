@@ -397,7 +397,7 @@ A `channels` entry is `{type, handle, primary?}`, where `type` is one of `slack`
 
 A second active Accountable on the same work item returns `409`.
 
-**Owning company.** While the platform's owning company is set, its name is the default `org` offered for new users (Admin › Users and the new-person form on a project). It is only a default: it does not rewrite existing users.
+**Owning company.** A user created on a project's People list (`POST /projects/:id/people` without `org`) gets the project's client name as `org`. Otherwise (Admin › Users, or a project without a client), while the platform's owning company is set, its name is the default `org`. These are only defaults: they never rewrite existing users.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|

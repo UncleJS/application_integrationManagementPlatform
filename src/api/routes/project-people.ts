@@ -168,9 +168,18 @@ export const projectPeopleRoutes = new Elysia({ name: "project-people" })
             if (existing.redacted_at_UTC != null) throw new ValidationError("user_redacted", { field: "email" });
             userId = Number(existing.id);
           } else {
+            // Org defaults to the project's client; without a client, createUser
+            // falls back to the platform owner's company.
+            let org = typeof b.org === "string" ? b.org.trim() : "";
+            if (org === "") {
+              const c = await conn.query(
+                "SELECT c.name FROM project p JOIN client c ON c.id = p.client_id WHERE p.id = ?", [projectId],
+              );
+              org = c[0] ? String(c[0].name) : "";
+            }
             userId = (await createUser(conn, {
               email: b.email!, displayName: b.displayName!, role: "none", loginEnabled: false,
-              phone: b.phone as string | null | undefined, org: b.org as string | null | undefined,
+              phone: b.phone as string | null | undefined, org: org || null,
               department: b.department as string | null | undefined, notes: b.notes as string | null | undefined,
               channels: b.channels as ChannelInput[] | undefined,
             }, { actor, requestId, projectId })).id;

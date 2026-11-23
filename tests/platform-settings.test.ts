@@ -51,9 +51,13 @@ describe("platform settings", () => {
     const e = await admin.post("/api/v1/admin/users", { email: "ps-else@test.local", displayName: "Elsa", org: "Elsewhere" });
     expect(e.user.org).toBe("Elsewhere");
     expect((await admin.patch(`/api/v1/admin/users/${g.user.id}`, { org: "Changed", department: "Ops" }))).toMatchObject({ org: "Changed", department: "Ops" });
-    // Project People: the same default for users created there.
+    // Project People: users created there default to the project's client.
     const viaProject = await ed.post(`/api/v1/projects/${projectId}/people`, { displayName: "Pat Project", email: "ps-pat@x.test" });
-    expect(viaProject.org).toBe("Acme Platform");
+    expect(viaProject.org).toBe("Settings client");
+    // A project without a client falls back to the owner company.
+    const loose = (await admin.post("/api/v1/projects", { name: "Settings no-client" })).id;
+    const viaLoose = await admin.post(`/api/v1/projects/${loose}/people`, { displayName: "Lou Loose", email: "ps-lou@x.test" });
+    expect(viaLoose.org).toBe("Acme Platform");
     const own = await ed.post(`/api/v1/projects/${projectId}/people`, { displayName: "Cleo Client", email: "ps-cleo@x.test", org: "Client Co" });
     expect(own.org).toBe("Client Co");
     // Adding an existing user doesn't touch their org.

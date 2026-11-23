@@ -90,8 +90,8 @@ describe("design export PDF", () => {
       const email = `export-${role}@test.local`;
       const userId = await createUser(email, "viewer");
       await admin.post(`/api/v1/projects/${p.projId}/members`, { email, role: "viewer" });
-      const { personId } = await admin.post(`/api/v1/projects/${p.projId}/people/members`, { userId });
-      const pp = await admin.post(`/api/v1/projects/${p.projId}/project-people`, { personId, role });
+      await admin.post(`/api/v1/projects/${p.projId}/people`, { userId });
+      const pp = await admin.post(`/api/v1/projects/${p.projId}/project-people`, { userId, role });
       const c = await clientFor(email, USER_PASSWORD);
       const allowed = role !== "tester";
       expect((await fetchPdf(c, p.projId)).status).toBe(allowed ? 200 : 403);
@@ -111,8 +111,8 @@ describe("design export PDF", () => {
     const email = "export-elsewhere@test.local";
     const userId = await createUser(email, "viewer");
     await admin.post(`/api/v1/projects/${p.projId}/members`, { email, role: "viewer" });
-    const { personId } = await admin.post(`/api/v1/projects/${other.projId}/people/members`, { userId });
-    await admin.post(`/api/v1/projects/${other.projId}/project-people`, { personId, role: "project_manager" });
+    await admin.post(`/api/v1/projects/${other.projId}/people`, { userId });
+    await admin.post(`/api/v1/projects/${other.projId}/project-people`, { userId, role: "project_manager" });
     const c = await clientFor(email, USER_PASSWORD);
     expect((await fetchPdf(c, p.projId)).status).toBe(403);
     for (const ext of DATA_FORMATS) expect((await fetchExport(c, p.projId, ext)).status).toBe(403);

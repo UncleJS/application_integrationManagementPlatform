@@ -70,13 +70,13 @@ export async function resetDb(): Promise<void> {
 }
 
 export async function createUser(
-  email: string, role: "admin" | "editor" | "viewer", password = USER_PASSWORD,
+  email: string, role: "admin" | "editor" | "viewer" | "none", password = USER_PASSWORD, loginEnabled = true,
 ): Promise<number> {
   const hash = await hashPassword(password);
   return insertReturningId(
-    `INSERT INTO app_user (email, display_name, password_hash, role, created_at_UTC, updated_at_UTC)
-     VALUES (?, ?, ?, ?, now(), now())`,
-    [email, email.split("@")[0], hash, role],
+    `INSERT INTO app_user (email, display_name, password_hash, role, login_enabled, created_at_UTC, updated_at_UTC)
+     VALUES (?, ?, ?, ?, ?, now(), now())`,
+    [email, email.split("@")[0], hash, role, loginEnabled],
   );
 }
 
@@ -163,8 +163,8 @@ export interface BuiltProject {
 export async function buildProject(c: TestClient, name: string): Promise<BuiltProject> {
   const proj = await c.post("/api/v1/projects", { name });
   const projId = proj.id as number;
-  const ada = await c.post(`/api/v1/projects/${projId}/people`, { fullName: "Ada Lovelace", email: "ada@x", notes: "Accountable" });
-  await c.post(`/api/v1/projects/${projId}/raci`, { workItemType: "project", workItemId: projId, role: "A", personId: ada.id });
+  const ada = await c.post(`/api/v1/projects/${projId}/people`, { displayName: "Ada Lovelace", email: "ada@x.test", notes: "Accountable" });
+  await c.post(`/api/v1/projects/${projId}/raci`, { workItemType: "project", workItemId: projId, role: "A", userId: ada.id });
 
   const sysA = await c.post(`/api/v1/projects/${projId}/systems`, {
     name: "CRM", role: "source", baseUrl: CRM_URL, authMethod: "api_key", sandboxAvailable: true,

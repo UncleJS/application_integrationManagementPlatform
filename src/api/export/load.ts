@@ -17,19 +17,19 @@ export interface Design {
   /** stable_id, name, status, lock_level, locked_UTC, lock_reason, locked_by_name, client_code,
    *  client_name, problem_statement, desired_outcome, scope, out_of_scope, created_at_UTC, updated_at_UTC */
   project: Row;
-  /** project_person.role code -> label from person_role_option (client options, then project options). */
+  /** project_user_role.role code -> label from project_role_option (client options, then project options). */
   roleLabels: Record<string, string>;
   environments: Row[];        // id, code, name, ordinal, notes
-  people: Row[];              // id, scope_type, full_name, email, phone, channel, org, department, notes, redacted_at_UTC
-  projectRoles: Row[];        // person_id, role, notes
-  raci: Row[];                // work_item_type, work_item_id, role, person_id, notes
+  people: Row[];              // id, display_name, email, phone, channels, org, department, notes, redacted_at_UTC
+  projectRoles: Row[];        // user_id, role, notes
+  raci: Row[];                // work_item_type, work_item_id, role, user_id, notes
   systems: Row[];
-  systemPeople: Row[];        // system_id, person_id, responsibility, notes
+  systemPeople: Row[];        // system_id, user_id, responsibility, notes
   endpoints: Row[];
   endpointOverlays: Row[];    // endpoint_id, environment_id, base_url, notes
   connections: Row[];
   connectionOverlays: Row[];
-  connectionPeople: Row[];    // connection_id, person_id, responsibility, side, notes
+  connectionPeople: Row[];    // connection_id, user_id, responsibility, side, notes
   connectivity: Row[];
   pathIntermediaries: Row[];  // id, component, role, host, notes
   pathTargets: Row[];         // path_intermediary_id, target_type, target_id
@@ -88,24 +88,25 @@ export async function loadDesign(projectId: number): Promise<Design> {
            LEFT JOIN app_user u ON u.id = p.locked_by_user_id
           WHERE p.id = ?`),
     // Client options first, then project options ('client' sorts before 'project'), so a project label wins.
-    run(`SELECT o.code, o.label FROM person_role_option o JOIN project p ON p.id = ?
+    run(`SELECT o.code, o.label FROM project_role_option o JOIN project p ON p.id = ?
           WHERE o.archived_at_UTC IS NULL AND (
                 (o.scope_type = 'client' AND o.client_id = p.client_id) OR
                 (o.scope_type = 'project' AND o.project_id = p.id))
           ORDER BY o.scope_type, o.sort_order, o.id`),
     own("id, code, name, ordinal, notes", "environment", "ordinal, code"),
-    // Own people and central people with an active membership (as relationship-map.ts).
-    run(`SELECT id, scope_type, full_name, email, phone, channel, org, department, notes, redacted_at_UTC
-           FROM person WHERE archived_at_UTC IS NULL AND (
-                (scope_type = 'project' AND project_id = ?) OR id IN
-                (SELECT person_id FROM project_person_member WHERE project_id = ? AND archived_at_UTC IS NULL))
-          ORDER BY full_name, id`, 2),
-    own("person_id, role, notes", "project_person", "role, id"),
-    own("work_item_type, work_item_id, role, person_id, notes", "raci_assignment", "work_item_type, work_item_id, id"),
+    // The project's People list (active members); channels as one "Type: handle" text, primary first.
+    run(`SELECT u.id, u.display_name, u.email, u.phone, u.org, u.department, u.notes, u.redacted_at_UTC,
+                (SELECT string_agg(c.channel_type || ': ' || c.handle, ', ' ORDER BY c.is_primary DESC, c.id)
+                   FROM user_channel c WHERE c.user_id = u.id AND c.archived_at_UTC IS NULL) AS channels
+           FROM project_member m JOIN app_user u ON u.id = m.user_id
+          WHERE m.project_id = ? AND m.archived_at_UTC IS NULL
+          ORDER BY lower(u.display_name), u.id`),
+    own("user_id, role, notes", "project_user_role", "role, id"),
+    own("work_item_type, work_item_id, role, user_id, notes", "raci_assignment", "work_item_type, work_item_id, id"),
 
     own(`id, stable_id, name, role, vendor, product, version, hosting, auth_method, base_url, hostname, ip_address,
          api_doc_url, rate_limit_notes, sandbox_available, sor_for, notes`, `"system"`, "stable_id"),
-    child("l.system_id, l.person_id, l.responsibility, l.notes", "system_person", "system_id", `"system"`, "l.system_id, l.responsibility, l.id"),
+    child("l.system_id, l.user_id, l.responsibility, l.notes", "system_user_link", "system_id", `"system"`, "l.system_id, l.responsibility, l.id"),
     own(`id, system_id, stable_id_dotted, name, purpose, mechanism, operation, path_or_resource, auth_method_override,
          rate_limit_notes, pagination_model, delta_supported, delta_field, idempotency_key_jsonpath, version_jsonpath,
          webhook_secret_env_var, notes`, "endpoint", "system_stable_id, local_seq"),
@@ -115,7 +116,7 @@ export async function loadDesign(projectId: number): Promise<Design> {
          dest_host, dest_ip, dest_cidr, ports, protocol, direction, notes`, "connection", "stable_id"),
     child(`l.connection_id, l.environment_id, l.source_host, l.source_ip, l.source_cidr, l.dest_host, l.dest_ip,
            l.dest_cidr, l.ports, l.notes`, "connection_env_overlay", "connection_id", "connection", "l.connection_id, l.environment_id"),
-    child("l.connection_id, l.person_id, l.responsibility, l.side, l.notes", "connection_person", "connection_id", "connection", "l.connection_id, l.side, l.id"),
+    child("l.connection_id, l.user_id, l.responsibility, l.side, l.notes", "connection_user_link", "connection_id", "connection", "l.connection_id, l.side, l.id"),
     child(`l.endpoint_id, l.environment_id, l.fqdn, l.resolved_ips, l.ports, l.protocol, l.direction, l.tls_details,
            l.egress_source_ip, l.notes`, "connectivity", "endpoint_id", "endpoint", "p.stable_id_dotted, l.environment_id, l.id"),
     own("id, component, role, host, notes", "path_intermediary", "component, id"),

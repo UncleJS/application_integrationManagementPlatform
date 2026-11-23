@@ -103,7 +103,7 @@ describe("cross-project references", () => {
     expect(flow.status).toBe(422);
     const raci = await admin.call("POST", `/api/v1/projects/${p2.projId}/raci`, {
       workItemType: "flow", workItemId: p1.flow.id, role: "R",
-      personId: (await admin.post(`/api/v1/projects/${p2.projId}/people`, { fullName: "Z" })).id,
+      userId: (await admin.post(`/api/v1/projects/${p2.projId}/people`, { displayName: "Z", email: "z@x.test" })).id,
     });
     expect(raci.status).toBe(422);
     const link = await admin.call("POST", `/api/v1/flows/${p2.flow.id}/mappings`, { id: p1.map.id, ordinal: 2 });

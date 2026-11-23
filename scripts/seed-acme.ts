@@ -139,11 +139,11 @@ async function main(): Promise<void> {
   }
 
   // A client-wide person role option (inherited by every ACME project).
-  const clientRoleOptions = await c.get<Created[]>(`/api/v1/clients/${client.id}/person-role-options`);
+  const clientRoleOptions = await c.get<Created[]>(`/api/v1/clients/${client.id}/project-role-options`);
   if (!clientRoleOptions.some((o) => o.code === "change_manager" && o.archived_at_UTC == null)) {
     const archived = clientRoleOptions.find((o) => o.code === "change_manager");
-    if (archived) await c.post(`/api/v1/clients/${client.id}/person-role-options/${archived.id}/restore`);
-    else await c.post(`/api/v1/clients/${client.id}/person-role-options`, { code: "change_manager", label: "Change manager" });
+    if (archived) await c.post(`/api/v1/clients/${client.id}/project-role-options/${archived.id}/restore`);
+    else await c.post(`/api/v1/clients/${client.id}/project-role-options`, { code: "change_manager", label: "Change manager" });
   }
 
   const project = await c.post<Created>("/api/v1/projects", {
@@ -160,17 +160,17 @@ async function main(): Promise<void> {
   console.log(`[seed] created project #${projId} (${project.stable_id})`);
 
   // People
-  const people: { fullName: string; role: string; id: number }[] = [];
+  const people: { displayName: string; role: string; id: number }[] = [];
   for (const p of [
-    { fullName: "Ada Sponsor", role: "sponsor", email: "ada.sponsor@acme.test", phone: "+27 21 555 0101", org: "ACME", notes: "Funds the program; ultimate sign-off." },
-    { fullName: "Bob Lead",    role: "lead_engineer", email: "bob@acme.test", phone: "+27 21 555 0102", org: "ACME", notes: "End-to-end technical owner." },
-    { fullName: "Cara CRM SME", role: "system_sme",   email: "cara@acme.test", org: "ACME", notes: "Owns the CRM side." },
-    { fullName: "Dan Billing SME", role: "system_sme", email: "dan@acme.test", phone: "+27 21 555 0104", org: "ACME", notes: "Owns the Billing side." },
-    { fullName: "Eve Net Eng", role: "firewall_engineer", email: "eve@acme.test", phone: "+27 21 555 0105", org: "ACME", notes: "Approves FW changes." },
-    { fullName: "Frank Sec",   role: "security_approver", email: "frank@acme.test", phone: "+27 21 555 0106", org: "ACME", notes: "Security sign-off." },
+    { displayName: "Ada Sponsor", role: "sponsor", email: "ada.sponsor@acme.test", phone: "+27 21 555 0101", org: "ACME", notes: "Funds the program; ultimate sign-off." },
+    { displayName: "Bob Lead",    role: "lead_engineer", email: "bob@acme.test", phone: "+27 21 555 0102", org: "ACME", notes: "End-to-end technical owner." },
+    { displayName: "Cara CRM SME", role: "system_sme",   email: "cara@acme.test", org: "ACME", notes: "Owns the CRM side." },
+    { displayName: "Dan Billing SME", role: "system_sme", email: "dan@acme.test", phone: "+27 21 555 0104", org: "ACME", notes: "Owns the Billing side." },
+    { displayName: "Eve Net Eng", role: "firewall_engineer", email: "eve@acme.test", phone: "+27 21 555 0105", org: "ACME", notes: "Approves FW changes." },
+    { displayName: "Frank Sec",   role: "security_approver", email: "frank@acme.test", phone: "+27 21 555 0106", org: "ACME", notes: "Security sign-off." },
   ]) {
     const created = await c.post<Created>(`/api/v1/projects/${projId}/people`, {
-      fullName: p.fullName, email: p.email, phone: p.phone, org: p.org, notes: p.notes,
+      displayName: p.displayName, email: p.email, phone: p.phone, org: p.org, notes: p.notes,
     });
     people.push({ ...p, id: created.id as number });
   }
@@ -178,16 +178,16 @@ async function main(): Promise<void> {
 
   // A role option of this project only, next to the built-ins and the
   // client's change_manager.
-  await c.post(`/api/v1/projects/${projId}/person-role-options`, { code: "cutover_lead", label: "Cutover lead" });
+  await c.post(`/api/v1/projects/${projId}/project-role-options`, { code: "cutover_lead", label: "Cutover lead" });
 
   // Project-level role bindings. The role must be in the project's allowed
   // list: built-ins + client options + project options.
   for (const p of people) {
-    await c.post(`/api/v1/projects/${projId}/project-people`, { personId: p.id, role: p.role });
+    await c.post(`/api/v1/projects/${projId}/project-people`, { userId: p.id, role: p.role });
   }
-  const byName = (n: string) => people.find((p) => p.fullName === n)!.id;
-  await c.post(`/api/v1/projects/${projId}/project-people`, { personId: byName("Bob Lead"), role: "cutover_lead" });
-  await c.post(`/api/v1/projects/${projId}/project-people`, { personId: byName("Frank Sec"), role: "change_manager" });
+  const byName = (n: string) => people.find((p) => p.displayName === n)!.id;
+  await c.post(`/api/v1/projects/${projId}/project-people`, { userId: byName("Bob Lead"), role: "cutover_lead" });
+  await c.post(`/api/v1/projects/${projId}/project-people`, { userId: byName("Frank Sec"), role: "change_manager" });
 
   // Systems
   const sysCRM = await c.post<Created>(`/api/v1/projects/${projId}/systems`, {
@@ -220,7 +220,7 @@ async function main(): Promise<void> {
   console.log(`[seed] systems: ${sysCRM.stable_id} ${sysBILL.stable_id} ${sysNOTIFY.stable_id}`);
 
   // Per-system people: a manager, an SME and a backup SME per system.
-  const person = (name: string) => people.find((p) => p.fullName.startsWith(name))!.id;
+  const person = (name: string) => people.find((p) => p.displayName.startsWith(name))!.id;
   for (const [systemId, pid, resp, notes] of [
     [sysCRM.id, person("Bob"), "manager", "Owns the CRM integration."],
     [sysCRM.id, person("Cara"), "sme", "Per-system technical SME."],
@@ -229,7 +229,7 @@ async function main(): Promise<void> {
     [sysBILL.id, person("Dan"), "sme", "Per-system technical SME."],
     [sysBILL.id, person("Cara"), "backup_sme", "Covers for Dan."],
   ] as const) {
-    await c.post(`/api/v1/systems/${systemId}/people`, { personId: pid, responsibility: resp, notes });
+    await c.post(`/api/v1/systems/${systemId}/people`, { userId: pid, responsibility: resp, notes });
   }
 
   // Endpoints
@@ -279,19 +279,19 @@ async function main(): Promise<void> {
 
   // Attach people to connections
   await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
-    personId: people.find((p) => p.fullName.includes("Eve"))!.id,
+    userId: people.find((p) => p.displayName.includes("Eve"))!.id,
     responsibility: "firewall_engineer", side: "network", notes: "Owns the egress allow-list.",
   });
   await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
-    personId: people.find((p) => p.fullName.includes("Frank"))!.id,
+    userId: people.find((p) => p.displayName.includes("Frank"))!.id,
     responsibility: "security_approver", side: "both", notes: "Approves cross-system change.",
   });
   await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
-    personId: people.find((p) => p.fullName.includes("Cara"))!.id,
+    userId: people.find((p) => p.displayName.includes("Cara"))!.id,
     responsibility: "source_sme", side: "source", notes: "Owns the CRM endpoint.",
   });
   await c.post(`/api/v1/connections/${connCRMtoBILL.id}/people`, {
-    personId: people.find((p) => p.fullName.includes("Dan"))!.id,
+    userId: people.find((p) => p.displayName.includes("Dan"))!.id,
     responsibility: "destination_sme", side: "destination", notes: "Owns the Billing endpoint.",
   });
 
@@ -437,38 +437,27 @@ async function main(): Promise<void> {
   // RACI: Accountable on project, R/A/C/I on FLOW-01
   await c.post(`/api/v1/projects/${projId}/raci`, {
     workItemType: "project", workItemId: projId, role: "A",
-    personId: people.find((p) => p.fullName.includes("Ada"))!.id, notes: "Accountable on the program.",
+    userId: people.find((p) => p.displayName.includes("Ada"))!.id, notes: "Accountable on the program.",
   });
   await c.post(`/api/v1/projects/${projId}/raci`, {
     workItemType: "flow", workItemId: flow01.id, role: "A",
-    personId: people.find((p) => p.fullName.includes("Bob"))!.id,
+    userId: people.find((p) => p.displayName.includes("Bob"))!.id,
   });
   await c.post(`/api/v1/projects/${projId}/raci`, {
     workItemType: "flow", workItemId: flow01.id, role: "R",
-    personId: people.find((p) => p.fullName.includes("Cara"))!.id,
+    userId: people.find((p) => p.displayName.includes("Cara"))!.id,
   });
   await c.post(`/api/v1/projects/${projId}/raci`, {
     workItemType: "flow", workItemId: flow01.id, role: "C",
-    personId: people.find((p) => p.fullName.includes("Frank"))!.id,
+    userId: people.find((p) => p.displayName.includes("Frank"))!.id,
   });
 
-  // Central people: a global contact and an ACME client contact, shared by
-  // this project and "ACME Data Platform" through memberships (no copies).
-  const findOrCreate = async (listPath: string, fullName: string, body: Record<string, string>): Promise<number> => {
-    const rows = await c.get<Created[]>(`${listPath}?includeArchived=true&q=${encodeURIComponent(fullName)}`);
-    const hit = rows.find((r) => r.full_name === fullName);
-    if (hit) {
-      if (hit.archived_at_UTC != null) await c.post(`${listPath}/${hit.id}/restore`);
-      return hit.id as number;
-    }
-    return (await c.post<Created>(listPath, { fullName, ...body })).id as number;
-  };
-  const vendorId = await findOrCreate("/api/v1/people", "Vera Vendor", {
-    email: "vera@billing-vendor.example", org: "Billing Vendor Ltd", department: "Support",
-  });
-  const procurementId = await findOrCreate(`/api/v1/clients/${client.id}/people`, "Paul Procurement", {
-    email: "paul.procurement@acme.example", org: "ACME Corp", department: "Procurement",
-  });
+  // Users on two projects: the same user (one app_user row) is added to this
+  // project and "ACME Data Platform"; adding by an existing email reuses it.
+  const shared = [
+    { displayName: "Vera Vendor", email: "vera@billing-vendor.example", org: "Billing Vendor Ltd", department: "Support" },
+    { displayName: "Paul Procurement", email: "paul.procurement@acme.example", org: "ACME Corp", department: "Procurement" },
+  ];
   const projects = await c.get<Created[]>("/api/v1/projects?limit=1000");
   let platform = projects.find((p) => p.name === "ACME Data Platform" && p.client_id === client!.id);
   if (!platform) {
@@ -478,22 +467,25 @@ async function main(): Promise<void> {
     });
     console.log(`[seed] created project #${platform.id} (ACME Data Platform)`);
   }
+  const sharedIds: number[] = [];
   for (const pid of [projId, platform.id as number]) {
-    for (const personId of [vendorId, procurementId]) {
+    for (const [i, u] of shared.entries()) {
       try {
-        await c.post(`/api/v1/projects/${pid}/people/members`, { personId });
+        const m = await c.post<Created>(`/api/v1/projects/${pid}/people`, u);
+        sharedIds[i] = m.id as number;
       } catch (e) {
         if (!String((e as Error).message).includes("→ 409")) throw e;   // already a member, or locked
       }
     }
   }
+  const [vendorId, procurementId] = sharedIds as [number, number];
   await c.post(`/api/v1/projects/${projId}/raci`, {
-    workItemType: "flow", workItemId: flow01.id, role: "I", personId: vendorId, notes: "Billing vendor support.",
+    workItemType: "flow", workItemId: flow01.id, role: "I", userId: vendorId, notes: "Billing vendor support.",
   });
   await c.post(`/api/v1/systems/${sysNOTIFY.id}/people`, {
-    personId: procurementId, responsibility: "manager", notes: "Owns the Notifier vendor contract.",
+    userId: procurementId, responsibility: "manager", notes: "Owns the Notifier vendor contract.",
   });
-  console.log(`[seed] central people: global #${vendorId}, client #${procurementId}, shared with #${platform.id}`);
+  console.log(`[seed] shared users #${vendorId}, #${procurementId} on #${projId} and #${platform.id}`);
 
   // Completeness check
   const completeness = await c.post<{ status: string; counts: { errors: number; warnings: number } }>(`/api/v1/projects/${projId}/completeness`);

@@ -30,7 +30,6 @@ const short = (s: unknown, n = 60) => {
 
 export async function buildRelationshipMap(projectId: number): Promise<{ nodes: MapNode[]; edges: MapEdge[] }> {
   const q = (sql: string) => db.query(sql, [projectId]);
-  const q2 = (sql: string) => db.query(sql, [projectId, projectId]);
   const nodes: MapNode[] = [];
   const edges: MapEdge[] = [];
   const add = (type: MapNodeType, r: Row, stableId: string | null, label: string, tab: string) =>
@@ -49,11 +48,9 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
     q("SELECT id, secret_type, store_location, connection_id, endpoint_id FROM credential_location WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
     q("SELECT id, stable_id, dest_host, ports FROM firewall_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
     q("SELECT id, component, host FROM path_intermediary WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY id"),
-    // Own people and central people with an active membership.
-    q2(`SELECT id, full_name FROM person WHERE archived_at_UTC IS NULL AND (
-          (scope_type = 'project' AND project_id = ?) OR id IN
-          (SELECT person_id FROM project_person_member WHERE project_id = ? AND archived_at_UTC IS NULL))
-        ORDER BY full_name, id`),
+    // The project's People list (active members).
+    q(`SELECT u.id, u.display_name FROM project_member m JOIN app_user u ON u.id = m.user_id
+        WHERE m.project_id = ? AND m.archived_at_UTC IS NULL ORDER BY lower(u.display_name), u.id`),
     q("SELECT id, stable_id, statement FROM functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
     q("SELECT id, stable_id, category FROM non_functional_req WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
     q("SELECT id, stable_id, rule FROM business_rule WHERE project_id = ? AND archived_at_UTC IS NULL ORDER BY stable_id, id"),
@@ -89,7 +86,7 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
   }
   for (const r of fws) add("firewall_rule", r, r.stable_id, short([r.dest_host, r.ports].filter(Boolean).join(":") || "rule"), open("firewall-rules", r.id));
   for (const r of paths) add("path_intermediary", r, null, short([r.component, r.host].filter(Boolean).join(" ")), open("path-intermediaries", r.id));
-  for (const r of people) add("person", r, null, short(r.full_name), open("people", r.id));
+  for (const r of people) add("person", r, null, short(r.display_name), open("people", r.id));
   for (const r of frs) add("functional_req", r, r.stable_id, short(r.statement), open("functional-reqs", r.id));
   for (const r of nfrs) add("non_functional_req", r, r.stable_id, short(r.category), open("non-functional-reqs", r.id));
   for (const r of brs) add("business_rule", r, r.stable_id, short(r.rule), open("business-rules", r.id));
@@ -108,9 +105,9 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
         WHERE f.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
     q(`SELECT l.path_intermediary_id, l.target_type, l.target_id FROM path_intermediary_target l
         JOIN path_intermediary p ON p.id = l.path_intermediary_id WHERE p.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
-    q(`SELECT l.system_id, l.person_id, l.responsibility FROM system_person l JOIN system s ON s.id = l.system_id
+    q(`SELECT l.system_id, l.user_id, l.responsibility FROM system_user_link l JOIN system s ON s.id = l.system_id
         WHERE s.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
-    q(`SELECT l.connection_id, l.person_id, l.responsibility FROM connection_person l JOIN connection c ON c.id = l.connection_id
+    q(`SELECT l.connection_id, l.user_id, l.responsibility FROM connection_user_link l JOIN connection c ON c.id = l.connection_id
         WHERE c.project_id = ? AND l.archived_at_UTC IS NULL ORDER BY l.id`),
   ]);
 
@@ -124,10 +121,10 @@ export async function buildRelationshipMap(projectId: number): Promise<{ nodes: 
     edges.push({ from: key("path_intermediary", r.path_intermediary_id), to: key(r.target_type as MapNodeType, r.target_id), label: "on path" });
   }
   for (const r of sysPeople) {
-    edges.push({ from: key("person", r.person_id), to: key("system", r.system_id), label: SYSTEM_ROLE_LABEL[r.responsibility] ?? String(r.responsibility) });
+    edges.push({ from: key("person", r.user_id), to: key("system", r.system_id), label: SYSTEM_ROLE_LABEL[r.responsibility] ?? String(r.responsibility) });
   }
   for (const r of connPeople) {
-    edges.push({ from: key("person", r.person_id), to: key("connection", r.connection_id), label: String(r.responsibility).replace(/_/g, " ") });
+    edges.push({ from: key("person", r.user_id), to: key("connection", r.connection_id), label: String(r.responsibility).replace(/_/g, " ") });
   }
 
   // Drop edges to archived (or foreign) rows, and exact duplicates.

@@ -12,10 +12,9 @@ import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Input, Loading, Pi
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
 import { SummaryLinks } from "./SummaryLinks.tsx";
-import type { PersonScope } from "../personFields.ts";
 
 // Opens the person's record on the People tab.
-const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people/${personId}`;
+const personUrl = (projectId: string, userId: number) => `/projects/${projectId}/people/${userId}`;
 
 const ALL = 1000; // API max page size.
 const NO_ACCOUNTABLE = "No Accountable";
@@ -31,23 +30,18 @@ function roleRank(r: string): number {
 
 interface RaciRow {
   id: number;
-  person_id: number;
+  user_id: number;
   role: string;
-  full_name: string;
+  display_name: string;
   email?: string | null;
   notes?: string | null;
   archived_at_UTC?: string | null;
 }
 
-interface PersonRow { id: number; full_name: string; scope_type?: PersonScope; archived_at_UTC?: string | null }
+interface PersonRow { id: number; display_name: string; archived_at_UTC?: string | null }
 
-// The person picker groups people by where they come from, like the roles picker.
-const PEOPLE_GROUP_ORDER: PersonScope[] = ["project", "client", "global"];
-const PEOPLE_GROUP: Record<PersonScope, string> = {
-  project: "This project", client: "From the client", global: "Global",
-};
 const byName = (a: PersonRow, b: PersonRow) =>
-  a.full_name.localeCompare(b.full_name, undefined, { sensitivity: "base" });
+  a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" });
 
 export interface RaciPanelProps {
   projectId: string;
@@ -90,7 +84,7 @@ export function RaciPanel(props: RaciPanelProps): JSX.Element {
   }, [load]);
 
   const sorted = useMemo(() => (rows ?? []).slice().sort((a, b) =>
-    roleRank(a.role) - roleRank(b.role) || a.full_name.localeCompare(b.full_name)), [rows]);
+    roleRank(a.role) - roleRank(b.role) || a.display_name.localeCompare(b.display_name)), [rows]);
   const hasAccountable = sorted.some((r) => r.role === "A");
   const missingA = rows != null && !hasAccountable;
 
@@ -121,8 +115,8 @@ export function RaciPanel(props: RaciPanelProps): JSX.Element {
     <SummaryLinks title="RACI" emptyText="none yet"
       items={rows == null ? null : sorted.map((r) => ({
         key: r.id,
-        label: `${r.full_name} (${roleLabel(r.role)})`,
-        to: personUrl(projectId, r.person_id),
+        label: `${r.display_name} (${roleLabel(r.role)})`,
+        to: personUrl(projectId, r.user_id),
       }))} />
   );
 
@@ -192,17 +186,17 @@ function RaciBody({ projectId, workItemType, workItemId, rows, loaded, loadErr, 
     finally { setBusy(false); await onReload(); }
   }
 
-  const taken = new Set(rows.map((r) => `${r.person_id}:${r.role}`));
+  const taken = new Set(rows.map((r) => `${r.user_id}:${r.role}`));
   const duplicate = pickPerson !== "" && taken.has(`${pickPerson}:${pickRole}`);
   const blockedA = pickRole === "A" && hasAccountable;
 
   function add() {
-    const personId = Number(pickPerson);
-    if (!personId || duplicate || blockedA) return;
+    const userId = Number(pickPerson);
+    if (!userId || duplicate || blockedA) return;
     const n = notes.trim();
     void act(async () => {
       await api.post(`/api/v1/projects/${projectId}/raci`, {
-        workItemType, workItemId, role: pickRole, personId, ...(n ? { notes: n } : {}),
+        workItemType, workItemId, role: pickRole, userId, ...(n ? { notes: n } : {}),
       });
       setPickPerson("");
       setNotes("");
@@ -225,7 +219,7 @@ function RaciBody({ projectId, workItemType, workItemId, rows, loaded, loadErr, 
             <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border px-2 py-1">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-foreground">
-                  <Link className="underline" to={personUrl(projectId, r.person_id)}>{r.full_name}</Link>
+                  <Link className="underline" to={personUrl(projectId, r.user_id)}>{r.display_name}</Link>
                 </div>
                 <div className="text-xs text-foreground/70">
                   {r.email ? <span>{r.email}</span> : <span>no email</span>}
@@ -235,7 +229,7 @@ function RaciBody({ projectId, workItemType, workItemId, rows, loaded, loadErr, 
               <Pill>{roleLabel(r.role)}</Pill>
               {canWrite && (
                 <Button variant="secondary" onClick={() => remove(r)} disabled={busy}
-                  aria-label={`Remove ${r.full_name} (${roleLabel(r.role)})`}>Remove</Button>
+                  aria-label={`Remove ${r.display_name} (${roleLabel(r.role)})`}>Remove</Button>
               )}
             </li>
           ))}
@@ -247,14 +241,7 @@ function RaciBody({ projectId, workItemType, workItemId, rows, loaded, loadErr, 
           <Select id={personSelectId} value={pickPerson} onChange={(e) => setPickPerson(e.target.value)}
             disabled={busy || people.length === 0}>
             <option value="">{people.length === 0 ? "No people in this project — add them on the People tab" : "Select a person…"}</option>
-            {PEOPLE_GROUP_ORDER.map((scope) => {
-              const group = people.filter((p) => (p.scope_type ?? "project") === scope);
-              return group.length === 0 ? null : (
-                <optgroup key={scope} label={PEOPLE_GROUP[scope]}>
-                  {group.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
-                </optgroup>
-              );
-            })}
+            {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
           </Select>
           <label htmlFor={roleSelectId} className="sr-only">RACI role</label>
           <Select id={roleSelectId} value={pickRole} onChange={(e) => setPickRole(e.target.value as RaciRole)} disabled={busy}>

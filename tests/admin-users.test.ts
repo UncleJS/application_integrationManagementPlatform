@@ -17,12 +17,14 @@ beforeAll(async () => {
 
 describe("admin users", () => {
   test("create → forced password change → normal access", async () => {
-    const created = await admin.post("/api/v1/admin/users", { email: "New.User@Test.local", displayName: "New User", role: "editor" });
+    const created = await admin.post("/api/v1/admin/users", {
+      email: "New.User@Test.local", displayName: "New User", role: "editor", loginEnabled: true,
+    });
     expect(created.user.email).toBe("new.user@test.local");
     expect(created.user.must_change_password).toBe(true);
     expect(created.user.password_hash).toBeUndefined();
     expect(typeof created.tempPassword).toBe("string");
-    expect(created.tempPassword.length).toBeGreaterThanOrEqual(12);
+    expect(created.tempPassword.length).toBe(50);
     expect((await admin.call("POST", "/api/v1/admin/users", { email: "new.user@test.local", displayName: "x", role: "viewer" })).status).toBe(409);
 
     const u = new TestClient();
@@ -63,9 +65,10 @@ describe("admin users", () => {
     expect((await new TestClient().login("reset@test.local", USER_PASSWORD)).status).toBe(401);
     const again = new TestClient();
     expect((await again.login("reset@test.local", reset.tempPassword)).body.mustChangePassword).toBe(true);
-    // A chosen temporary password is accepted too.
-    const chosen = await admin.post(`/api/v1/admin/users/${id}/reset-password`, { tempPassword: "chosen-temp-password" });
-    expect(chosen.tempPassword).toBe("chosen-temp-password");
+    // Every reset generates a fresh password.
+    const second = await admin.post(`/api/v1/admin/users/${id}/reset-password`, {});
+    expect(second.tempPassword).toHaveLength(50);
+    expect(second.tempPassword).not.toBe(reset.tempPassword);
     const audit = await q("SELECT action FROM audit_entry WHERE entity_type = 'app_user' AND entity_id = ? AND action = 'password_reset'", [id]);
     expect(audit.length).toBe(2);
   });

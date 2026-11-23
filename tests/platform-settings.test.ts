@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Platform settings: the owning company. While it is set it is the
-// organisation of every global person (directory create/edit, promotion and
-// the global person made for a platform user); clearing it leaves orgs as-is.
+// Platform settings: the owning company. While it is set it is the default
+// organisation of new users (admin and project People create); existing
+// users keep their org, and clearing it leaves orgs as they are.
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { adminClient, clientFor, createClient, createUser, q, setupIntegrationFile, USER_PASSWORD, type TestClient } from "./helpers.ts";
 
@@ -32,43 +32,45 @@ describe("platform settings", () => {
     expect(edId).toBeGreaterThan(0);
   });
 
-  test("setting the owner replaces every global person's organisation", async () => {
-    const before = await admin.post("/api/v1/people", { fullName: "Ola Old", org: "Some Vendor" });
+  test("setting the owner makes it the default organisation of new users; existing users keep theirs", async () => {
+    const before = await admin.post("/api/v1/admin/users", { email: "ps-ola@test.local", displayName: "Ola Old", org: "Some Vendor" });
+    const blankBefore = await admin.post("/api/v1/admin/users", { email: "ps-blank@test.local", displayName: "Blank Before" });
+    expect(blankBefore.user.org).toBeNull();
     const s = await admin.patch("/api/v1/settings", { ownerCompanyName: "  Acme Platform  ", ownerCompanyCode: "ACME" });
     expect(s).toMatchObject({ ownerCompanyName: "Acme Platform", ownerCompanyCode: "ACME" });
     expect(s.updatedAtUTC).toMatch(/Z$/);
-    const rows = await q("SELECT org FROM person WHERE scope_type = 'global'");
-    expect(rows.length).toBeGreaterThan(0);
-    for (const r of rows) expect(r.org).toBe("Acme Platform");
-    expect((await admin.get(`/api/v1/people/${before.id}`)).org).toBe("Acme Platform");
+    expect((await admin.get(`/api/v1/admin/users/${before.user.id}`)).org).toBe("Some Vendor");
+    expect((await admin.get(`/api/v1/admin/users/${blankBefore.user.id}`)).org).toBeNull();
     const audit = await q("SELECT action FROM audit_entry WHERE entity_type = 'platform_setting' ORDER BY id DESC LIMIT 1");
     expect(audit[0]?.action).toBe("update");
   });
 
-  test("global create and edit always get the owner; other scopes keep their org", async () => {
-    const g = await admin.post("/api/v1/people", { fullName: "Gina Global", org: "Elsewhere" });
-    expect(g.org).toBe("Acme Platform");
-    const p = await admin.patch(`/api/v1/people/${g.id}`, { org: "Changed", department: "Ops" });
-    expect(p).toMatchObject({ org: "Acme Platform", department: "Ops" });
-    const own = await ed.post(`/api/v1/projects/${projectId}/people`, { fullName: "Pat Project", org: "Client Co" });
+  test("a new user without an org gets the owner; an entered org is kept and stays editable", async () => {
+    const g = await admin.post("/api/v1/admin/users", { email: "ps-gina@test.local", displayName: "Gina Default" });
+    expect(g.user.org).toBe("Acme Platform");
+    const e = await admin.post("/api/v1/admin/users", { email: "ps-else@test.local", displayName: "Elsa", org: "Elsewhere" });
+    expect(e.user.org).toBe("Elsewhere");
+    expect((await admin.patch(`/api/v1/admin/users/${g.user.id}`, { org: "Changed", department: "Ops" }))).toMatchObject({ org: "Changed", department: "Ops" });
+    // Project People: users created there default to the project's client.
+    const viaProject = await ed.post(`/api/v1/projects/${projectId}/people`, { displayName: "Pat Project", email: "ps-pat@x.test" });
+    expect(viaProject.org).toBe("Settings client");
+    // A project without a client falls back to the owner company.
+    const loose = (await admin.post("/api/v1/projects", { name: "Settings no-client" })).id;
+    const viaLoose = await admin.post(`/api/v1/projects/${loose}/people`, { displayName: "Lou Loose", email: "ps-lou@x.test" });
+    expect(viaLoose.org).toBe("Acme Platform");
+    const own = await ed.post(`/api/v1/projects/${projectId}/people`, { displayName: "Cleo Client", email: "ps-cleo@x.test", org: "Client Co" });
     expect(own.org).toBe("Client Co");
+    // Adding an existing user doesn't touch their org.
+    const added = await ed.post(`/api/v1/projects/${projectId}/people`, { userId: pickedId });
+    expect(added.org).toBeNull();
   });
 
-  test("promotion to global and a user's global person get the owner", async () => {
-    const own = await ed.post(`/api/v1/projects/${projectId}/people`, { fullName: "Pro Mote", org: "Client Co" });
-    const g = await admin.post(`/api/v1/projects/${projectId}/people/${own.id}/promote`, { scope: "global" });
-    expect(g).toMatchObject({ scope_type: "global", org: "Acme Platform" });
-    const m = await ed.post(`/api/v1/projects/${projectId}/people/members`, { userId: pickedId });
-    const [row] = await q("SELECT org, scope_type FROM person WHERE id = ?", [m.personId]);
-    expect(row).toMatchObject({ scope_type: "global", org: "Acme Platform" });
-  });
-
-  test("clearing the owner leaves orgs and makes them editable again", async () => {
+  test("clearing the owner stops the default; orgs already set stay", async () => {
     const s = await admin.patch("/api/v1/settings", { ownerCompanyName: "" });
     expect(s.ownerCompanyName).toBeNull();
     expect(s.ownerCompanyCode).toBe("ACME");
-    const g = await admin.post("/api/v1/people", { fullName: "Free Org", org: "Own Co" });
-    expect(g.org).toBe("Own Co");
-    expect((await q("SELECT COUNT(*)::int AS n FROM person WHERE scope_type = 'global' AND org = 'Acme Platform'"))[0]?.n).toBeGreaterThan(0);
+    const g = await admin.post("/api/v1/admin/users", { email: "ps-free@test.local", displayName: "Free Org" });
+    expect(g.user.org).toBeNull();
+    expect((await q("SELECT COUNT(*)::int AS n FROM app_user WHERE org = 'Acme Platform'"))[0]?.n).toBeGreaterThan(0);
   });
 });

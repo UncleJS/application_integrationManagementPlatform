@@ -7,7 +7,7 @@ import { adminClient, buildProject, setupIntegrationFile, type BuiltProject, typ
 
 let c: TestClient;
 let p: BuiltProject;
-let personId: number;
+let userId: number;
 
 const check = () => c.post(`/api/v1/projects/${p.projId}/completeness`);
 const raciFindings = (r: any) =>
@@ -17,7 +17,7 @@ beforeAll(async () => {
   await setupIntegrationFile();
   c = await adminClient();
   p = await buildProject(c, "RACI completeness");
-  personId = (await c.post(`/api/v1/projects/${p.projId}/people`, { fullName: "Olga Owner" })).id;
+  userId = (await c.post(`/api/v1/projects/${p.projId}/people`, { displayName: "Olga Owner", email: "olga@x.test" })).id;
 });
 
 describe("completeness: Accountable on open questions, assumptions and risks", () => {
@@ -39,10 +39,10 @@ describe("completeness: Accountable on open questions, assumptions and risks", (
     expect(raciFindings(r).find((f) => f.entityId === oq.id).message).toBe("open question has no Accountable person: Who owns the CRM sandbox?");
 
     // A Responsible is not enough; an Accountable clears the finding.
-    await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: "risk", workItemId: rk.id, role: "R", personId });
+    await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: "risk", workItemId: rk.id, role: "R", userId });
     expect(raciFindings(await check()).some((f) => f.entityId === rk.id && f.entityType === "risk")).toBe(true);
     for (const [type, id] of [["open_question", oq.id], ["assumption", as.id], ["risk", rk.id]] as const) {
-      await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: type, workItemId: id, role: "A", personId });
+      await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: type, workItemId: id, role: "A", userId });
     }
     r = await check();
     expect(raciFindings(r)).toEqual([]);

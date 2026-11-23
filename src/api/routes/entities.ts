@@ -3,7 +3,7 @@
 import { Elysia, t } from "elysia";
 import { crudRoutes } from "../crud.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
-import { isAllowedPersonRole } from "../../repo/personRoles.ts";
+import { isAllowedUserRole } from "../../repo/projectRoles.ts";
 import { ValidationError } from "../../shared/errors.ts";
 import { literalUnion } from "../pagination.ts";
 import { ERROR_PARTIAL_FAILURE, ERROR_RETRY_BACKOFF } from "../../shared/enums.ts";
@@ -23,21 +23,21 @@ function validateCredential(body: Record<string, unknown>): void {
   }
 }
 
-// project_person.role must be one of the project's allowed roles (built-ins +
+// project_user_role.role must be one of the project's allowed roles (built-ins +
 // client options + project options) when it is set. Rows that already hold a
-// legacy value stay readable and archivable; only writing one is rejected.
-async function validateProjectPersonRole(
-  body: Record<string, unknown>, _partial: boolean, ctx: { conn: Parameters<typeof isAllowedPersonRole>[0]; parentId: number },
+// value no longer allowed stay readable and archivable; only writing one is rejected.
+async function validateProjectUserRole(
+  body: Record<string, unknown>, _partial: boolean, ctx: { conn: Parameters<typeof isAllowedUserRole>[0]; parentId: number },
 ): Promise<void> {
   if (body.role === undefined) return;
   const role = String(body.role);
-  if (!(await isAllowedPersonRole(ctx.conn, ctx.parentId, role))) {
-    throw new ValidationError("unknown_person_role", { field: "role", role });
+  if (!(await isAllowedUserRole(ctx.conn, ctx.parentId, role))) {
+    throw new ValidationError("unknown_project_role", { field: "role", role });
   }
 }
 
-const projectPersonBody = t.Object({
-  personId: t.Integer({ minimum: 1 }),
+const projectUserRoleBody = t.Object({
+  userId: t.Integer({ minimum: 1 }),
   role: t.String({ minLength: 1, maxLength: 64 }),
   notes: t.Optional(t.String()),
 });
@@ -114,13 +114,13 @@ const envBody = t.Object({
 });
 
 export const entityRoutes = new Elysia({ name: "entities" })
-  // /projects/:projectId/people (own + central members) is in project-people.ts.
+  // /projects/:projectId/people (the People list) is in project-people.ts.
   .use(crudRoutes({
     basePath: "/projects/:projectId/project-people", parentParam: "projectId", parentColumn: "project_id",
-    table: "project_person", entityType: "project_person", bodySchema: projectPersonBody,
-    cols: { personId: "person_id", role: "role", notes: "notes" }, tags: ["people"],
-    fkChecks: { personId: "person" },   // own person or active central member
-    validate: validateProjectPersonRole,
+    table: "project_user_role", entityType: "project_user_role", bodySchema: projectUserRoleBody,
+    cols: { userId: "user_id", role: "role", notes: "notes" }, tags: ["people"],
+    fkChecks: { userId: "member" },   // an active member of the project
+    validate: validateProjectUserRole,
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/credential-locations", parentParam: "projectId", parentColumn: "project_id",

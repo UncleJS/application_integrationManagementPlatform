@@ -14,8 +14,8 @@
 //   rows keep the order of load.ts, so two exports diff cleanly.
 // - Archived records are not loaded, so they are left out (as in the PDF).
 //   A reference to an archived record is null.
-// - Redacted people keep only their name and scope (redacted: true).
-import { PROJECT_PERSON_ROLE_LABEL } from "../../shared/enums.ts";
+// - Redacted people keep only their name (redacted: true).
+import { PROJECT_USER_ROLE_LABEL } from "../../shared/enums.ts";
 import type { Design, Row } from "./load.ts";
 
 export const FORMAT_VERSION = 1;
@@ -93,12 +93,12 @@ export function serializeDesign(design: Design, now: Date = new Date()): DesignE
   {
     const count = new Map<string, number>();
     for (const r of d.people) {
-      const n = String(r.full_name ?? "").trim() || "Unnamed person";
+      const n = String(r.display_name ?? "").trim() || "Unnamed person";
       count.set(n, (count.get(n) ?? 0) + 1);
     }
     const used = new Set<string>();
     for (const r of d.people) {
-      const n = String(r.full_name ?? "").trim() || "Unnamed person";
+      const n = String(r.display_name ?? "").trim() || "Unnamed person";
       let ref = n;
       if ((count.get(n) ?? 0) > 1 && r.email && !r.redacted_at_UTC) ref = `${n} <${String(r.email)}>`;
       for (let i = 2; used.has(ref); i++) ref = `${n} (${i})`;
@@ -113,7 +113,7 @@ export function serializeDesign(design: Design, now: Date = new Date()): DesignE
   const personRef = (v: unknown): Json => (v == null ? null : person.get(idOf(v)) ?? null);
   const roleLabel = (code: unknown): string => {
     const c = String(code ?? "");
-    return d.roleLabels[c] ?? (PROJECT_PERSON_ROLE_LABEL as Record<string, string>)[c] ?? c;
+    return d.roleLabels[c] ?? (PROJECT_USER_ROLE_LABEL as Record<string, string>)[c] ?? c;
   };
 
   const workItemRef = (type: unknown, id: unknown): Json => {
@@ -155,19 +155,18 @@ export function serializeDesign(design: Design, now: Date = new Date()): DesignE
   };
 
   // ── People & RACI ─────────────────────────────────────────────────────────
-  const rolesOf = byParent(d.projectRoles, "person_id");
+  const rolesOf = byParent(d.projectRoles, "user_id");
   const people: Json[] = d.people.map((r) => {
     const redacted = r.redacted_at_UTC != null;
     const hide = (c: string) => (redacted ? null : val(r[c]));
     return {
       ref: person.get(idOf(r.id)) ?? null,
-      name: val(r.full_name),
-      scope: val(r.scope_type),
+      name: val(r.display_name),
       org: hide("org"),
       department: hide("department"),
       email: hide("email"),
       phone: hide("phone"),
-      channel: hide("channel"),
+      channels: hide("channels"),
       notes: hide("notes"),
       redacted,
       roles: rolesOf(r.id).map((x) => ({ role: val(x.role), label: roleLabel(x.role), notes: val(x.notes) })),
@@ -177,7 +176,7 @@ export function serializeDesign(design: Design, now: Date = new Date()): DesignE
   const raci: Obj[] = d.raci.map((r) => ({
     work_item: { type: val(r.work_item_type), ref: workItemRef(r.work_item_type, r.work_item_id) },
     role: val(r.role),
-    person: personRef(r.person_id),
+    person: personRef(r.user_id),
     notes: val(r.notes),
   }));
   raci.sort((a, b) => {
@@ -197,7 +196,7 @@ export function serializeDesign(design: Design, now: Date = new Date()): DesignE
     sandbox_available: bool(s.sandbox_available),
     sor_for: val(s.sor_for),
     notes: val(s.notes),
-    people: sysPeople(s.id).map((r) => ({ person: personRef(r.person_id), responsibility: val(r.responsibility), notes: val(r.notes) })),
+    people: sysPeople(s.id).map((r) => ({ person: personRef(r.user_id), responsibility: val(r.responsibility), notes: val(r.notes) })),
     endpoints: sysEndpoints(s.id).map((e) => ({
       ...pick(e, ["stable_id_dotted", "name", "purpose", "mechanism", "operation", "path_or_resource",
         "auth_method_override", "rate_limit_notes", "pagination_model"]),
@@ -225,7 +224,7 @@ export function serializeDesign(design: Design, now: Date = new Date()): DesignE
       ...pick(o, ["source_host", "source_ip", "source_cidr", "dest_host", "dest_ip", "dest_cidr", "ports", "notes"]),
     })),
     people: connPeople(c.id).map((r) => ({
-      person: personRef(r.person_id), responsibility: val(r.responsibility), side: val(r.side), notes: val(r.notes),
+      person: personRef(r.user_id), responsibility: val(r.responsibility), side: val(r.side), notes: val(r.notes),
     })),
   }));
 

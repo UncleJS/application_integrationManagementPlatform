@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
 // Platform-wide settings (one row, table platform_setting). The owning company's
-// name is the organisation of every global person while it is set.
+// name is the default organisation (app_user.org) for new users.
 import type { Queryable } from "../db/client.ts";
 
 type Q = Pick<Queryable, "query">;
@@ -31,17 +31,7 @@ export async function loadPlatformSettings(q: Q, forUpdate = false): Promise<Pla
   };
 }
 
-/** Organisation every global person gets, or null when no owner is set (org stays editable). */
+/** Default organisation for a new user without one, or null when no owner is set. */
 export async function ownerOrg(q: Q): Promise<string | null> {
   return (await loadPlatformSettings(q)).ownerCompanyName;
-}
-
-/** Sets person.org to the owner on every global person (archived ones too). Returns rows changed. */
-export async function syncGlobalPeopleOrg(q: Pick<Queryable, "exec">, org: string): Promise<number> {
-  const res = await q.exec(
-    `UPDATE person SET org = ?, updated_at_UTC = now()
-      WHERE scope_type = 'global' AND (org IS NULL OR org <> ?)`,
-    [org, org],
-  );
-  return res.count;
 }

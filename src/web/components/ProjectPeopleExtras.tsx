@@ -1,57 +1,87 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Project People tab additions for central contacts (client / global people
-// and platform users): "Add from directory", the row actions and record page
-// of a shared contact (read-only here, "Remove from project"), and "Share…"
-// to turn a project's own contact into a client or global one.
+// Project People tab: every entry is a user on the project's member list.
+// "Add user" picks an existing user; "New" creates one (project access only,
+// login off). Row actions remove / re-add the membership. The record page
+// shows a read-only view when the viewer may not edit the user's contact
+// details (only admins edit users who can sign in or have application access).
 import React, { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
 import { invalidateFk } from "../fk.ts";
+import type { ColumnDef } from "./EntityTable.tsx";
+import type { FieldDef } from "./EntityForm.tsx";
 import { Button, Card, CardBody, CardHeader, ErrorBox, Input, Notice, Pill } from "./ui.tsx";
 import { Modal } from "./Modal.tsx";
-import { PersonFacts } from "./PeopleDirectory.tsx";
 import { PersonLinksRowPanel } from "./PersonLinksRowPanel.tsx";
-import { isAdmin, isClientAdmin, useMe } from "../access.ts";
-import { directoryPath, isCentral, SCOPE_LABEL, type PersonRow } from "../personFields.ts";
+import { channelLabel, primaryChannel } from "./ChannelsEditor.tsx";
+import { isAdmin, roleLabel, useMe } from "../access.ts";
 
-// ── Directory search ─────────────────────────────────────────────────────────
+export interface MemberRow {
+  id: number;
+  email: string;
+  display_name: string;
+  role: string;
+  login_enabled: boolean;
+  phone?: string | null;
+  org?: string | null;
+  department?: string | null;
+  notes?: string | null;
+  channels?: Array<{ id: number; type: string; handle: string; primary: boolean }>;
+  project_access?: string | null;
+  contact_editable?: boolean;
+  redacted_at_UTC?: string | null;
+  user_archived_at_UTC?: string | null;
+  membership_id: number;
+  archived_at_UTC?: string | null;
+  created_at_UTC?: string;
+  [k: string]: unknown;
+}
 
-export type DirectoryCandidate =
-  | { kind: "person"; personId: number; scope_type: "global" | "client"; full_name: string; email?: string | null; org?: string | null }
-  | { kind: "user"; userId: number; display_name?: string | null; email?: string | null; personId: number | null };
+export const userFields: FieldDef[] = [
+  { key: "displayName", label: "Name", kind: "text", required: true },
+  { key: "email", label: "Email", kind: "text", required: true,
+    help: "An existing user with this email is added as they are." },
+  { key: "phone", label: "Phone", kind: "text" },
+  { key: "org", label: "Organisation", kind: "text", help: "Empty: the project's client (or the platform's owner company when there is none)." },
+  { key: "department", label: "Department", kind: "text" },
+  { key: "channels", label: "Channels", kind: "channels" },
+  { key: "notes", label: "Notes / area of ownership", kind: "textarea" },
+];
+
+/** Project access: Admin, the effective project role, or none. */
+export function AccessPill({ row }: { row: Pick<MemberRow, "project_access"> }): JSX.Element {
+  if (!row.project_access) return <span className="text-xs text-secondary">no access</span>;
+  return <Pill>{roleLabel(row.project_access)}</Pill>;
+}
+
+export function LoginPill({ on }: { on: boolean }): JSX.Element {
+  return on ? <Pill tone="success">login on</Pill> : <Pill tone="neutral">login off</Pill>;
+}
+
+export const memberColumns: ColumnDef<MemberRow>[] = [
+  { key: "display_name", label: "Name" },
+  { key: "email", label: "Email" },
+  { key: "org", label: "Org" },
+  { key: "channels", label: "Channel", render: (r) => primaryChannel(r.channels) },
+  { key: "project_access", label: "Project access", render: (r) => <AccessPill row={r} /> },
+  { key: "login_enabled", label: "Login", render: (r) => <LoginPill on={!!r.login_enabled} /> },
+];
+
+// ── Add an existing user ─────────────────────────────────────────────────────
+
+interface Candidate { id: number; display_name: string; email: string; org?: string | null; role: string; login_enabled: boolean }
 
 const SHOW = 10;
+const candSub = (c: Candidate) => [c.email, c.org].filter(Boolean).join(" · ");
 
-const candKey = (c: DirectoryCandidate) => (c.kind === "person" ? `p${c.personId}` : `u${c.userId}`);
-export const candName = (c: DirectoryCandidate) =>
-  c.kind === "person" ? c.full_name : (c.display_name || c.email || `user #${c.userId}`);
-function candSub(c: DirectoryCandidate): string {
-  const bits = c.kind === "person" ? [c.email, c.org] : [c.display_name ? c.email : null];
-  return bits.filter(Boolean).join(" · ");
-}
-
-export function CandidatePill({ c }: { c: DirectoryCandidate }): JSX.Element {
-  if (c.kind === "user") return <Pill tone="cyan">Platform user</Pill>;
-  return c.scope_type === "global" ? <Pill tone="violet">Global</Pill> : <Pill tone="teal">Client</Pill>;
-}
-
-/**
- * Type-ahead over GET /projects/:projectId/people/directory (debounced, 10
- * results): central contacts and platform users not yet on the project.
- * Modelled on PrincipalPicker. `refresh` re-runs the search (after an add).
- */
-export function DirectoryPicker({ projectId, value, onChange, disabled, refresh = 0 }: {
-  projectId: string;
-  value: DirectoryCandidate | null;
-  onChange: (c: DirectoryCandidate | null) => void;
-  disabled?: boolean;
-  refresh?: number;
+function CandidatePicker({ projectId, value, onChange, disabled, refresh }: {
+  projectId: string; value: Candidate | null; onChange: (c: Candidate | null) => void; disabled?: boolean; refresh: number;
 }): JSX.Element {
   const searchId = useId();
   const listId = useId();
   const [q, setQ] = useState("");
-  const [opts, setOpts] = useState<DirectoryCandidate[] | null>(null);
+  const [opts, setOpts] = useState<Candidate[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [hi, setHi] = useState(0);
@@ -60,31 +90,27 @@ export function DirectoryPicker({ projectId, value, onChange, disabled, refresh 
     const ac = new AbortController();
     setLoading(true);
     const t = window.setTimeout(() => {
-      const url = `/api/v1/projects/${projectId}/people/directory?q=${encodeURIComponent(q.trim())}&limit=${SHOW}`;
-      api.get<DirectoryCandidate[]>(url, { signal: ac.signal })
-        .then((rows) => {
-          if (ac.signal.aborted) return;
-          setErr(null); setHi(0); setLoading(false); setOpts(rows);
-        })
+      const url = `/api/v1/projects/${projectId}/people/candidates?q=${encodeURIComponent(q.trim())}&limit=${SHOW}`;
+      api.get<Candidate[]>(url, { signal: ac.signal })
+        .then((rows) => { if (!ac.signal.aborted) { setErr(null); setHi(0); setLoading(false); setOpts(rows); } })
         .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) { setErr(errorMessage(e)); setLoading(false); } });
     }, 250);
     return () => { window.clearTimeout(t); ac.abort(); };
   }, [q, projectId, refresh]);
 
   const shown = (opts ?? []).slice(0, SHOW);
-
-  function choose(c: DirectoryCandidate) { setQ(""); onChange(c); }
+  function choose(c: Candidate) { setQ(""); onChange(c); }
 
   if (value) {
     return (
       <div className="flex min-w-64 flex-1 flex-col gap-1">
-        <span className="text-xs text-foreground">Contact</span>
+        <span className="text-xs text-foreground">User</span>
         <div className="flex items-center gap-2 rounded-md border border-accent px-2 py-1 text-sm text-foreground">
-          <CandidatePill c={value} />
           <span className="min-w-0 flex-1">
-            <span className="font-medium">{candName(value)}</span>
-            {candSub(value) && <span className="text-foreground/80"> · {candSub(value)}</span>}
+            <span className="font-medium">{value.display_name}</span>
+            <span className="text-foreground/80"> · {candSub(value)}</span>
           </span>
+          <LoginPill on={value.login_enabled} />
           <Button type="button" disabled={disabled} onClick={() => onChange(null)}>Change</Button>
         </div>
       </div>
@@ -93,10 +119,10 @@ export function DirectoryPicker({ projectId, value, onChange, disabled, refresh 
 
   return (
     <div className="flex min-w-64 flex-1 flex-col gap-1">
-      <label htmlFor={searchId} className="text-xs text-foreground">Search the directory</label>
+      <label htmlFor={searchId} className="text-xs text-foreground">Search users</label>
       <Input id={searchId} value={q} disabled={disabled} autoComplete="off" autoFocus
         role="combobox" aria-expanded={shown.length > 0} aria-controls={listId}
-        aria-activedescendant={shown[hi] ? `${listId}-${candKey(shown[hi])}` : undefined}
+        aria-activedescendant={shown[hi] ? `${listId}-${shown[hi].id}` : undefined}
         placeholder="Type a name, email or organisation"
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
@@ -104,23 +130,23 @@ export function DirectoryPicker({ projectId, value, onChange, disabled, refresh 
           else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
           else if (e.key === "Enter") { e.preventDefault(); const o = shown[hi]; if (o) choose(o); }
         }} />
-      <ul id={listId} role="listbox" aria-label="Matching contacts"
+      <ul id={listId} role="listbox" aria-label="Matching users"
         className="max-h-72 overflow-y-auto rounded-md border border-border text-sm">
         {opts == null || (loading && shown.length === 0) ? (
           <li className="px-2 py-1 text-foreground">Searching…</li>
         ) : shown.length === 0 ? (
-          <li className="px-2 py-1 text-foreground">No matching contacts or users{q.trim() ? ` for “${q.trim()}”` : ""} that aren't on this project yet.</li>
+          <li className="px-2 py-1 text-foreground">No users{q.trim() ? ` match “${q.trim()}”` : ""} who aren't on this project yet. Use New to create one.</li>
         ) : shown.map((c, i) => (
-          <li key={candKey(c)} id={`${listId}-${candKey(c)}`} role="option" aria-selected={i === hi}
+          <li key={c.id} id={`${listId}-${c.id}`} role="option" aria-selected={i === hi}
             onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => setHi(i)}
             onClick={() => { if (!disabled) choose(c); }}
             className={`flex cursor-pointer items-center gap-2 px-2 py-1 text-foreground ${i === hi ? "bg-elevated" : ""}`}>
             <span className="min-w-0 flex-1">
-              <span className="font-medium">{candName(c)}</span>
-              {candSub(c) && <span className="block truncate text-xs text-foreground/80">{candSub(c)}</span>}
+              <span className="font-medium">{c.display_name}</span>
+              <span className="block truncate text-xs text-foreground/80">{candSub(c)}</span>
             </span>
-            <CandidatePill c={c} />
+            <LoginPill on={c.login_enabled} />
           </li>
         ))}
         {shown.length >= SHOW && (
@@ -132,24 +158,15 @@ export function DirectoryPicker({ projectId, value, onChange, disabled, refresh 
   );
 }
 
-// ── Add from directory ──────────────────────────────────────────────────────
-
 function code(e: unknown): string | undefined {
   const d = (e as { details?: any } | null)?.details;
   return (d && typeof d === "object" ? (d.code ?? d.error) : undefined) ?? (e as Error | null)?.message;
 }
 
-function addError(e: unknown, who: string): string {
-  if (statusOf(e) === 409 && code(e) === "already_member") return `${who} is already on this project.`;
-  if (statusOf(e) === 422) return `${who} can't be added to this project (not in this project's client or global directory). ${errorMessage(e)}`;
-  if (statusOf(e) === 409) return `Could not add ${who}: ${errorMessage(e)} (is the project locked?)`;
-  return errorMessage(e);
-}
-
-/** "Add from directory" button + dialog for the People tab header. */
-export function AddFromDirectory({ projectId, onAdded }: { projectId: string; onAdded: () => void }): JSX.Element {
+/** "Add user" button + dialog for the People tab header. */
+export function AddUser({ projectId, onAdded }: { projectId: string; onAdded: () => void }): JSX.Element {
   const [open, setOpen] = useState(false);
-  const [pick, setPick] = useState<DirectoryCandidate | null>(null);
+  const [pick, setPick] = useState<Candidate | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -159,34 +176,33 @@ export function AddFromDirectory({ projectId, onAdded }: { projectId: string; on
 
   async function add() {
     if (!pick) return;
-    const who = candName(pick);
     setBusy(true); setErr(null); setNotice(null);
     try {
-      const body = pick.kind === "person" ? { personId: pick.personId } : { userId: pick.userId };
-      await api.post<{ membershipId: number; personId: number }>(`/api/v1/projects/${projectId}/people/members`, body);
-      setNotice(`Added ${who} to the project.`);
+      await api.post(`/api/v1/projects/${projectId}/people`, { userId: pick.id });
+      setNotice(`Added ${pick.display_name} to the project.`);
       setPick(null);
       setRefresh((r) => r + 1);
       invalidateFk("person", projectId);
       onAdded();
-    } catch (e) { setErr(addError(e, who)); }
-    finally { setBusy(false); }
+    } catch (e) {
+      setErr(statusOf(e) === 409 && code(e) === "already_member" ? `${pick.display_name} is already on this project.` : errorMessage(e));
+    } finally { setBusy(false); }
   }
 
   return (
     <>
-      <Button variant="secondary" onClick={() => setOpen(true)}>Add from directory</Button>
-      <Modal open={open} onClose={close} widthClass="max-w-2xl" title="Add from directory">
+      <Button variant="secondary" onClick={() => setOpen(true)}>Add user</Button>
+      <Modal open={open} onClose={close} widthClass="max-w-2xl" title="Add user to project">
         {open && (
           <div className="space-y-3 text-sm text-foreground">
             <p>
-              Pick a client or global contact, or a platform user, to add to this project. Shared contacts are
-              edited in their directory; on this project you give them project roles, systems and RACI.
+              Pick a user to add to this project's People list. Being on the list gives no access by itself:
+              project roles are granted on the Project roles tab.
             </p>
             {err && <ErrorBox>{err}</ErrorBox>}
             {notice && <Notice>{notice}</Notice>}
             <div className="flex flex-wrap items-start gap-2">
-              <DirectoryPicker projectId={projectId} value={pick} onChange={setPick} disabled={busy} refresh={refresh} />
+              <CandidatePicker projectId={projectId} value={pick} onChange={setPick} disabled={busy} refresh={refresh} />
               <Button className="mt-5" disabled={busy || !pick} onClick={() => void add()}>{busy ? "Adding…" : "Add to project"}</Button>
             </div>
             <div className="flex justify-end">
@@ -199,145 +215,106 @@ export function AddFromDirectory({ projectId, onAdded }: { projectId: string; on
   );
 }
 
-// ── Shared (central) rows ───────────────────────────────────────────────────
+// ── Row actions and record page ──────────────────────────────────────────────
 
-async function removeMembership(projectId: string, row: PersonRow): Promise<void> {
-  if (row.membership_id == null) throw new Error("This contact has no membership on this project.");
-  await api.post(`/api/v1/projects/${projectId}/people/members/${row.membership_id}/archive`);
-  invalidateFk("person", projectId);
-}
-
-const confirmRemove = (row: PersonRow) =>
-  window.confirm(`Remove ${row.full_name} from this project? The contact stays in its ${SCOPE_LABEL[row.scope_type ?? "project"].toLowerCase()} directory.`);
-
-/** List-row actions for a shared contact: Open and Remove (no Edit / Archive). */
-export function CentralRowActions({ row, projectId, onOpen, onDone, onError }: {
-  row: PersonRow; projectId: string; onOpen: () => void; onDone: () => void; onError: (msg: string | null) => void;
+/** List-row actions: Open + Remove for members, Re-add for former members. */
+export function MemberRowActions({ row, projectId, onOpen, onDone, onError }: {
+  row: MemberRow; projectId: string; onOpen: () => void; onDone: () => void; onError: (msg: string | null) => void;
 }): JSX.Element {
   const [busy, setBusy] = useState(false);
+  const former = row.archived_at_UTC != null;
+  async function act(path: "archive" | "restore") {
+    setBusy(true); onError(null);
+    try {
+      await api.post(`/api/v1/projects/${projectId}/people/${row.id}/${path}`);
+      invalidateFk("person", projectId);
+      onDone();
+    } catch (err) { onError(errorMessage(err)); }
+    finally { setBusy(false); }
+  }
   return (
     <div className="flex items-center justify-end gap-1">
-      <Button variant="ghost" disabled={busy} onClick={(e) => { e.stopPropagation(); onOpen(); }}>Open</Button>
-      <Button variant="ghost" disabled={busy || row.membership_id == null} title="Remove from this project"
-        onClick={async (e) => {
-          e.stopPropagation();
-          if (!confirmRemove(row)) return;
-          setBusy(true); onError(null);
-          try { await removeMembership(projectId, row); onDone(); }
-          catch (err) { onError(errorMessage(err)); }
-          finally { setBusy(false); }
-        }}>
-        {busy ? "…" : "Remove"}
-      </Button>
+      {former ? (
+        <Button variant="secondary" disabled={busy || row.user_archived_at_UTC != null}
+          onClick={(e) => { e.stopPropagation(); void act("restore"); }}>{busy ? "…" : "Re-add"}</Button>
+      ) : (
+        <>
+          <Button variant="ghost" disabled={busy} onClick={(e) => { e.stopPropagation(); onOpen(); }}>Open</Button>
+          <Button variant="ghost" disabled={busy} title="Remove from this project"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (window.confirm(`Remove ${row.display_name} from this project? Their existing links stay; the user is not deleted.`)) void act("archive");
+            }}>{busy ? "…" : "Remove"}</Button>
+        </>
+      )}
     </div>
   );
 }
 
-/** Record-page content for a person: the shared notice + read-only view, or Share… for own people. */
-export function PersonDetailExtras({ row, projectId, canWrite, back, reload }: {
-  row: PersonRow; projectId: string; canWrite: boolean; back: () => void; reload: () => void;
-}): JSX.Element | null {
-  if (isCentral(row)) return <CentralPersonView row={row} projectId={projectId} canWrite={canWrite} back={back} />;
-  if (!canWrite) return null;
-  return <SharePerson row={row} projectId={projectId} reload={reload} />;
+function Fact({ label, children }: { label: string; children: React.ReactNode }): JSX.Element | null {
+  if (children == null || children === "") return null;
+  return (
+    <div className="flex gap-2">
+      <dt className="w-32 shrink-0 text-xs text-secondary">{label}</dt>
+      <dd className="min-w-0 text-foreground">{children}</dd>
+    </div>
+  );
 }
 
-function CentralPersonView({ row, projectId, canWrite, back }: {
-  row: PersonRow; projectId: string; canWrite: boolean; back: () => void;
-}): JSX.Element {
+export function UserFacts({ row }: { row: MemberRow }): JSX.Element {
+  return (
+    <dl className="space-y-1 text-sm">
+      <Fact label="Name">{row.display_name}</Fact>
+      <Fact label="Email">{row.email}</Fact>
+      <Fact label="Phone">{row.phone}</Fact>
+      <Fact label="Organisation">{row.org}</Fact>
+      <Fact label="Department">{row.department}</Fact>
+      <Fact label="Channels">
+        {row.channels?.length ? (
+          <ul>{row.channels.map((c) => <li key={c.id}>{channelLabel(c.type)}: {c.handle}{c.primary ? " (primary)" : ""}</li>)}</ul>
+        ) : null}
+      </Fact>
+      <Fact label="Notes"><span className="whitespace-pre-wrap">{row.notes}</span></Fact>
+    </dl>
+  );
+}
+
+/** Record-page content: access summary, read-only facts when not editable, and the user's links. */
+export function MemberDetailExtras({ row, projectId }: { row: MemberRow; projectId: string }): JSX.Element {
   const me = useMe();
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const scope = SCOPE_LABEL[row.scope_type ?? "project"];
-  const path = directoryPath(row);
-  // The global directory is in the admin area (platform admins only).
-  const canFollow = path != null && (row.scope_type !== "global" || isAdmin(me));
-
-  async function remove() {
-    if (!confirmRemove(row)) return;
-    setBusy(true); setErr(null);
-    try { await removeMembership(projectId, row); back(); }
-    catch (e) { setErr(errorMessage(e)); setBusy(false); }
-  }
-
   return (
     <div className="space-y-3">
-      <Notice>
-        This contact is shared ({scope}).{" "}
-        {canFollow
-          ? <>Edit it in <Link to={path!} className="underline">the {scope.toLowerCase()} directory</Link>.</>
-          : row.scope_type === "global"
-            ? <>Edit it in the global directory (platform admins).</>
-            : <>Edit it in the client's People directory.</>}
-        {" "}Changes there show on every project that uses it.
-      </Notice>
-      {err && <ErrorBox>{err}</ErrorBox>}
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-2">
-            <span>Contact</span>
-            {canWrite && (
-              <Button variant="danger" disabled={busy || row.membership_id == null} onClick={() => void remove()}>
-                {busy ? "Removing…" : "Remove from project"}
-              </Button>
-            )}
+        <CardHeader>Access</CardHeader>
+        <CardBody className="space-y-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Application role: <Pill>{roleLabel(row.role)}</Pill></span>
+            <span>On this project: <AccessPill row={row} /></span>
+            <LoginPill on={!!row.login_enabled} />
           </div>
-        </CardHeader>
-        <CardBody><PersonFacts row={row} /></CardBody>
+          <p className="text-xs text-secondary">
+            Project roles are granted on the Project roles tab. Sign-in and application roles are managed
+            {isAdmin(me) ? <> in <Link className="underline" to="/admin/users">Admin › Users</Link>.</> : " by a platform admin (Admin › Users)."}
+          </p>
+        </CardBody>
       </Card>
+      {!row.contact_editable && (
+        <Card>
+          <CardHeader>Contact</CardHeader>
+          <CardBody className="space-y-2">
+            <Notice>
+              {row.role !== "none" || row.login_enabled
+                ? "This user can sign in or has application access, so only a platform admin edits their details."
+                : "Only the integration manager or a platform admin edits this user's details."}
+            </Notice>
+            <UserFacts row={row} />
+          </CardBody>
+        </Card>
+      )}
       <Card>
         <CardHeader>On this project</CardHeader>
         <CardBody><PersonLinksRowPanel person={row} projectId={projectId} /></CardBody>
       </Card>
     </div>
-  );
-}
-
-function SharePerson({ row, projectId, reload }: { row: PersonRow; projectId: string; reload: () => void }): JSX.Element | null {
-  const me = useMe();
-  const [clientId, setClientId] = useState<number | null | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    const ac = new AbortController();
-    api.get<{ client_id?: number | null }>(`/api/v1/projects/${projectId}`, { signal: ac.signal })
-      .then((p) => { if (!ac.signal.aborted) setClientId(p.client_id ?? null); })
-      .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setClientId(null); });
-    return () => ac.abort();
-  }, [projectId]);
-
-  const mayClient = clientId != null && isClientAdmin(me, clientId);
-  const mayGlobal = isAdmin(me);
-  if (clientId === undefined || (!mayClient && !mayGlobal)) return null;
-
-  async function promote(scope: "client" | "global") {
-    const where = scope === "client"
-      ? "the client's directory: every project of this client can add it"
-      : "the global directory: every project can add it";
-    if (!window.confirm(`Share ${row.full_name}? It moves to ${where}. It stays on this project with its roles and links, and from then on it is edited in that directory.`)) return;
-    setBusy(true); setErr(null);
-    try {
-      await api.post(`/api/v1/projects/${projectId}/people/${row.id}/promote`, { scope });
-      invalidateFk("person", projectId);
-      reload();
-    } catch (e) { setErr(errorMessage(e)); setBusy(false); }
-  }
-
-  return (
-    <Card>
-      <CardHeader>Share…</CardHeader>
-      <CardBody className="space-y-2 text-sm">
-        <p>
-          This contact belongs to this project only. Make it central so other projects can pick it from the
-          directory instead of creating a duplicate.
-        </p>
-        {err && <ErrorBox>{err}</ErrorBox>}
-        <div className="flex flex-wrap gap-2">
-          {mayClient && <Button variant="secondary" disabled={busy} onClick={() => void promote("client")}>Share with the client</Button>}
-          {mayGlobal && <Button variant="secondary" disabled={busy} onClick={() => void promote("global")}>Make global</Button>}
-        </div>
-      </CardBody>
-    </Card>
   );
 }

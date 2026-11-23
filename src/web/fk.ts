@@ -93,7 +93,7 @@ async function fetchKind(kind: FkKind, projectId: string): Promise<FkOption[]> {
         .filter((r) => r.archived_at_UTC == null)
         .map((r) => ({
           value: r.id,
-          label: r.org ? `${r.full_name} (${r.org})` : r.full_name,
+          label: r.org ? `${r.display_name} (${r.org})` : r.display_name,
         }));
     }
   }

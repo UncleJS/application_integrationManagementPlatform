@@ -23,8 +23,8 @@ export async function bootstrapAdmin(): Promise<"skipped" | "exists" | "created"
   if (rows[0]) return "exists";
   const hash = await hashPassword(password);
   await exec(
-    `INSERT INTO app_user (email, display_name, password_hash, role, created_at_UTC, updated_at_UTC)
-     VALUES (?, ?, ?, 'admin', now(), now())`,
+    `INSERT INTO app_user (email, display_name, password_hash, role, login_enabled, created_at_UTC, updated_at_UTC)
+     VALUES (?, ?, ?, 'admin', true, now(), now())`,
     [email, email.split("@")[0] ?? "admin", hash],
   );
   return "created";

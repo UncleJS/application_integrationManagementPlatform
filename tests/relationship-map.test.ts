@@ -61,8 +61,8 @@ describe("relationship map", () => {
   });
 
   test("a person on a system shows up with their role", async () => {
-    const person = await admin.post(`/api/v1/projects/${p.projId}/people`, { fullName: "Mia Map" });
-    await admin.post(`/api/v1/systems/${p.sysB.id}/people`, { personId: person.id, responsibility: "manager" });
+    const person = await admin.post(`/api/v1/projects/${p.projId}/people`, { displayName: "Mia Map", email: "mia@x.test" });
+    await admin.post(`/api/v1/systems/${p.sysB.id}/people`, { userId: person.id, responsibility: "manager" });
     const m = await getMap();
     expect(m.nodes.find((n) => n.key === k("person", person.id))?.label).toBe("Mia Map");
     expect(has(m, k("person", person.id), k("system", p.sysB.id), "Manager")).toBe(true);

@@ -6,7 +6,7 @@
 import { Elysia, t } from "elysia";
 import { db, type Row } from "../../db/client.ts";
 import { NotFoundError } from "../../shared/errors.ts";
-import { personOnProject } from "../../repo/scope.ts";
+import { memberStatus } from "../../repo/scope.ts";
 import { authPlugin, requireProjectRead } from "../auth.ts";
 
 // One linked record. `tab` is the path under /projects/:id that opens it
@@ -76,21 +76,21 @@ const WORK_ITEMS: Record<string, TypeDef> = {
 };
 WORK_ITEMS.mapping = WORK_ITEMS.data_mapping!;
 
-export async function loadPersonLinks(projectId: number, personId: number): Promise<PersonLinks> {
+export async function loadPersonLinks(projectId: number, userId: number): Promise<PersonLinks> {
   const q = (sql: string, args: unknown[]) => db.query(sql, args);
   const [roles, systems, connections, raci] = await Promise.all([
-    q(`SELECT id, role, notes FROM project_person
-        WHERE project_id = ? AND person_id = ? AND archived_at_UTC IS NULL ORDER BY role, id`, [projectId, personId]),
-    q(`SELECT l.id, l.system_id, l.responsibility, s.stable_id, s.name FROM system_person l
+    q(`SELECT id, role, notes FROM project_user_role
+        WHERE project_id = ? AND user_id = ? AND archived_at_UTC IS NULL ORDER BY role, id`, [projectId, userId]),
+    q(`SELECT l.id, l.system_id, l.responsibility, s.stable_id, s.name FROM system_user_link l
          JOIN system s ON s.id = l.system_id
-        WHERE s.project_id = ? AND l.person_id = ? AND l.archived_at_UTC IS NULL AND s.archived_at_UTC IS NULL
-        ORDER BY s.stable_id, l.id`, [projectId, personId]),
-    q(`SELECT l.id, l.connection_id, l.responsibility, l.side, c.stable_id, c.name, c.source_host, c.dest_host FROM connection_person l
+        WHERE s.project_id = ? AND l.user_id = ? AND l.archived_at_UTC IS NULL AND s.archived_at_UTC IS NULL
+        ORDER BY s.stable_id, l.id`, [projectId, userId]),
+    q(`SELECT l.id, l.connection_id, l.responsibility, l.side, c.stable_id, c.name, c.source_host, c.dest_host FROM connection_user_link l
          JOIN connection c ON c.id = l.connection_id
-        WHERE c.project_id = ? AND l.person_id = ? AND l.archived_at_UTC IS NULL AND c.archived_at_UTC IS NULL
-        ORDER BY c.stable_id, l.id`, [projectId, personId]),
+        WHERE c.project_id = ? AND l.user_id = ? AND l.archived_at_UTC IS NULL AND c.archived_at_UTC IS NULL
+        ORDER BY c.stable_id, l.id`, [projectId, userId]),
     q(`SELECT id, role, work_item_type, work_item_id FROM raci_assignment
-        WHERE project_id = ? AND person_id = ? AND archived_at_UTC IS NULL ORDER BY work_item_type, work_item_id, role`, [projectId, personId]),
+        WHERE project_id = ? AND user_id = ? AND archived_at_UTC IS NULL ORDER BY work_item_type, work_item_id, role`, [projectId, userId]),
   ]);
 
   // Resolve RACI targets: one query per table that actually appears.
@@ -147,10 +147,10 @@ export async function loadPersonLinks(projectId: number, personId: number): Prom
 export const personLinkRoutes = new Elysia({ name: "person-links" })
   .use(authPlugin())
   .get("/projects/:projectId/people/:id/links", async ({ params, actor }) => {
-    // 404 for a project the actor can't see, and for a person that is neither
-    // owned by the project nor a (current or former) central member of it.
+    // 404 for a project the actor can't see, and for a user who is not
+    // a current or former member of the project.
     await requireProjectRead(actor, params.projectId);
-    if (!(await personOnProject(db, params.projectId, params.id))) throw new NotFoundError(`person #${params.id} not found`);
+    if (!(await memberStatus(db, params.projectId, params.id))) throw new NotFoundError(`person #${params.id} not found`);
     return loadPersonLinks(params.projectId, params.id);
   }, {
     params: t.Object({ projectId: t.Numeric(), id: t.Numeric() }),

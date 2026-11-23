@@ -34,8 +34,6 @@ import { Settings as AdminSettings } from "./screens/admin/Settings.tsx";
 import { ExecutionTargets } from "./screens/admin/ExecutionTargets.tsx";
 import { GitTargets } from "./screens/admin/GitTargets.tsx";
 import { ApiTokens } from "./screens/admin/ApiTokens.tsx";
-import { People as AdminPeople, PersonCreate as AdminPersonCreate, PersonDetail as AdminPersonDetail } from "./screens/admin/People.tsx";
-import { ClientPersonCreate, ClientPersonDetail } from "./screens/ClientPeople.tsx";
 import { Home } from "./screens/Home.tsx";
 import { UserGuide } from "./screens/Documents.tsx";
 import { RelationshipMap } from "./screens/RelationshipMap.tsx";
@@ -56,8 +54,6 @@ createRoot(root).render(
           <Route path="clients" element={<ClientList />} />
           <Route path="clients/new" element={<ClientCreate />} />
           <Route path="clients/:clientId" element={<ClientDetail />} />
-          <Route path="clients/:clientId/people/new" element={<ClientPersonCreate />} />
-          <Route path="clients/:clientId/people/:personId" element={<ClientPersonDetail />} />
           <Route path="account/password" element={<ChangePassword />} />
           <Route path="admin" element={<AdminShell />}>
             <Route index element={<Navigate to="users" replace />} />
@@ -65,9 +61,6 @@ createRoot(root).render(
             <Route path="groups" element={<Groups />} />
             <Route path="groups/new" element={<GroupCreate />} />
             <Route path="groups/:groupId" element={<GroupDetail />} />
-            <Route path="people" element={<AdminPeople />} />
-            <Route path="people/new" element={<AdminPersonCreate />} />
-            <Route path="people/:personId" element={<AdminPersonDetail />} />
             <Route path="execution-targets" element={<ExecutionTargets />} />
             <Route path="git-targets" element={<GitTargets />} />
             <Route path="api-tokens" element={<ApiTokens />} />

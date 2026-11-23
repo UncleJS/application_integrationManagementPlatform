@@ -30,8 +30,7 @@ function via(table: string, fk: string, parent: string, archived = true): ScopeD
 export const PROJECT_SCOPE = {
   project: { sql: "SELECT t.id AS project_id, t.archived_at_UTC AS archived_at_UTC FROM project t WHERE t.id = ?" },
   environment: direct("environment"),
-  person: direct("person"),
-  project_person: direct("project_person"),
+  project_user_role: direct("project_user_role"),
   raci_assignment: direct("raci_assignment"),
   system: direct("system"),
   endpoint: direct("endpoint"),
@@ -51,9 +50,8 @@ export const PROJECT_SCOPE = {
   risk: direct("risk"),
   glossary_term: direct("glossary_term"),
   project_member: direct("project_member"),
-  project_person_member: direct("project_person_member"),
-  system_person: via("system_person", "system_id", "system"),
-  connection_person: via("connection_person", "connection_id", "connection"),
+  system_user_link: via("system_user_link", "system_id", "system"),
+  connection_user_link: via("connection_user_link", "connection_id", "connection"),
   field_rule: via("field_rule", "mapping_id", "data_mapping"),
   endpoint_env_overlay: via("endpoint_env_overlay", "endpoint_id", "endpoint"),
   connection_env_overlay: via("connection_env_overlay", "connection_id", "connection"),
@@ -80,65 +78,37 @@ export async function lookupScope(
   if (!def) throw new Error(`no project scope for table ${table}`);
   const rows = await q.query<ScopeRow>(def.sql, [id]);
   const r = rows[0];
-  // A central person (scope global/client) has no owning project: it is
-  // reported as missing here, so by-id authorization (authorizeRow) gives 404
-  // and FK checks go through personOnProject instead.
   if (!r || r.project_id == null) return null;
   return { projectId: Number(r.project_id), archived: r.archived_at_UTC != null };
 }
 
-// How a person relates to a project:
-//   "own"     - a project-scoped person owned by the project
-//   "member"  - a central person (global / client) with an active membership
-//   "former"  - a central person whose membership on the project was removed
-//               (its historic links still resolve, new ones are refused)
-//   null      - unrelated (or missing)
-export interface PersonOnProject {
-  relation: "own" | "member" | "former";
-  scopeType: "project" | "client" | "global";
-  archived: boolean;
-  membershipId: number | null;
-}
-
-export async function personOnProject(
-  q: Queryable, projectId: number, personId: number, opts: { forUpdate?: boolean } = {},
-): Promise<PersonOnProject | null> {
+// Is the user on the project's People list? "member" = active membership,
+// "former" = was a member (old links still resolve), null = never.
+export async function memberStatus(
+  q: Queryable, projectId: number, userId: number,
+): Promise<"member" | "former" | null> {
   const rows = await q.query(
-    `SELECT p.scope_type, p.project_id, p.archived_at_UTC,
-            (SELECT m.id FROM project_person_member m
-              WHERE m.project_id = ? AND m.person_id = p.id AND m.archived_at_UTC IS NULL
-              ORDER BY m.id DESC LIMIT 1) AS membership_id,
-            EXISTS (SELECT 1 FROM project_person_member m2
-                     WHERE m2.project_id = ? AND m2.person_id = p.id) AS ever_member
-       FROM person p WHERE p.id = ?${opts.forUpdate ? " FOR UPDATE" : ""}`,
-    [projectId, projectId, personId],
+    `SELECT bool_or(archived_at_UTC IS NULL) AS active FROM project_member WHERE project_id = ? AND user_id = ?`,
+    [projectId, userId],
   );
-  const r = rows[0];
-  if (!r) return null;
-  const scopeType = String(r.scope_type) as PersonOnProject["scopeType"];
-  const archived = r.archived_at_UTC != null;
-  if (scopeType === "project") {
-    return Number(r.project_id) === projectId ? { relation: "own", scopeType, archived, membershipId: null } : null;
-  }
-  if (r.membership_id != null) return { relation: "member", scopeType, archived, membershipId: Number(r.membership_id) };
-  if (Boolean(r.ever_member)) return { relation: "former", scopeType, archived, membershipId: null };
-  return null;
+  const a = rows[0]?.active;
+  if (a == null) return null;
+  return a ? "member" : "former";
 }
 
-// FK guard for person_id inputs: an own person of the project or a central
-// person with an active membership. Archived people are refused (422) unless
-// allowArchived.
-export async function assertPersonOnProject(
-  conn: Queryable, personId: number, projectId: number, opts: { allowArchived?: boolean; field?: string } = {},
+// FK guard for user_id inputs of per-project people links: the user must be
+// an active member of the project and not archived. Anything else is 422.
+export async function assertMember(
+  conn: Queryable, userId: number, projectId: number, opts: { field?: string } = {},
 ): Promise<void> {
-  const field = opts.field ?? "person_id";
-  const s = await personOnProject(conn, projectId, personId);
-  if (!s || s.relation === "former") {
-    throw new ValidationError(`${field} must reference a person in this project`, { field, id: personId });
-  }
-  if (s.archived && !opts.allowArchived) {
-    throw new ValidationError(`${field} references an archived person`, { field, id: personId });
-  }
+  const field = opts.field ?? "user_id";
+  const rows = await conn.query(
+    `SELECT u.archived_at_UTC FROM project_member m JOIN app_user u ON u.id = m.user_id
+      WHERE m.project_id = ? AND m.user_id = ? AND m.archived_at_UTC IS NULL LIMIT 1`,
+    [projectId, userId],
+  );
+  if (!rows[0]) throw new ValidationError(`${field} must reference a member of this project (People)`, { field, id: userId });
+  if (rows[0].archived_at_UTC != null) throw new ValidationError(`${field} references an archived user`, { field, id: userId });
 }
 
 // FK input guard: `id` must be an existing, non-archived row of `table` in
@@ -146,15 +116,15 @@ export async function assertPersonOnProject(
 // callers cannot probe for the existence of rows in other projects.
 export async function assertSameProject(
   conn: Queryable,
-  table: ScopedTable,
+  table: ScopedTable | "member",
   id: number | null | undefined,
   projectId: number,
   opts: { allowArchived?: boolean; field?: string } = {},
 ): Promise<void> {
   if (id == null) return;
   const field = opts.field ?? `${table}_id`;
-  // People can be shared: own rows and central members both count.
-  if (table === "person") return assertPersonOnProject(conn, Number(id), projectId, { ...opts, field });
+  // Users are not project-scoped: a people link needs an active membership.
+  if (table === "member") return assertMember(conn, Number(id), projectId, { field });
   const s = await lookupScope(conn, table, Number(id));
   if (!s || s.projectId !== projectId) {
     throw new ValidationError(`${field} must reference a ${table} in this project`, { field, id });

@@ -18,7 +18,7 @@ This document describes the **mental model** of IMP: the entities, how they rela
 - [Project](#project)
 - [Users, roles and access](#users-roles-and-access)
 - [Environment](#environment)
-- [Person and RACI](#person-and-raci)
+- [People and RACI](#people-and-raci)
 - [System](#system)
 - [Endpoint](#endpoint)
 - [Connection](#connection)
@@ -66,7 +66,7 @@ IMP is a standalone integration **design and documentation** platform. It captur
 graph TD
   PROJECT["Project (PROJ-NN)"]
   ENV["Environment<br/>DEV / TEST / STG / PROD"]
-  PERSON["Person"]
+  PERSON["User (person)"]
   RACI["RACI assignment<br/>R / A / C / I"]
   SYSTEM["System (SYS-A, SYS-B, ...)"]
   ENDPOINT["Endpoint (SYS-A.E1, ...)"]
@@ -130,13 +130,16 @@ A project can be **locked** against design edits. An approved project is always 
 
 ## Users, roles and access
 
-**Users** (`app_user`) are the people who sign in to IMP. They are separate from [persons](#person-and-raci), which are contact data. A user has one **global role**:
+**Users** (`app_user`) are the one table of humans in IMP: everybody who signs in, and everybody who is only named on a project. A user has one **application (global) role**:
 
 | Global role | What it allows |
 |---|---|
 | `admin` | Everything, in every project. Archives and restores projects. Manages users, groups and settings. |
 | `editor` | Create projects. Inside a project, still needs a grant. |
 | `viewer` | Read-only, inside projects they have a grant for. |
+| `none` | Shown as "Project access only": no application access, only the client and project grants (`role_assignment`) the user holds. |
+
+**Login and passwords.** `login_enabled` is a separate per-user switch, off by default. With login off the user cannot sign in (the API answers a generic `401`), and turning it off ends the user's sessions. Every user has a password: one an admin enters (12 to 256 characters) or a random 50-character one generated and shown once. The user must change it at first sign-in. **Reset password** generates a new 50-character one. A user can be appointed integration manager whatever their role or login setting.
 
 Inside a project, access comes from **grants** (`role_assignment`). A grant gives a user or a user group a role at **client** scope (all projects of a client) or at **project** scope (one project):
 
@@ -148,7 +151,7 @@ Admins (and the internal system actor) count as integration managers everywhere.
 - **No grant**: the project and all its rows answer `404`, as if they did not exist. Project lists show only projects you can see.
 - **Viewer**: can read everything in the project; any write answers `403`.
 - **Editor**: can change the project's design data.
-- **Integration manager**: also manages access, locks the project and manages the project's People roles. Each project has at most one active integration manager.
+- **Integration manager**: also manages access, locks the project and manages the project's People roles. Each project has at most one active integration manager; any user can be appointed, and the appointment also adds them to the project's People list.
 
 The design export is open to read-access members who are admins or hold the Product owner, Project manager or Integration developer role on the project (see [Design export](#design-export)).
 
@@ -175,31 +178,39 @@ Env-invariant fields (mapping rules, RACI, business rules, and so on) stay on th
 
 [↑ Back to TOC](#table-of-contents)
 
-## Person and RACI
+## People and RACI
 
-A **person** is somebody involved with the project: a sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact. They carry `full_name`, `email`, `phone`, `channel` (Slack/Teams/…), `org`, `department`, and `notes`. People are contacts, not IMP users; they do not sign in (a person can be linked to a user, for example the integration manager).
+There is **one table of humans**: `app_user`. A sponsor, a system SME, a firewall engineer, a security approver, a vendor support contact and a platform admin are all users. They differ only in **access**: the application role, whether login is on, and the client and project grants they hold. There is no separate "person" or contact record.
 
-Every person has a **scope**:
+Each user carries `email` (required, unique among active users), `display_name`, `phone`, `org` (defaults to the project's client when the user is created on a project's People tab, otherwise to the platform owner company), `department`, `notes`, and any number of **channels** (`user_channel`): a type from a fixed list (Slack, Microsoft Teams, Google Chat, Mattermost, Discord, WhatsApp, Signal, Telegram, SMS, other), a handle and one primary. The fixed type list is the hook for future channel integrations.
 
-- **Project person**: belongs to one project only. This is what you get when you add somebody on a project's People tab, and every person created before central people existed.
-- **Client person**: kept once in the client's **People** directory. It can be added to any project of that client.
-- **Global person**: kept once in the platform-wide **People** directory (Admin). It can be added to any project. The platform's own users are global people. While the platform's **owning company** is set (Admin > Settings, [`platform_setting`](./data-model.md#platform_setting)), it is the `org` of every global person and can't be changed per person.
+A project's **People list** is `project_member(project_id, user_id)`. Adding someone by an email that already belongs to a user reuses that user. A new person added on a project becomes a user with application role `none` ("Project access only") and login off, with a generated password nobody sees. Being on the People list is separate from access: a member may have no grant at all.
 
-Client and global people are *central*. A central person is put on a project by a **membership** (`project_person_member`), so the same human is not re-created on every project. A project's people are its own project people plus its central members; only those can be used in the project's roles, RACI, system and connection links. Removing a member from a project ends the membership, but the RACI, system, connection and role rows already made stay as history.
+Who can edit contact details: platform admins edit any user (Admin > Users). The project's integration manager edits the contact details of members who have role `none` and login off; a member who can sign in or has application access is edited by an admin only.
 
 ```mermaid
-flowchart LR
-  G["Global directory<br/>(global people)"] -->|membership| P["Project people"]
-  C["Client directory<br/>(client people)"] -->|"membership<br/>(projects of that client)"| P
-  O["Own project people"] --> P
-  P --> L["project_person, RACI,<br/>system_person, connection_person"]
+erDiagram
+  app_user ||--o{ user_channel : "has channels"
+  app_user ||--o{ project_member : "on People list"
+  project ||--o{ project_member : "People list"
+  app_user ||--o{ project_user_role : "holds role"
+  project ||--o{ project_user_role : "in project"
+  project_role_option }o..o{ project_user_role : "role code"
+  app_user ||--o{ system_user_link : "responsible for"
+  system ||--o{ system_user_link : "people"
+  app_user ||--o{ connection_user_link : "responsible for"
+  connection ||--o{ connection_user_link : "people"
+  app_user ||--o{ raci_assignment : "R / A / C / I"
+  app_user ||--o{ role_assignment : "access grant"
+  client |o--o{ role_assignment : "client scope"
+  project |o--o{ role_assignment : "project scope"
 ```
 
-A central person is edited in its directory, not on the project, and a change (or a redaction) shows on every project it is on. An own project person can be **made central** (promoted to the client or global directory) once it turns out to be needed elsewhere. Who can edit: anyone signed in can read the global directory, platform admins edit it; client directory access follows the client role (client admins and platform admins edit). Adding and removing members needs project write access. See [`person`](./data-model.md#person) and [`project_person_member`](./data-model.md#project_person_member).
+The link tables are `project_user_role` (a user's role in the project), `system_user_link` (per-system manager, SME or backup SME), `connection_user_link` (firewall engineer, security approver, source/destination SME) and `raci_assignment`. Every one of them points at a user, and the API accepts a `userId` only for a user on the project's People list (otherwise `422`). Removing a member keeps the links made earlier as history, but no new link can point at a former member.
 
-The schema has a `redacted_at_UTC` column on `app_user` and `person` for in-place PII redaction (see [Archive-only lifecycle](#archive-only-lifecycle)). There is no redaction API route yet; see [operations.md](./operations.md#pii-redaction).
+The schema has a `redacted_at_UTC` column on `app_user` for in-place PII redaction (see [Archive-only lifecycle](#archive-only-lifecycle)). There is no redaction API route yet; see [operations.md](./operations.md#pii-redaction).
 
-A **RACI assignment** ties one person to one work item with one role:
+A **RACI assignment** ties one user to one work item with one role:
 
 - **R**: Responsible. Does the work.
 - **A**: Accountable. Signs off. **At most one active A per work item**, enforced by the database (see [Exactly-one-Accountable](#exactly-one-accountable)).
@@ -208,19 +219,19 @@ A **RACI assignment** ties one person to one work item with one role:
 
 The `work_item_type` names what the work item is (`project`, `flow`, `system`, `connection`, `mapping`, `open_question`, `assumption`, `risk`, …) and `work_item_id` points at it. This lets you say "Ada is Accountable on the program", "Bob is Accountable on FLOW-01", and "Cara is Responsible for FLOW-01", all as separate rows. The same person can hold a role on a work item only once while active. RACI is managed in the web UI (a RACI card on the project Overview and on each flow, **Manage RACI** on systems and connections, and a read-only matrix on the RACI tab; see the [user guide](./user-guide.md#413-raci-assignments)) and through `/api/v1/projects/:projectId/raci`.
 
-People can also be attached to specific entities through junction tables: `project_person` (a person's role in the project), `system_person` (per-system SME, API contact, data steward, …) and `connection_person` (firewall engineer, security approver, source/destination SME). Those say *who handles this thing*, while `raci_assignment` says *who is on the hook for this work item*.
+Those link tables say *who handles this thing*, while `raci_assignment` says *who is on the hook for this work item*.
 
-A person's role in the project (`project_person.role`) is not free text. It must come from the project's **People roles** list, which is built from three layers:
+A user's role in the project (`project_user_role.role`) is not free text. It must come from the project's **People roles** list, which is built from three layers:
 
 ```mermaid
 flowchart LR
-  B["Built-in roles<br/>(PROJECT_PERSON_ROLE)"] --> E["Effective People roles<br/>for the project"]
-  C["Client options<br/>(person_role_option, scope client)"] --> E
-  P["Project options<br/>(person_role_option, scope project)"] --> E
-  E --> R["project_person.role"]
+  B["Built-in roles<br/>(PROJECT_USER_ROLE)"] --> E["Effective People roles<br/>for the project"]
+  C["Client options<br/>(project_role_option, scope client)"] --> E
+  P["Project options<br/>(project_role_option, scope project)"] --> E
+  E --> R["project_user_role.role"]
 ```
 
-The built-ins (sponsor, delivery manager, project manager, business analyst, solution architect, lead engineer, integration developer, system SME, firewall engineer, security approver, tester, product owner) are always there. A client admin can add options for every project of the client, and the integration manager can add options for one project. Layers only add: nobody can hide a built-in or an inherited option, and a project can't redefine a code it already inherits. Archiving an option takes it out of the picker but keeps the people who already hold it, and legacy values from before the list existed still display. The project's own options are design data, so they are frozen while the project is locked; client options are not tied to a project lock. See [`person_role_option`](./data-model.md#person_role_option) and the [API reference](./api-reference.md#people-and-raci).
+The built-ins (sponsor, delivery manager, project manager, business analyst, solution architect, lead engineer, integration developer, system SME, firewall engineer, security approver, tester, product owner) are always there. A client admin can add options for every project of the client, and the integration manager can add options for one project. Layers only add: nobody can hide a built-in or an inherited option, and a project can't redefine a code it already inherits. Archiving an option takes it out of the picker but keeps the people who already hold it, and legacy values from before the list existed still display. The project's own options are design data, so they are frozen while the project is locked; client options are not tied to a project lock. See [`project_role_option`](./data-model.md#project_role_option) and the [API reference](./api-reference.md#people-and-raci).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -519,7 +530,7 @@ There is **no `DELETE`** in IMP's API. "Delete" means setting `archived_at_UTC =
 
 Uniqueness is enforced *among active rows only*, with **partial unique indexes** (`CREATE UNIQUE INDEX ... WHERE archived_at_UTC IS NULL`), using `lower(column)` for case-insensitive keys. So you can archive a project named "ACME Sync" and create a new one with the same name.
 
-PII is meant to be **redacted in place** via `redacted_at_UTC` on `app_user` and `person`: name, email and phone are overwritten with placeholders but the row stays, so foreign keys and audit history stay intact. The columns and the `redact` audit action exist; see [operations.md](./operations.md#pii-redaction) for how it is done today.
+PII is meant to be **redacted in place** via `redacted_at_UTC` on `app_user`: name, email and phone are overwritten with placeholders but the row stays, so foreign keys and audit history stay intact. The columns and the `redact` audit action exist; see [operations.md](./operations.md#pii-redaction) for how it is done today.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -582,7 +593,7 @@ If anything throws, the whole transaction rolls back, so there is never a change
 
 - **Accountable**: the single person on the hook for a work item; at most one active per work item, enforced by the database.
 - **Archive**: soft-delete by setting `archived_at_UTC`. There is no hard delete.
-- **Central person**: a client or global person, kept in a people directory and added to projects through a membership (`project_person_member`). The opposite is an own project person.
+- **People list**: the users on a project (`project_member`). Every per-project link (project role, RACI, system or connection people) points at a user on this list.
 - **Completeness check**: a static, read-only check over the design that returns `complete` / `warnings` / `incomplete`, plus per-flow completeness. Lives in `src/validate/completeness.ts`.
 - **Connection**: the network path between a source endpoint and a destination endpoint, with hosts, CIDRs, ports, protocol and direction.
 - **Credential location**: a pointer to where a secret lives. The `env_var_name` (must match `IMP_SYS_*`) is documentation; IMP never reads it.
@@ -597,7 +608,7 @@ If anything throws, the whole transaction rolls back, so there is never a change
 - **Mapping preview**: running a mapping's field rules over a sample record to see the result. Read-only; nothing is sent anywhere.
 - **Overlay**: a row in an `*_env_overlay` table that overrides parent fields for one environment.
 - **Path intermediary**: a network component (egress proxy, gateway, bastion, …) between source and destination on the wire.
-- **People roles**: the list of roles a person can hold on a project (`project_person.role`): built-in roles, plus options added on the project's client, plus options added on the project. Not to be confused with access grants (client roles and project roles).
+- **People roles**: the list of roles a person can hold on a project (`project_user_role.role`): built-in roles, plus options added on the project's client, plus options added on the project. Not to be confused with access grants (client roles and project roles).
 - **Project**: the top-level scope. Owns all entities. Stable ID `PROJ-NN`.
 - **RACI**: Responsible / Accountable / Consulted / Informed.
 - **Restore**: undo an archive by setting `archived_at_UTC` back to `NULL`.

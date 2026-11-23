@@ -21,7 +21,7 @@ const ids: Record<string, number> = {};
 const peoplePath = (connectionId: number = p.conn.id) => `/api/v1/connections/${connectionId}/people`;
 const list = async (connectionId: number = p.conn.id) => admin.get<any[]>(`${peoplePath(connectionId)}?limit=1000`);
 const triples = async () =>
-  (await list()).map((r) => `${r.full_name}:${r.responsibility}:${r.side}`).sort();
+  (await list()).map((r) => `${r.display_name}:${r.responsibility}:${r.side}`).sort();
 
 beforeAll(async () => {
   await setupIntegrationFile();
@@ -32,7 +32,7 @@ beforeAll(async () => {
     name: "Billing → CRM", sourceEndpointId: p.epB.id, destEndpointId: p.epA.id, direction: "inbound",
   });
   for (const [k, name] of [["cara", "Cara Conn"], ["nils", "Nils Network"]] as const) {
-    ids[k] = (await admin.post(`/api/v1/projects/${p.projId}/people`, { fullName: name })).id;
+    ids[k] = (await admin.post(`/api/v1/projects/${p.projId}/people`, { displayName: name, email: `${k}@cp.test` })).id;
   }
   await createUser("cp-viewer@test.local", "viewer");
   await admin.post(`/api/v1/projects/${p.projId}/members`, { email: "cp-viewer@test.local", role: "viewer" });
@@ -43,27 +43,27 @@ beforeAll(async () => {
 
 describe("connection people", () => {
   test("attach and list", async () => {
-    const r = await admin.post(peoplePath(), { personId: ids.cara, responsibility: "source_sme", side: "source" });
-    expect(r).toMatchObject({ connection_id: p.conn.id, person_id: ids.cara, responsibility: "source_sme", side: "source" });
-    await admin.post(peoplePath(), { personId: ids.nils, responsibility: "firewall_engineer", side: "network", notes: "change window Tue" });
+    const r = await admin.post(peoplePath(), { userId: ids.cara, responsibility: "source_sme", side: "source" });
+    expect(r).toMatchObject({ connection_id: p.conn.id, user_id: ids.cara, responsibility: "source_sme", side: "source" });
+    await admin.post(peoplePath(), { userId: ids.nils, responsibility: "firewall_engineer", side: "network", notes: "change window Tue" });
     expect(await triples()).toEqual(["Cara Conn:source_sme:source", "Nils Network:firewall_engineer:network"]);
     expect(await list(conn2.id)).toEqual([]);
   });
 
   test("a free-text responsibility is accepted, an unknown side is not", async () => {
-    const r = await admin.call("POST", peoplePath(conn2.id), { personId: ids.cara, responsibility: "mq_admin", side: "both" });
+    const r = await admin.call("POST", peoplePath(conn2.id), { userId: ids.cara, responsibility: "mq_admin", side: "both" });
     expect(r.status).toBe(200);
-    const bad = await admin.call("POST", peoplePath(), { personId: ids.cara, responsibility: "dest_sme", side: "middle" });
+    const bad = await admin.call("POST", peoplePath(), { userId: ids.cara, responsibility: "dest_sme", side: "middle" });
     expect(bad.status).toBe(422);
   });
 
   test("the same person, responsibility and side twice → 409", async () => {
-    const dup = await admin.call("POST", peoplePath(), { personId: ids.cara, responsibility: "source_sme", side: "source" });
+    const dup = await admin.call("POST", peoplePath(), { userId: ids.cara, responsibility: "source_sme", side: "source" });
     expect(dup.status).toBe(409);
   });
 
   test("changing side and notes", async () => {
-    const link = (await list()).find((r) => r.full_name === "Cara Conn")!;
+    const link = (await list()).find((r) => r.display_name === "Cara Conn")!;
     const r = await admin.patch(`${peoplePath()}/${link.id}`, { side: "both", notes: "pager 24/7" });
     expect(r).toMatchObject({ id: link.id, side: "both", notes: "pager 24/7", responsibility: "source_sme" });
     // null responsibility / side are ignored (both are required columns).
@@ -77,14 +77,14 @@ describe("connection people", () => {
   });
 
   test("a change that collides with another active link → 409", async () => {
-    await admin.post(peoplePath(), { personId: ids.cara, responsibility: "dest_sme", side: "destination" });
-    const link = (await list()).find((r) => r.full_name === "Cara Conn" && r.side === "destination")!;
+    await admin.post(peoplePath(), { userId: ids.cara, responsibility: "dest_sme", side: "destination" });
+    const link = (await list()).find((r) => r.display_name === "Cara Conn" && r.side === "destination")!;
     const r = await admin.call("PATCH", `${peoplePath()}/${link.id}`, { side: "both" });
     expect(r.status).toBe(409);
   });
 
   test("a link is only reachable through its own connection", async () => {
-    const link = (await list()).find((r) => r.full_name === "Nils Network")!;
+    const link = (await list()).find((r) => r.display_name === "Nils Network")!;
     for (const connectionId of [conn2.id, other.conn.id]) {
       expect((await admin.call("PATCH", `${peoplePath(connectionId)}/${link.id}`, { notes: "x" })).status).toBe(404);
       expect((await admin.call("POST", `${peoplePath(connectionId)}/${link.id}/archive`)).status).toBe(404);
@@ -93,18 +93,18 @@ describe("connection people", () => {
   });
 
   test("removing hides the link and the triple can be attached again", async () => {
-    const link = (await list()).find((r) => r.full_name === "Nils Network")!;
+    const link = (await list()).find((r) => r.display_name === "Nils Network")!;
     const archived = await admin.post(`${peoplePath()}/${link.id}/archive`);
     expect(archived.archived_at_UTC).not.toBeNull();
     expect(await triples()).not.toContain("Nils Network:firewall_engineer:network");
     expect((await admin.call("POST", `${peoplePath()}/${link.id}/archive`)).status).toBe(409);
-    await admin.post(peoplePath(), { personId: ids.nils, responsibility: "firewall_engineer", side: "network" });
+    await admin.post(peoplePath(), { userId: ids.nils, responsibility: "firewall_engineer", side: "network" });
     expect(await triples()).toContain("Nils Network:firewall_engineer:network");
   });
 
   test("changes are audited", async () => {
     const rows = await admin.get<any[]>(`/api/v1/projects/${p.projId}/audit?limit=1000`);
-    const actions = new Set(rows.filter((r) => r.entity_type === "connection_person").map((r) => r.action));
+    const actions = new Set(rows.filter((r) => r.entity_type === "connection_user_link").map((r) => r.action));
     expect(actions).toEqual(new Set(["create", "update", "archive"]));
   });
 

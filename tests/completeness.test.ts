@@ -83,17 +83,17 @@ describe("completeness: flow.firewall.verified", () => {
 describe("completeness: flow.raci.accountable", () => {
   test("a flow without an Accountable is a warning; an Accountable clears it; archiving brings it back", async () => {
     const p = await buildProject(c, "Flow RACI");
-    const person = await c.post(`/api/v1/projects/${p.projId}/people`, { fullName: "Flo Owner" });
+    const person = await c.post(`/api/v1/projects/${p.projId}/people`, { displayName: "Flo Owner", email: "flo@x.test" });
     let f = ruleFindings(await check(p.projId), "flow.raci.accountable", p.flow.id);
     expect(f.length).toBe(1);
     expect(f[0].severity).toBe("warning");
     expect(f[0].message).toBe(`flow ${p.flow.stable_id}: flow has no Accountable person`);
 
     // A Responsible is not enough.
-    await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: "flow", workItemId: p.flow.id, role: "R", personId: person.id });
+    await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: "flow", workItemId: p.flow.id, role: "R", userId: person.id });
     expect(ruleFindings(await check(p.projId), "flow.raci.accountable", p.flow.id).length).toBe(1);
 
-    const a = await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: "flow", workItemId: p.flow.id, role: "A", personId: person.id });
+    const a = await c.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: "flow", workItemId: p.flow.id, role: "A", userId: person.id });
     const r = await check(p.projId);
     expect(ruleFindings(r, "flow.raci.accountable", p.flow.id)).toEqual([]);
     expect(flowOf(r, p.flow.id).complete).toBe(true);

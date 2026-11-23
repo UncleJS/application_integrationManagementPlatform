@@ -108,7 +108,7 @@ The short path from a fresh checkout to a running IMP with sample data, on a hos
    ./scripts/seed.sh
    ```
 
-   This creates a project named `ACME Sync <number>` with six people, three systems (ACME CRM, ACME Billing, ACME Notifier), their endpoints, three connections, credential locations, one firewall rule, two SoR entries, three mappings with field rules, three flows, and RACI assignments (design data only; nothing is executed). The [user guide](./user-guide.md) uses this project as its running example.
+   This creates a project named `ACME Sync <number>` with six people (users), three systems (ACME CRM, ACME Billing, ACME Notifier), their endpoints, three connections, credential locations, one firewall rule, two SoR entries, three mappings with field rules, three flows, and RACI assignments (design data only; nothing is executed). The [user guide](./user-guide.md) uses this project as its running example.
 
 To follow the logs while you work, use `./scripts/logs.sh`. To restart after changing `.env`, use `./scripts/restart.sh`.
 
@@ -745,22 +745,25 @@ Restore into an empty volume with `podman volume import imp-postgres-data <tar>`
 
 ## PII redaction
 
-There is no REST endpoint for redaction yet; it is a SQL operation that keeps the row, so audit history, RACI assignments and `project_person` links stay consistent. Run it inside the PostgreSQL container (`-P pager=off` and `-i` without `-t` keep it non-interactive):
+There is no REST endpoint for redaction yet; it is a SQL operation that keeps the row, so audit history, RACI assignments and `project_user_role` links stay consistent. Run it inside the PostgreSQL container (`-P pager=off` and `-i` without `-t` keep it non-interactive):
 
 ```sh
 podman exec -i imp-postgres sh -c 'psql -U "$IMP_DB_USER" -d "$IMP_DB_NAME" -v ON_ERROR_STOP=1 -P pager=off' <<'SQL'
-UPDATE person SET
-  full_name = 'Redacted #' || id,
-  email = NULL, phone = NULL, channel = NULL, org = NULL, department = NULL,
-  notes = NULL,
-  redacted_at_UTC = now()
+UPDATE app_user SET
+  display_name = 'Redacted #' || id,
+  email = 'redacted+' || id || '@local.invalid',
+  password_hash = '',
+  login_enabled = false,
+  phone = NULL, org = NULL, department = NULL, notes = NULL,
+  redacted_at_UTC = now(),
+  archived_at_UTC = now()
 WHERE id = 123;
+UPDATE user_channel SET archived_at_UTC = now() WHERE user_id = 123 AND archived_at_UTC IS NULL;
+UPDATE app_session SET revoked_at_UTC = now() WHERE user_id = 123 AND revoked_at_UTC IS NULL;
 SQL
 ```
 
-A client or global person (`scope_type` `client` or `global`) is one row shared by every project it is a member of (`project_person_member`), so redacting it affects all of those projects. To see which projects first: `SELECT project_id FROM project_person_member WHERE person_id = 123 AND archived_at_UTC IS NULL;`.
-
-For an app user, the equivalent is to set `email = 'redacted+' || id || '@local.invalid'`, `display_name = 'Redacted #' || id`, `password_hash = ''`, `redacted_at_UTC = now()` and `archived_at_UTC = now()`, and to delete that user's `app_session` rows so open sessions end. Direct SQL bypasses `withAudit`, so record the redaction in your change log. (PostgreSQL folds unquoted `_UTC` column names to lowercase, so the statements work as written.)
+A user is one row shared by every project they are on (`project_member`), so redacting it affects all of those projects. To see which projects first: `SELECT project_id FROM project_member WHERE user_id = 123 AND archived_at_UTC IS NULL;`. The statements set `login_enabled = false` and revoke open sessions so the redacted user cannot sign in. Direct SQL bypasses `withAudit`, so record the redaction in your change log. (PostgreSQL folds unquoted `_UTC` column names to lowercase, so the statements work as written.)
 
 [↑ Back to TOC](#table-of-contents)
 

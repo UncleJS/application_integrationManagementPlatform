@@ -8,21 +8,20 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { Link } from "react-router-dom";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import {
-  CONNECTION_PERSON_RESPONSIBILITY, CONNECTION_PERSON_SIDE,
-  type ConnectionPersonResponsibility, type ConnectionPersonSide,
+  CONNECTION_USER_RESPONSIBILITY, CONNECTION_USER_SIDE,
+  type ConnectionUserResponsibility, type ConnectionUserSide,
 } from "../../shared/enums.ts";
 import { Button, Empty, ErrorBox, Input, Loading, Pill, Select } from "./ui.tsx";
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
 import { SummaryLinks } from "./SummaryLinks.tsx";
-import type { PersonScope } from "../personFields.ts";
 
 // Opens the person's record on the People tab.
-const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people/${personId}`;
+const personUrl = (projectId: string, userId: number) => `/projects/${projectId}/people/${userId}`;
 
 const ALL = 1000; // API max page size.
 
-export const CONNECTION_RESPONSIBILITY_LABEL: Record<ConnectionPersonResponsibility, string> = {
+export const CONNECTION_RESPONSIBILITY_LABEL: Record<ConnectionUserResponsibility, string> = {
   source_sme: "Source SME",
   dest_sme: "Destination SME",
   firewall_engineer: "Firewall engineer",
@@ -34,7 +33,7 @@ export const CONNECTION_RESPONSIBILITY_LABEL: Record<ConnectionPersonResponsibil
   oncall: "On-call",
 };
 
-export const CONNECTION_SIDE_LABEL: Record<ConnectionPersonSide, string> = {
+export const CONNECTION_SIDE_LABEL: Record<ConnectionUserSide, string> = {
   source: "Source",
   destination: "Destination",
   network: "Network",
@@ -46,22 +45,22 @@ const responsibilityLabel = (r: string) => (CONNECTION_RESPONSIBILITY_LABEL as R
 const sideLabel = (s: string) => (CONNECTION_SIDE_LABEL as Record<string, string>)[s] ?? s;
 
 // Sensible side for a newly picked responsibility.
-const DEFAULT_SIDE: Partial<Record<ConnectionPersonResponsibility, ConnectionPersonSide>> = {
+const DEFAULT_SIDE: Partial<Record<ConnectionUserResponsibility, ConnectionUserSide>> = {
   source_sme: "source", dest_sme: "destination", firewall_engineer: "network",
   proxy_owner: "network", vpn_owner: "network", dns_owner: "network",
 };
 
 function rank(r: string): number {
-  const i = (CONNECTION_PERSON_RESPONSIBILITY as readonly string[]).indexOf(r);
-  return i < 0 ? CONNECTION_PERSON_RESPONSIBILITY.length : i;
+  const i = (CONNECTION_USER_RESPONSIBILITY as readonly string[]).indexOf(r);
+  return i < 0 ? CONNECTION_USER_RESPONSIBILITY.length : i;
 }
 
 interface ConnectionRow { id: number; stable_id?: string; name?: string }
 
 interface LinkRow {
   id: number;
-  person_id: number;
-  full_name: string;
+  user_id: number;
+  display_name: string;
   email?: string | null;
   responsibility: string;
   side: string;
@@ -69,13 +68,8 @@ interface LinkRow {
   archived_at_UTC?: string | null;
 }
 
-interface PersonRow { id: number; full_name: string; scope_type?: PersonScope; archived_at_UTC?: string | null }
+interface PersonRow { id: number; display_name: string; archived_at_UTC?: string | null }
 
-// The person picker groups people by where they come from, like the RACI picker.
-const PEOPLE_GROUP_ORDER: PersonScope[] = ["project", "client", "global"];
-const PEOPLE_GROUP: Record<PersonScope, string> = {
-  project: "This project", client: "From the client", global: "Global",
-};
 
 export function ConnectionPeoplePanel({ connection, projectId }: { connection: ConnectionRow; projectId: string }): JSX.Element {
   const [links, setLinks] = useState<LinkRow[] | null>(null);
@@ -105,14 +99,14 @@ export function ConnectionPeoplePanel({ connection, projectId }: { connection: C
   }, [load]);
 
   const sorted = useMemo(() => (links ?? []).slice().sort((a, b) =>
-    rank(a.responsibility) - rank(b.responsibility) || a.full_name.localeCompare(b.full_name)), [links]);
+    rank(a.responsibility) - rank(b.responsibility) || a.display_name.localeCompare(b.display_name)), [links]);
 
   const summary = (
     <SummaryLinks title="People" emptyText="none yet"
       items={links == null ? null : sorted.map((l) => ({
         key: l.id,
-        label: `${l.full_name} (${responsibilityLabel(l.responsibility)}, ${sideLabel(l.side)})`,
-        to: personUrl(projectId, l.person_id),
+        label: `${l.display_name} (${responsibilityLabel(l.responsibility)}, ${sideLabel(l.side)})`,
+        to: personUrl(projectId, l.user_id),
       }))} />
   );
 
@@ -154,8 +148,8 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
   const notesId = useId();
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [pickPerson, setPickPerson] = useState("");
-  const [pickResp, setPickResp] = useState<ConnectionPersonResponsibility>("source_sme");
-  const [pickSide, setPickSide] = useState<ConnectionPersonSide>("source");
+  const [pickResp, setPickResp] = useState<ConnectionUserResponsibility>("source_sme");
+  const [pickSide, setPickSide] = useState<ConnectionUserSide>("source");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -167,7 +161,7 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
       .then((r) => {
         if (ac.signal.aborted) return;
         setPeople(r.filter((p) => p.archived_at_UTC == null)
-          .sort((a, b) => a.full_name.localeCompare(b.full_name, undefined, { sensitivity: "base" })));
+          .sort((a, b) => a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" })));
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();
@@ -180,22 +174,22 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
     finally { setBusy(false); await onReload(); }
   }
 
-  const taken = new Set(links.map((l) => `${l.person_id}:${l.responsibility}:${l.side}`));
+  const taken = new Set(links.map((l) => `${l.user_id}:${l.responsibility}:${l.side}`));
   const duplicate = pickPerson !== "" && taken.has(`${pickPerson}:${pickResp}:${pickSide}`);
 
-  function pickResponsibility(r: ConnectionPersonResponsibility) {
+  function pickResponsibility(r: ConnectionUserResponsibility) {
     setPickResp(r);
     const side = DEFAULT_SIDE[r];
     if (side) setPickSide(side);
   }
 
   function add() {
-    const personId = Number(pickPerson);
-    if (!personId || duplicate) return;
+    const userId = Number(pickPerson);
+    if (!userId || duplicate) return;
     const n = notes.trim();
     void act(async () => {
       await api.post(`/api/v1/connections/${connectionId}/people`,
-        { personId, responsibility: pickResp, side: pickSide, ...(n ? { notes: n } : {}) });
+        { userId, responsibility: pickResp, side: pickSide, ...(n ? { notes: n } : {}) });
       setPickPerson(""); setNotes("");
     });
   }
@@ -208,8 +202,8 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
     void act(() => api.post(`/api/v1/connections/${connectionId}/people/${l.id}/archive`));
   }
 
-  const respOptions = CONNECTION_PERSON_RESPONSIBILITY.map((r) => <option key={r} value={r}>{CONNECTION_RESPONSIBILITY_LABEL[r]}</option>);
-  const sideOptions = CONNECTION_PERSON_SIDE.map((s) => <option key={s} value={s}>{CONNECTION_SIDE_LABEL[s]}</option>);
+  const respOptions = CONNECTION_USER_RESPONSIBILITY.map((r) => <option key={r} value={r}>{CONNECTION_RESPONSIBILITY_LABEL[r]}</option>);
+  const sideOptions = CONNECTION_USER_SIDE.map((s) => <option key={s} value={s}>{CONNECTION_SIDE_LABEL[s]}</option>);
 
   return (
     <div className="space-y-3 text-sm text-foreground">
@@ -222,7 +216,7 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
             <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border px-2 py-1">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-foreground">
-                  <Link className="underline" to={personUrl(projectId, l.person_id)}>{l.full_name}</Link>
+                  <Link className="underline" to={personUrl(projectId, l.user_id)}>{l.display_name}</Link>
                 </div>
                 <div className="text-xs text-foreground/70">
                   {l.email ?? "no email"}
@@ -231,28 +225,28 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
               </div>
               {canWrite ? (
                 <>
-                  <label className="sr-only" htmlFor={`resp-${l.id}`}>Responsibility of {l.full_name}</label>
+                  <label className="sr-only" htmlFor={`resp-${l.id}`}>Responsibility of {l.display_name}</label>
                   <Select id={`resp-${l.id}`} value={l.responsibility} disabled={busy}
                     onChange={(e) => { if (e.target.value !== l.responsibility) patch(l, { responsibility: e.target.value }); }}>
-                    {!(CONNECTION_PERSON_RESPONSIBILITY as readonly string[]).includes(l.responsibility) &&
+                    {!(CONNECTION_USER_RESPONSIBILITY as readonly string[]).includes(l.responsibility) &&
                       <option value={l.responsibility}>{l.responsibility}</option>}
                     {respOptions}
                   </Select>
-                  <label className="sr-only" htmlFor={`side-${l.id}`}>Side covered by {l.full_name}</label>
+                  <label className="sr-only" htmlFor={`side-${l.id}`}>Side covered by {l.display_name}</label>
                   <Select id={`side-${l.id}`} value={l.side} disabled={busy}
                     onChange={(e) => { if (e.target.value !== l.side) patch(l, { side: e.target.value }); }}>
-                    {!(CONNECTION_PERSON_SIDE as readonly string[]).includes(l.side) &&
+                    {!(CONNECTION_USER_SIDE as readonly string[]).includes(l.side) &&
                       <option value={l.side}>{l.side}</option>}
                     {sideOptions}
                   </Select>
-                  <label className="sr-only" htmlFor={`notes-${l.id}`}>Notes for {l.full_name}</label>
+                  <label className="sr-only" htmlFor={`notes-${l.id}`}>Notes for {l.display_name}</label>
                   <Input id={`notes-${l.id}`} className="max-w-[14rem]" placeholder="Notes" defaultValue={l.notes ?? ""} disabled={busy}
                     onBlur={(e) => {
                       const v = e.target.value.trim();
                       if (v !== (l.notes ?? "")) patch(l, { notes: v === "" ? null : v });
                     }} />
                   <Button variant="secondary" onClick={() => remove(l)} disabled={busy}
-                    aria-label={`Remove ${l.full_name} (${responsibilityLabel(l.responsibility)})`}>Remove</Button>
+                    aria-label={`Remove ${l.display_name} (${responsibilityLabel(l.responsibility)})`}>Remove</Button>
                 </>
               ) : (
                 <>
@@ -270,23 +264,16 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
           <Select id={personSelectId} value={pickPerson} onChange={(e) => setPickPerson(e.target.value)}
             disabled={busy || people.length === 0}>
             <option value="">{people.length === 0 ? "No people in this project — add them on the People tab" : "Select a person…"}</option>
-            {PEOPLE_GROUP_ORDER.map((scope) => {
-              const group = people.filter((p) => (p.scope_type ?? "project") === scope);
-              return group.length === 0 ? null : (
-                <optgroup key={scope} label={PEOPLE_GROUP[scope]}>
-                  {group.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
-                </optgroup>
-              );
-            })}
+            {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
           </Select>
           <label htmlFor={respSelectId} className="sr-only">Responsibility</label>
           <Select id={respSelectId} value={pickResp} disabled={busy}
-            onChange={(e) => pickResponsibility(e.target.value as ConnectionPersonResponsibility)}>
+            onChange={(e) => pickResponsibility(e.target.value as ConnectionUserResponsibility)}>
             {respOptions}
           </Select>
           <label htmlFor={sideSelectId} className="sr-only">Side</label>
           <Select id={sideSelectId} value={pickSide} disabled={busy}
-            onChange={(e) => setPickSide(e.target.value as ConnectionPersonSide)}>
+            onChange={(e) => setPickSide(e.target.value as ConnectionUserSide)}>
             {sideOptions}
           </Select>
           <label htmlFor={notesId} className="sr-only">Notes</label>

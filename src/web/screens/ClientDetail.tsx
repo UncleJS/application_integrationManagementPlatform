@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
 // One client: details (editable by admins and client admins), its projects,
-// who holds a role on it, and its people directory (contacts shared by its projects).
+// who holds a role on it, and the people roles its projects offer.
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf, withPage } from "../api.ts";
@@ -16,7 +16,6 @@ import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { canCreateProjects, clientRoleOf, isAdmin, isClientAdmin, roleLabel, useMe, useReloadMe } from "../access.ts";
 import { clientFields, type ClientRow } from "./ClientList.tsx";
 import { useOpenRecord } from "../listNav.ts";
-import { ClientPeopleTab } from "./ClientPeople.tsx";
 
 const CLIENT_GRANTABLE = ["client_admin", "editor", "viewer"] as const;
 
@@ -125,9 +124,6 @@ export function ClientDetail(): JSX.Element {
         { key: "access", label: "Client roles", content: (
           <RoleAssignmentsPanel scope="client" scopeId={id} canManage={canEdit} grantableRoles={CLIENT_GRANTABLE}
             title="Client roles (apply to every project in this client)" onChanged={reloadMe} />
-        ) },
-        { key: "people", label: "People", content: (
-          <ClientPeopleTab clientId={id} canEdit={canEdit} />
         ) },
         { key: "people-roles", label: "People roles", content: (
           <PersonRoleOptionsPanel scope="client" scopeId={id} canEdit={canEdit} />

@@ -75,14 +75,14 @@ describe("audit scoping", () => {
   test("a project's audit lists only its own entries even when entity ids collide", async () => {
     const pa = await c.post("/api/v1/projects", { name: "Audit A" });
     const pb = await c.post("/api/v1/projects", { name: "Audit B" });
-    const person = await c.post(`/api/v1/projects/${pa.id}/people`, { fullName: "Alice" });
+    const person = await c.post(`/api/v1/projects/${pa.id}/open-questions`, { question: "Who is Alice?" });
     const sys = await c.post(`/api/v1/projects/${pb.id}/systems`, { name: "Bob's system", baseUrl: "http://b" });
-    // Fresh DB in this file: the first person and the first system share id 1.
+    // Fresh DB in this file: the first open question and the first system share id 1.
     expect(person.id).toBe(sys.id);
     const auditA = await c.get<any[]>(`/api/v1/projects/${pa.id}/audit`);
     expect(auditA.length).toBeGreaterThan(0);
     expect(auditA.every((a) => Number(a.project_id) === pa.id)).toBe(true);
-    expect(auditA.some((a) => a.entity_type === "person" && Number(a.entity_id) === person.id)).toBe(true);
+    expect(auditA.some((a) => a.entity_type === "open_question" && Number(a.entity_id) === person.id)).toBe(true);
     expect(auditA.some((a) => a.entity_type === "system")).toBe(false);
     const auditB = await c.get<any[]>(`/api/v1/projects/${pb.id}/audit?entityType=system`);
     expect(auditB.map((a) => Number(a.entity_id))).toEqual([sys.id]);

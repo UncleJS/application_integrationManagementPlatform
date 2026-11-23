@@ -7,6 +7,7 @@ import { SESSION_COOKIE, createSession, loadActor, revokeSession, revokeUserSess
 import { withAudit } from "../../repo/withAudit.ts";
 import { clientRoleFromRank, effectiveClientRoleSql, effectiveProjectRoleSql, projectRoleFromRank } from "../../repo/rbac.ts";
 import { TooManyRequestsError, UnauthorizedError, ValidationError } from "../../shared/errors.ts";
+import type { GlobalRoleName } from "../../shared/enums.ts";
 
 const IS_PROD = process.env.IMP_NODE_ENV === "production";
 
@@ -15,8 +16,9 @@ interface UserRow {
   email: string;
   display_name: string;
   password_hash: string;
-  role: "admin" | "editor" | "viewer";
+  role: GlobalRoleName;
   must_change_password: boolean;
+  login_enabled: boolean;
 }
 
 // ── login rate limit: failed attempts per (client IP, email) per window ──
@@ -63,7 +65,7 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
       }
 
       const rows = await db.query<UserRow>(
-        `SELECT id, email, display_name, password_hash, role, must_change_password FROM app_user
+        `SELECT id, email, display_name, password_hash, role, must_change_password, login_enabled FROM app_user
           WHERE lower(email) = lower(?) AND archived_at_UTC IS NULL ORDER BY id DESC LIMIT 1`,
         [email],
       );
@@ -71,7 +73,8 @@ export const authRoutes = new Elysia({ name: "auth-routes" })
       let ok = false;
       if (u) ok = await verifyPassword(body.password, u.password_hash);
       else await verifyPassword(body.password, await getDummyHash());
-      if (!u || !ok) {
+      // Login off is reported exactly like a wrong password (no account probing).
+      if (!u || !ok || !u.login_enabled) {
         failures.set(key, [...recentFailures(key, now), now]);
         throw new UnauthorizedError("invalid credentials");
       }

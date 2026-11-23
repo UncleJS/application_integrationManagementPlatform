@@ -14,26 +14,26 @@ export type SystemHosting = (typeof SYSTEM_HOSTING)[number];
 export const SYSTEM_AUTH_METHOD = ["api_key", "oauth2", "basic", "mtls", "saml", "token", "none"] as const;
 export type SystemAuthMethod = (typeof SYSTEM_AUTH_METHOD)[number];
 
-// Role of a person on a system (system_person.responsibility). A system can
+// Role of a user on a system (system_user_link.responsibility). A system can
 // have any number of each.
-export const SYSTEM_PERSON_ROLE = ["manager", "sme", "backup_sme"] as const;
-export type SystemPersonRole = (typeof SYSTEM_PERSON_ROLE)[number];
+export const SYSTEM_USER_ROLE = ["manager", "sme", "backup_sme"] as const;
+export type SystemUserRole = (typeof SYSTEM_USER_ROLE)[number];
 
-// Built-in roles of a person on a project (project_person.role). The allowed
+// Built-in roles of a user on a project (project_user_role.role). The allowed
 // list for a project is these + the client's and the project's own options
-// (person_role_option); see src/repo/personRoles.ts. Built-ins can't be hidden.
-export const PROJECT_PERSON_ROLE = [
+// (project_role_option); see src/repo/projectRoles.ts. Built-ins can't be hidden.
+export const PROJECT_USER_ROLE = [
   "sponsor", "delivery_manager", "project_manager", "business_analyst", "solution_architect", "lead_engineer",
   "integration_developer", "system_sme", "firewall_engineer", "security_approver", "tester", "product_owner",
 ] as const;
-export type ProjectPersonRole = (typeof PROJECT_PERSON_ROLE)[number];
+export type ProjectUserRole = (typeof PROJECT_USER_ROLE)[number];
 
-// Project person roles that may export the design (PDF, JSON or YAML; issue 9). A user
-// may export when a person linked to their login holds one of these on the
+// Project roles that may export the design (PDF, JSON or YAML; issue 9). A user
+// may export when they hold one of these on the
 // project; platform admins always may. See src/repo/rbac.ts canExport().
-export const EXPORT_ROLES = ["product_owner", "project_manager", "integration_developer"] as const satisfies readonly ProjectPersonRole[];
+export const EXPORT_ROLES = ["product_owner", "project_manager", "integration_developer"] as const satisfies readonly ProjectUserRole[];
 
-export const PROJECT_PERSON_ROLE_LABEL: Record<ProjectPersonRole, string> = {
+export const PROJECT_USER_ROLE_LABEL: Record<ProjectUserRole, string> = {
   sponsor: "Sponsor",
   delivery_manager: "Delivery manager",
   project_manager: "Project manager",
@@ -72,18 +72,18 @@ export type ConnectionProtocol = (typeof CONNECTION_PROTOCOL)[number];
 export const CONNECTION_DIRECTION = ["outbound", "inbound"] as const;
 export type ConnectionDirection = (typeof CONNECTION_DIRECTION)[number];
 
-// Which side of a connection a person covers (connection_person.side).
-export const CONNECTION_PERSON_SIDE = ["source", "destination", "network", "both"] as const;
-export type ConnectionPersonSide = (typeof CONNECTION_PERSON_SIDE)[number];
+// Which side of a connection a user covers (connection_user_link.side).
+export const CONNECTION_USER_SIDE = ["source", "destination", "network", "both"] as const;
+export type ConnectionUserSide = (typeof CONNECTION_USER_SIDE)[number];
 
-// Suggested responsibilities of a person on a connection
-// (connection_person.responsibility). Suggestions only: the API accepts any
+// Suggested responsibilities of a user on a connection
+// (connection_user_link.responsibility). Suggestions only: the API accepts any
 // 1-64 character string.
-export const CONNECTION_PERSON_RESPONSIBILITY = [
+export const CONNECTION_USER_RESPONSIBILITY = [
   "source_sme", "dest_sme", "firewall_engineer", "security_approver", "cert_owner",
   "proxy_owner", "vpn_owner", "dns_owner", "oncall",
 ] as const;
-export type ConnectionPersonResponsibility = (typeof CONNECTION_PERSON_RESPONSIBILITY)[number];
+export type ConnectionUserResponsibility = (typeof CONNECTION_USER_RESPONSIBILITY)[number];
 
 export const FW_PROTOCOL = ["tcp", "udp", "any"] as const;
 export type FwProtocol = (typeof FW_PROTOCOL)[number];
@@ -135,8 +135,9 @@ export const PROJECT_STATUS = ["draft", "in_review", "approved"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUS)[number];
 
 // ── Access control ──────────────────────────────────────────────────────────
-// Platform role (app_user.role).
-export const GLOBAL_ROLE = ["admin", "editor", "viewer"] as const;
+// Global (application) role. "none" = no application access: the user only
+// reaches projects / clients through role_assignment grants.
+export const GLOBAL_ROLE = ["admin", "editor", "viewer", "none"] as const;
 export type GlobalRoleName = (typeof GLOBAL_ROLE)[number];
 
 // Roles grantable at client scope (role_assignment.scope_type = 'client').
@@ -150,3 +151,23 @@ export type ProjectRoleName = (typeof PROJECT_ROLE)[number];
 
 export const PRINCIPAL_TYPE = ["user", "group"] as const;
 export type PrincipalType = (typeof PRINCIPAL_TYPE)[number];
+
+// Contact channel types (user_channel.channel_type). A user may have several
+// channels; future channel integrations key off the type.
+export const CHANNEL_TYPE = [
+  "slack", "teams", "google_chat", "mattermost", "discord", "whatsapp", "signal", "telegram", "sms", "other",
+] as const;
+export type ChannelType = (typeof CHANNEL_TYPE)[number];
+
+export const CHANNEL_TYPE_LABEL: Record<ChannelType, string> = {
+  slack: "Slack",
+  teams: "Microsoft Teams",
+  google_chat: "Google Chat",
+  mattermost: "Mattermost",
+  discord: "Discord",
+  whatsapp: "WhatsApp",
+  signal: "Signal",
+  telegram: "Telegram",
+  sms: "SMS",
+  other: "Other",
+};

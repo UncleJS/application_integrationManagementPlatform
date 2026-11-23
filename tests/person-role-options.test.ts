@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Person role options: the allowed values of project_person.role are the
+// Person role options: the allowed values of project_user_role.role are the
 // built-in roles + the client's options + the project's own options. Covers
 // who may manage each layer, locks, duplicates, inherited codes, the merged
 // /effective list and validation of project-people writes.
@@ -8,7 +8,7 @@ import { describe, test, expect, beforeAll } from "bun:test";
 import {
   adminClient, clientFor, createClient, createUser, grant, setupIntegrationFile, USER_PASSWORD, type TestClient,
 } from "./helpers.ts";
-import { PROJECT_PERSON_ROLE } from "../src/shared/enums.ts";
+import { PROJECT_USER_ROLE } from "../src/shared/enums.ts";
 
 const E = {
   cadmin: "pro-cadmin@test.local", im: "pro-im@test.local", ed: "pro-ed@test.local", out: "pro-out@test.local",
@@ -18,13 +18,13 @@ let clientId: number;
 let projId: number;      // in the client; `im` is its integration manager, `ed` an editor
 let sibling: number;     // another project of the same client
 let loose: number;       // a project without a client
-let personId: number;
+let userId: number;
 
-const cPath = (sub = "") => `/api/v1/clients/${clientId}/person-role-options${sub}`;
-const pPath = (sub = "", id = projId) => `/api/v1/projects/${id}/person-role-options${sub}`;
+const cPath = (sub = "") => `/api/v1/clients/${clientId}/project-role-options${sub}`;
+const pPath = (sub = "", id = projId) => `/api/v1/projects/${id}/project-role-options${sub}`;
 const effective = (id = projId) => admin.get<any[]>(pPath("/effective", id));
-const assign = (role: string, c: TestClient = admin, id = projId, pid = personId) =>
-  c.call("POST", `/api/v1/projects/${id}/project-people`, { personId: pid, role });
+const assign = (role: string, c: TestClient = admin, id = projId, pid = userId) =>
+  c.call("POST", `/api/v1/projects/${id}/project-people`, { userId: pid, role });
 
 beforeAll(async () => {
   await setupIntegrationFile();
@@ -44,7 +44,7 @@ beforeAll(async () => {
   await im.post(`/api/v1/projects/${projId}/members`, { email: E.ed, role: "editor" });
   sibling = (await admin.post("/api/v1/projects", { name: "Role options sibling", clientId })).id;
   loose = (await admin.post("/api/v1/projects", { name: "Role options loose" })).id;
-  personId = (await admin.post(`/api/v1/projects/${projId}/people`, { fullName: "Rita Roles" })).id;
+  userId = (await admin.post(`/api/v1/projects/${projId}/people`, { displayName: "Rita Roles", email: "rita@x.test" })).id;
   cadmin = await clientFor(E.cadmin, USER_PASSWORD);
   ed = await clientFor(E.ed, USER_PASSWORD);
   outsider = await clientFor(E.out, USER_PASSWORD);
@@ -131,10 +131,10 @@ describe("project options", () => {
 describe("effective list", () => {
   test("built-ins in enum order, then client, then project options", async () => {
     const r = await effective();
-    expect(r.slice(0, PROJECT_PERSON_ROLE.length).map((x) => x.code)).toEqual([...PROJECT_PERSON_ROLE]);
-    expect(r.slice(0, PROJECT_PERSON_ROLE.length).every((x) => x.source === "builtin")).toBe(true);
+    expect(r.slice(0, PROJECT_USER_ROLE.length).map((x) => x.code)).toEqual([...PROJECT_USER_ROLE]);
+    expect(r.slice(0, PROJECT_USER_ROLE.length).every((x) => x.source === "builtin")).toBe(true);
     expect(r.find((x) => x.code === "system_sme")).toEqual({ code: "system_sme", label: "System SME", source: "builtin" });
-    expect(r.slice(PROJECT_PERSON_ROLE.length)).toEqual([
+    expect(r.slice(PROJECT_USER_ROLE.length)).toEqual([
       { code: "change_manager", label: "Change manager", source: "client" },
       { code: "auditor", label: "External auditor", source: "client" },
       { code: "cutover_lead", label: "Cutover lead", source: "project" },
@@ -143,8 +143,8 @@ describe("effective list", () => {
   });
 
   test("a sibling project sees the client options only; a project without client only built-ins", async () => {
-    expect((await effective(sibling)).slice(PROJECT_PERSON_ROLE.length).map((x) => x.code)).toEqual(["change_manager", "auditor"]);
-    expect((await effective(loose)).map((x) => x.code)).toEqual([...PROJECT_PERSON_ROLE]);
+    expect((await effective(sibling)).slice(PROJECT_USER_ROLE.length).map((x) => x.code)).toEqual(["change_manager", "auditor"]);
+    expect((await effective(loose)).map((x) => x.code)).toEqual([...PROJECT_USER_ROLE]);
     expect((await outsider.call("GET", pPath("/effective"))).status).toBe(404);
   });
 });
@@ -156,10 +156,10 @@ describe("project-people role validation", () => {
     for (const role of ["sponsor", "change_manager", "cutover_lead"]) expect((await assign(role, ed)).status).toBe(200);
     const bad = await assign("chief_vibes_officer", ed);
     expect(bad.status).toBe(422);
-    expect(bad.body.error).toBe("unknown_person_role");
+    expect(bad.body.error).toBe("unknown_project_role");
     // Another project's option is not allowed here.
     expect((await assign("cutover_lead", admin, sibling,
-      (await admin.post(`/api/v1/projects/${sibling}/people`, { fullName: "Sid Sibling" })).id)).status).toBe(422);
+      (await admin.post(`/api/v1/projects/${sibling}/people`, { displayName: "Sid Sibling", email: "sid@x.test" })).id)).status).toBe(422);
   });
 
   test("PATCH to an unknown role is 422; to an allowed one works", async () => {
@@ -167,7 +167,7 @@ describe("project-people role validation", () => {
     linkId = rows.find((r) => r.role === "sponsor")!.id;
     const bad = await ed.call("PATCH", `/api/v1/projects/${projId}/project-people/${linkId}`, { role: "boss" });
     expect(bad.status).toBe(422);
-    expect(bad.body.error).toBe("unknown_person_role");
+    expect(bad.body.error).toBe("unknown_project_role");
     const ok = await ed.patch(`/api/v1/projects/${projId}/project-people/${linkId}`, { role: "auditor", notes: "n" });
     expect(ok.role).toBe("auditor");
     // A PATCH that leaves the role alone is not re-validated.
@@ -182,7 +182,7 @@ describe("project-people role validation", () => {
     expect((await im.get<any[]>(pPath())).map((o) => o.code)).toEqual(["cutover_lead"]); // archived rows listed
     expect((await effective()).some((x) => x.code === "cutover_lead")).toBe(false);
 
-    const links = await admin.get<any>(`/api/v1/projects/${projId}/people/${personId}/links`);
+    const links = await admin.get<any>(`/api/v1/projects/${projId}/people/${userId}/links`);
     expect(links.projectRoles.map((x: any) => x.role).sort()).toEqual(["auditor", "change_manager", "cutover_lead"]);
     expect((await assign("cutover_lead")).status).toBe(422);
     // The legacy assignment stays archivable.
@@ -218,7 +218,7 @@ describe("locks and archived parents", () => {
     expect((await im.call("PATCH", pPath(`/${opt.id}`), { label: "Locked" })).status).toBe(409);
     expect((await im.call("POST", pPath(`/${opt.id}/archive`))).status).toBe(409);
     expect((await im.get<any[]>(pPath())).length).toBeGreaterThan(0);
-    expect((await im.get<any[]>(pPath("/effective"))).length).toBeGreaterThan(PROJECT_PERSON_ROLE.length);
+    expect((await im.get<any[]>(pPath("/effective"))).length).toBeGreaterThan(PROJECT_USER_ROLE.length);
     // Client options stay manageable; they are not project data.
     expect((await cadmin.call("POST", cPath(), { code: "while_locked", label: "While locked" })).status).toBe(200);
     await im.post(`/api/v1/projects/${projId}/unlock`, {});
@@ -227,17 +227,17 @@ describe("locks and archived parents", () => {
 
   test("an archived client rejects option writes with 409", async () => {
     const c2 = (await createClient(admin, "PRO2", "Archived client")).id;
-    const o = await admin.post(`/api/v1/clients/${c2}/person-role-options`, { code: "temp_role", label: "Temp" });
+    const o = await admin.post(`/api/v1/clients/${c2}/project-role-options`, { code: "temp_role", label: "Temp" });
     await admin.post(`/api/v1/clients/${c2}/archive`);
-    expect((await admin.call("POST", `/api/v1/clients/${c2}/person-role-options`, { code: "x_role", label: "X" })).status).toBe(409);
-    expect((await admin.call("PATCH", `/api/v1/clients/${c2}/person-role-options/${o.id}`, { label: "X" })).status).toBe(409);
-    expect((await admin.get<any[]>(`/api/v1/clients/${c2}/person-role-options`)).length).toBe(1);
+    expect((await admin.call("POST", `/api/v1/clients/${c2}/project-role-options`, { code: "x_role", label: "X" })).status).toBe(409);
+    expect((await admin.call("PATCH", `/api/v1/clients/${c2}/project-role-options/${o.id}`, { label: "X" })).status).toBe(409);
+    expect((await admin.get<any[]>(`/api/v1/clients/${c2}/project-role-options`)).length).toBe(1);
   });
 
-  test("every write is audited as person_role_option", async () => {
-    const r = await admin.get<any>(`/api/v1/projects/${projId}/audit?entityType=person_role_option&limit=100`);
+  test("every write is audited as project_role_option", async () => {
+    const r = await admin.get<any>(`/api/v1/projects/${projId}/audit?entityType=project_role_option&limit=100`);
     const items: any[] = Array.isArray(r) ? r : r.items ?? r.rows ?? [];
     expect(items.length).toBeGreaterThan(0);
-    expect(items.every((x) => x.entity_type === "person_role_option")).toBe(true);
+    expect(items.every((x) => x.entity_type === "project_role_option")).toBe(true);
   });
 });

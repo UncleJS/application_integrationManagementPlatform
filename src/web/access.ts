@@ -6,7 +6,8 @@ import React, { useContext } from "react";
 
 // Kept local (not imported from src/shared/enums.ts) so the web bundle does
 // not depend on when the backend adds them; the values match the API contract.
-export const GLOBAL_ROLES = ["admin", "editor", "viewer"] as const;
+// "none" = no application access: only what client / project grants give.
+export const GLOBAL_ROLES = ["admin", "editor", "viewer", "none"] as const;
 export type GlobalRole = (typeof GLOBAL_ROLES)[number];
 export const CLIENT_ROLES = ["client_admin", "editor", "viewer"] as const;
 export type ClientRole = (typeof CLIENT_ROLES)[number];
@@ -20,6 +21,7 @@ export const ROLE_LABEL: Record<string, string> = {
   integration_manager: "Integration manager",
   editor: "Editor",
   viewer: "Viewer",
+  none: "Project access only",
 };
 export function roleLabel(r: string | null | undefined): string {
   return r ? (ROLE_LABEL[r] ?? r) : "—";

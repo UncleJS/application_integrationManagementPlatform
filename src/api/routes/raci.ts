@@ -33,7 +33,7 @@ const raciBody = t.Object({
   workItemType: t.String({ minLength: 1, maxLength: 64 }),
   workItemId: t.Integer({ minimum: 1 }),
   role: t.Union([t.Literal("R"), t.Literal("A"), t.Literal("C"), t.Literal("I")]),
-  personId: t.Integer({ minimum: 1 }),
+  userId: t.Integer({ minimum: 1 }),
   notes: t.Optional(t.String()),
 });
 type RaciBody = Static<typeof raciBody>;
@@ -44,8 +44,8 @@ export const raciRoutes = new Elysia({ name: "raci" })
     const projectId = params.projectId;
     await requireProjectRead(actor, projectId);
     const args: unknown[] = [projectId];
-    // Person name/email joined in so the UI can render assignments directly.
-    let sql = "SELECT ra.*, p.full_name, p.email FROM raci_assignment ra JOIN person p ON p.id = ra.person_id WHERE ra.project_id = ?";
+    // User name/email joined in so the UI can render assignments directly.
+    let sql = "SELECT ra.*, p.display_name, p.email FROM raci_assignment ra JOIN app_user p ON p.id = ra.user_id WHERE ra.project_id = ?";
     if (query.workItemType) { sql += " AND ra.work_item_type = ?"; args.push(query.workItemType); }
     if (query.workItemId != null) { sql += " AND ra.work_item_id = ?"; args.push(query.workItemId); }
     sql += ` ORDER BY ra.created_at_UTC DESC, ra.id DESC${pageClause(parsePagination(query))}`;
@@ -74,12 +74,12 @@ export const raciRoutes = new Elysia({ name: "raci" })
       run: async (conn) => {
         await assertProjectWritable(conn, projectId);
         await assertSameProject(conn, itemTable, b.workItemId, projectId, { field: "workItemId" });
-        await assertSameProject(conn, "person", b.personId, projectId, { field: "personId" });
+        await assertSameProject(conn, "member", b.userId, projectId, { field: "userId" });
         await ensureSingleAccountable(conn, b.workItemType, b.workItemId, b.role);
         const newId = await conn.insertReturningId(
-          `INSERT INTO raci_assignment (project_id, work_item_type, work_item_id, role, person_id, notes, created_at_UTC, updated_at_UTC)
+          `INSERT INTO raci_assignment (project_id, work_item_type, work_item_id, role, user_id, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, now(), now())`,
-          [projectId, b.workItemType, b.workItemId, b.role, b.personId, b.notes ?? null],
+          [projectId, b.workItemType, b.workItemId, b.role, b.userId, b.notes ?? null],
         );
         return (await loadRow(conn, "raci_assignment", newId)) as Row;
       },

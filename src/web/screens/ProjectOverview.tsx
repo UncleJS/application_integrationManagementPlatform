@@ -213,10 +213,12 @@ export function ProjectOverview(): JSX.Element {
   );
 }
 
-interface ImRow { user_id: number; email: string; display_name?: string | null; person_id?: number | null }
+interface ImRow { user_id: number; email: string; display_name?: string | null; login_enabled?: boolean; global_role?: string }
 
-// The project's one integration manager: a login user linked to a People
-// contact in this project. Platform admins and client admins appoint or replace.
+// The project's one integration manager: any user (appointing also puts them
+// on the project's People list). Platform admins and client admins appoint or
+// replace. A user whose login is off holds the role but can't sign in until an
+// admin allows login in Admin › Users.
 function IntegrationManagerCard({ projectId, clientId }: { projectId: string; clientId: number | null }): JSX.Element {
   const me = useMe();
   const reloadMe = useReloadMe();
@@ -243,7 +245,8 @@ function IntegrationManagerCard({ projectId, clientId }: { projectId: string; cl
     try {
       const r = await api.put<ImRow>(url, { userId: Number(pick) });
       setIm(r); setEditing(false); setPick("");
-      setNotice(`${r.display_name || r.email} is now the integration manager, linked to a contact in People.`);
+      setNotice(`${r.display_name || r.email} is now the integration manager and on the People list.`
+        + (r.login_enabled ? "" : " Their login is off: allow login in Admin › Users so they can sign in."));
       reloadMe();
     } catch (e) { setErr(errorMessage(e)); }
     finally { setBusy(false); }
@@ -266,9 +269,8 @@ function IntegrationManagerCard({ projectId, clientId }: { projectId: string; cl
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{im.display_name || im.email}</span>
             {im.display_name && <span>&lt;{im.email}&gt;</span>}
-            {im.person_id != null && (
-              <Link className="underline" to={`/projects/${projectId}/people/${im.person_id}`}>Contact in People</Link>
-            )}
+            {im.login_enabled === false && <Pill tone="warning">login off</Pill>}
+            <Link className="underline" to={`/projects/${projectId}/people/${im.user_id}`}>In People</Link>
           </div>
         ) : (
           <div>No integration manager yet.{canAppoint ? "" : " A platform admin or client admin appoints one."}</div>
@@ -278,6 +280,9 @@ function IntegrationManagerCard({ projectId, clientId }: { projectId: string; cl
             <PrincipalPicker type="user" value={pick} onChange={(id) => setPick(id)} disabled={busy} />
             <Button className="mt-5" onClick={appoint} disabled={busy || !pick}>{busy ? "Saving…" : "Appoint"}</Button>
             <Button className="mt-5" variant="ghost" onClick={() => { setEditing(false); setPick(""); }} disabled={busy}>Cancel</Button>
+            <p className="w-full text-xs text-secondary">
+              Any user can be appointed. Users marked “(login off)” can't sign in until login is allowed in Admin › Users.
+            </p>
           </div>
         )}
       </CardBody>

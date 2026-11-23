@@ -24,6 +24,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [UTC time convention](#utc-time-convention)
 - [Identity and access](#identity-and-access)
   - [`app_user`](#app_user)
+  - [`user_channel`](#user_channel)
   - [`app_session`](#app_session)
   - [`project_member`](#project_member)
   - [`client`](#client)
@@ -38,20 +39,18 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [`project`](#project)
   - [`environment`](#environment)
 - [People and RACI](#people-and-raci)
-  - [`person`](#person)
-  - [`project_person_member`](#project_person_member)
-  - [`project_person`](#project_person)
-  - [`person_role_option`](#person_role_option)
+  - [`project_user_role`](#project_user_role)
+  - [`project_role_option`](#project_role_option)
   - [`raci_assignment`](#raci_assignment)
 - [Systems and endpoints](#systems-and-endpoints)
   - [`system`](#system)
-  - [`system_person`](#system_person)
+  - [`system_user_link`](#system_user_link)
   - [`endpoint`](#endpoint)
   - [`endpoint_env_overlay`](#endpoint_env_overlay)
 - [Network: connections, connectivity, path intermediaries](#network-connections-connectivity-path-intermediaries)
   - [`connection`](#connection)
   - [`connection_env_overlay`](#connection_env_overlay)
-  - [`connection_person`](#connection_person)
+  - [`connection_user_link`](#connection_user_link)
   - [`connectivity`](#connectivity)
   - [`path_intermediary` and `path_intermediary_target`](#path_intermediary-and-path_intermediary_target)
 - [Credentials](#credentials)
@@ -201,7 +200,7 @@ CREATE UNIQUE INDEX uk_project_stable_id_active ON project (stable_id)
   WHERE archived_at_UTC IS NULL;
 ```
 
-Archived rows fall out of the index, so you can archive `PROJ-01` and create a new `PROJ-01`. Case-insensitive keys index `lower(col)`: project name, client code and name, `app_user` email, environment code, system-of-record entity, glossary term, person role option code and user group name. There are no generated `*_active` columns.
+Archived rows fall out of the index, so you can archive `PROJ-01` and create a new `PROJ-01`. Case-insensitive keys index `lower(col)`: project name, client code and name, `app_user` email, environment code, system-of-record entity, glossary term, project role option code and user group name. There are no generated `*_active` columns.
 
 A violation raises SQLSTATE `23505`, which `src/repo/withAudit.ts` turns into a 409 `uniqueness_violation`.
 
@@ -246,22 +245,42 @@ PostgreSQL folds unquoted identifiers to lower case, so `created_at_UTC` is phys
 
 ### `app_user`
 
-Application users (people who sign in).
+The one table of humans: users who sign in and people who are only named on a project. They differ only in access (`role`, `login_enabled` and the `role_assignment` grants).
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | integer PK | |
-| `email` | varchar(255) NOT NULL | |
+| `email` | varchar(255) NOT NULL | mandatory, unique among active |
 | `display_name` | varchar(255) NOT NULL | |
-| `password_hash` | varchar(255) NOT NULL | argon2id via `Bun.password` (`src/auth/passwords.ts`) |
-| `role` | ENUM('admin','editor','viewer') | global role, default `viewer` |
-| `must_change_password` | boolean | set for new users and after an admin reset. While set, the API answers 403 `password_change_required` except for `/auth/me`, `/auth/password` and `/auth/logout` |
+| `password_hash` | varchar(255) NOT NULL | argon2id via `Bun.password` (`src/auth/passwords.ts`). Always set: an entered password (12 to 256 characters) or a generated random 50-character one |
+| `role` | ENUM('admin','editor','viewer','none') | application (global) role, default `none`. `none` is shown as "Project access only": no application access, only client and project grants in `role_assignment` |
+| `login_enabled` | boolean NOT NULL | default `false`. With it off the user cannot sign in (generic 401); turning it off revokes the user's sessions |
+| `phone`, `org`, `department` | varchar | contact details. `org` defaults to [`platform_setting`](#platform_setting)`.owner_company_name` for new users |
+| `notes` | text | area of knowledge or ownership |
+| `must_change_password` | boolean | set for a generated or reset password. While set, the API answers 403 `password_change_required` except for `/auth/me`, `/auth/password` and `/auth/logout` |
 | `password_changed_at_UTC` | timestamptz | last self-service change |
 | `last_login_at_UTC` | timestamptz | set on login |
 | `redacted_at_UTC` | timestamptz | PII redaction marker |
 | `created/updated/archived_at_UTC` | | standard |
 
-**Unique among active**: `lower(email)`.
+**Unique among active**: `lower(email)` (`uk_app_user_email_active`).
+
+[↑ Back to TOC](#table-of-contents)
+
+### `user_channel`
+
+Contact channels of a user, several per user. `channel_type` comes from a fixed list (`CHANNEL_TYPE` in `src/shared/enums.ts`): `slack`, `teams`, `google_chat`, `mattermost`, `discord`, `whatsapp`, `signal`, `telegram`, `sms`, `other`. The list is the hook for future channel integrations.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `user_id` | FK → app_user | |
+| `channel_type` | ENUM (see above) | |
+| `handle` | varchar(255) | the address in that channel |
+| `is_primary` | boolean | at most one primary per user |
+| `created/updated/archived_at_UTC` | | standard |
+
+**Unique among active**: `(user_id, channel_type, lower(handle))` (`uk_user_channel_active`), and one primary per user (`uk_user_channel_primary`).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -283,17 +302,16 @@ Indexes `idx_app_session_user` and `idx_app_session_expires`. This is the one ta
 
 ### `project_member`
 
-**Legacy, no longer read.** It held per-project user access before `role_assignment` existed. The API under `/projects/:id/members` now works on direct user grants at project scope in `role_assignment`. The table stays in the baseline for the old data and has no readers.
+A project's **People list**: the users named on the project. Every per-project link (project role, RACI, system or connection people) needs an active membership. Access is separate (see [`role_assignment`](#role_assignment)): a member may have no grant at all, and adding a member grants nothing. Adding a person on a project by an existing email reuses that user; a new person becomes a role-`none`, login-off user. Appointing an integration manager also adds the user here.
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | integer PK | |
 | `project_id` | FK → project | |
 | `user_id` | FK → app_user | |
-| `role` | ENUM('editor','viewer') | default `viewer` |
-| `created/updated/archived_at_UTC` | | standard |
+| `created/updated/archived_at_UTC` | | standard; archiving removes the user from the People list and keeps the links made earlier |
 
-**Unique among active**: `(project_id, user_id)`. Indexes `idx_project_member_user` and `idx_project_member_project_id`.
+**Unique among active**: `(project_id, user_id)`. Index `idx_project_member_user (user_id, archived_at_UTC)`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -350,7 +368,7 @@ Platform-wide settings, exactly one row (`id = 1`, enforced by the check `chk_pl
 | Column | Type | Notes |
 |---|---|---|
 | `id` | smallint PK | always `1` |
-| `owner_company_name` | varchar(255) NULL | the company that owns the platform; while set, it is `person.org` of every global person |
+| `owner_company_name` | varchar(255) NULL | the company that owns the platform; while set, it is the default `app_user.org` offered for new users |
 | `owner_company_code` | varchar(32) NULL | optional short code (letters, digits, `-`, `_`) |
 | `execution_adapter_enabled` | boolean NOT NULL, default `false` | switches the optional [execution adapter](#execution-adapter-optional) on for the whole installation |
 | `git_target_enabled` | boolean NOT NULL, default `false` | switches the optional [Git target](#git-target-optional) (design releases) on for the whole installation |
@@ -388,11 +406,6 @@ erDiagram
   user_group ||--o{ role_assignment : "granted (group)"
   client ||--o{ role_assignment : "scope client"
   project ||--o{ role_assignment : "scope project"
-  app_user |o--o{ person : "linked contact"
-  project |o--o{ person : "own (project scope)"
-  client |o--o{ person : "client scope"
-  project ||--o{ project_person_member : "adds central"
-  person ||--o{ project_person_member : "member of"
   client {
     integer id PK
     varchar code
@@ -416,18 +429,6 @@ erDiagram
     integer client_id FK
     integer project_id FK
     text role
-  }
-  person {
-    integer id PK
-    text scope_type
-    integer client_id FK
-    integer project_id FK
-    integer user_id FK
-  }
-  project_person_member {
-    integer id PK
-    integer project_id FK
-    integer person_id FK
   }
 ```
 
@@ -525,72 +526,93 @@ DEV, TEST, STG and PROD per project, created together with the project.
 
 ## People and RACI
 
-[↑ Back to TOC](#table-of-contents)
-
-### `person`
-
-People (contacts). A person has a scope:
-
-- **project** (the default): belongs to one project, `project_id` set.
-- **client**: in the client's directory, `client_id` set. It can be added to any project of that client.
-- **global**: in the platform-wide directory, neither id set. It can be added to any project.
-
-Client and global people are *central*: they are kept once and added to projects through [`project_person_member`](#project_person_member), so the same human is not re-created on each project. PII is redacted in place via `redacted_at_UTC`; the row stays so RACI assignments and audit history keep working. Redacting a central person affects every project it is on.
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | integer PK | |
-| `scope_type` | ENUM('global','client','project') | default `project` |
-| `client_id` | FK → client NULL | set only when `scope_type = 'client'` |
-| `project_id` | FK → project NULL | set only when `scope_type = 'project'` |
-| `user_id` | FK → app_user NULL | links the contact to a platform user (set when the user is appointed integration manager) |
-| `full_name` | varchar(255) | |
-| `email`, `phone`, `channel`, `org`, `department` | various | optional. For a global person, `org` is the owning company while [`platform_setting`](#platform_setting)`.owner_company_name` is set |
-| `notes` | text | area of knowledge or ownership |
-| `redacted_at_UTC` | timestamptz | PII marker |
-
-The check `chk_person_scope` ties the ids to the scope: `project` needs `project_id` only, `client` needs `client_id` only, `global` needs neither.
-
-**Unique among active**: `(project_id, user_id)` for people with a user (`uk_person_user_active`), and one active global person per user (`uk_person_global_user_active` on `(user_id) WHERE scope_type = 'global'`).
-
-[↑ Back to TOC](#table-of-contents)
-
-### `project_person_member`
-
-A central (client or global) person added to a project. Only a global person, or a client person of the project's own client, can be added. This is separate from [`project_member`](#project_member), which is about user access, not contacts.
+There is one table of humans, [`app_user`](#app_user), with its contact [`user_channel`](#user_channel) rows. A project's **People list** is [`project_member`](#project_member). The tables below link users to the project, its systems and connections, and its work items. Every link has a `user_id` and keeps its own `project_id` (system and connection links through their parent): the API accepts a `userId` only for a user on the project's People list (else 422, also for a removed member). Removing a member leaves existing links in place as history, but no new link can point at a former member.
 
 ```mermaid
 erDiagram
-  client |o--o{ person : "client scope"
-  project |o--o{ person : "own (project scope)"
-  project ||--o{ project_person_member : "adds central"
-  person ||--o{ project_person_member : "member of"
+  app_user ||--o{ user_channel : "has channels"
+  app_user ||--o{ project_member : "on People list"
+  project ||--o{ project_member : "People list"
+  app_user ||--o{ project_user_role : holds
+  project ||--o{ project_user_role : has
+  project_role_option }o..o{ project_user_role : "role code"
+  app_user ||--o{ system_user_link : "responsible for"
+  system ||--o{ system_user_link : has
+  app_user ||--o{ connection_user_link : "responsible for"
+  connection ||--o{ connection_user_link : has
+  app_user ||--o{ raci_assignment : "R / A / C / I"
+  app_user ||--o{ role_assignment : "access grant"
+  client |o--o{ role_assignment : "client scope"
+  project |o--o{ role_assignment : "project scope"
+  app_user {
+    integer id PK
+    varchar email
+    varchar display_name
+    text role "admin, editor, viewer, none"
+    boolean login_enabled
+  }
+  user_channel {
+    integer id PK
+    integer user_id FK
+    text channel_type
+    varchar handle
+    boolean is_primary
+  }
+  project_member {
+    integer id PK
+    integer project_id FK
+    integer user_id FK
+  }
+  project_user_role {
+    integer id PK
+    integer project_id FK
+    integer user_id FK
+    varchar role
+  }
+  project_role_option {
+    integer id PK
+    text scope_type
+    varchar code
+  }
+  system_user_link {
+    integer id PK
+    integer system_id FK
+    integer user_id FK
+    varchar responsibility
+  }
+  connection_user_link {
+    integer id PK
+    integer connection_id FK
+    integer user_id FK
+    varchar responsibility
+  }
+  raci_assignment {
+    integer id PK
+    integer project_id FK
+    integer user_id FK
+    text role
+  }
+  role_assignment {
+    integer id PK
+    integer user_id FK
+    text scope_type
+    text role
+  }
 ```
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | integer PK | the `membershipId` in the API |
-| `project_id` | FK → project | |
-| `person_id` | FK → person | a `client` or `global` person |
-| `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | timestamptz | archiving removes the person from the project |
-
-**Unique among active**: `(project_id, person_id)`, so a person is on a project once.
-
-The people of a project are its own project people plus the central people with an active membership. The link tables (`project_person`, `raci_assignment`, `system_person`, `connection_person`) keep their own `project_id`: the API accepts a `person_id` there only when it is one of the project's people (else 422, also for an archived person or membership). Archiving a membership leaves existing links in place as history.
 
 [↑ Back to TOC](#table-of-contents)
 
-### `project_person`
+### `project_user_role`
 
-A person's role on the project ("what does this person do on the project"; RACI is "who answers for this work item"). A person can hold several roles, one row each, with optional `notes`.
+A user's role on the project ("what does this person do on the project"; RACI is "who answers for this work item"). A user can hold several roles, one row each, with optional `notes`.
 
 `role` is a code from the project's **People roles** list, checked by the API (not by a foreign key):
 
-- the built-in defaults (`PROJECT_PERSON_ROLE` in `src/shared/enums.ts`), always present;
-- the active `person_role_option` rows of the project's client;
-- the active `person_role_option` rows of the project itself.
+- the built-in defaults (`PROJECT_USER_ROLE` in `src/shared/enums.ts`), always present;
+- the active `project_role_option` rows of the project's client;
+- the active `project_role_option` rows of the project itself.
 
-A `POST` or `PATCH` with a role that is not in the list returns 422 `unknown_person_role`. Rows whose role was later archived, or legacy free-text values from before the list existed, stay valid and still display.
+A `POST` or `PATCH` with a role that is not in the list returns 422 `unknown_project_role`. Rows whose role was later archived, or legacy free-text values from before the list existed, stay valid and still display.
 
 | Built-in code | Label |
 |---|---|
@@ -607,20 +629,20 @@ A `POST` or `PATCH` with a role that is not in the list returns 422 `unknown_per
 | `tester` | Tester |
 | `product_owner` | Product owner |
 
-**Unique among active**: `(project_id, person_id, role)`.
+**Unique among active**: `(project_id, user_id, role)`.
 
 [↑ Back to TOC](#table-of-contents)
 
-### `person_role_option`
+### `project_role_option`
 
-Extra **People roles** that a client or a project adds on top of the built-ins. Options are add-only: a client or project can add and archive its own options, but cannot hide a built-in or an option it inherits. Archiving an option removes it from the picker; existing `project_person` rows that use it stay and still show.
+Extra **People roles** that a client or a project adds on top of the built-ins. Options are add-only: a client or project can add and archive its own options, but cannot hide a built-in or an option it inherits. Archiving an option removes it from the picker; existing `project_user_role` rows that use it stay and still show.
 
 ```mermaid
 erDiagram
-  client ||--o{ person_role_option : "client options"
-  project ||--o{ person_role_option : "project options"
-  project ||--o{ project_person : has
-  person ||--o{ project_person : holds
+  client ||--o{ project_role_option : "client options"
+  project ||--o{ project_role_option : "project options"
+  project ||--o{ project_user_role : has
+  app_user ||--o{ project_user_role : holds
 ```
 
 | Column | Type | Notes |
@@ -634,9 +656,9 @@ erDiagram
 | `sort_order` | integer | order in the picker |
 | `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | timestamptz | |
 
-The check `chk_person_role_option_scope` requires exactly the id column that matches `scope_type` to be set. **Unique among active**: `(scope_type, COALESCE(client_id, project_id), lower(code))`, so a code appears once per client or project. The API also rejects a project option whose code is already inherited (a built-in or an active client option) with 422 `role_code_inherited`.
+The check `chk_project_role_option_scope` requires exactly the id column that matches `scope_type` to be set. **Unique among active**: `(scope_type, COALESCE(client_id, project_id), lower(code))`, so a code appears once per client or project. The API also rejects a project option whose code is already inherited (a built-in or an active client option) with 422 `role_code_inherited`.
 
-The effective list for a project (`GET /projects/:projectId/person-role-options/effective`) is built-ins first, then client options, then project options, each tagged with its `source`.
+The effective list for a project (`GET /projects/:projectId/project-role-options/effective`) is built-ins first, then client options, then project options, each tagged with its `source`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -650,7 +672,7 @@ CREATE UNIQUE INDEX uk_raci_accountable_one
   WHERE role = 'A' AND archived_at_UTC IS NULL;
 ```
 
-A second active `A` row raises a unique violation, which `withAudit.ts` turns into a 409. A second partial unique index, `uk_raci_role_person_active` on `(work_item_type, work_item_id, role, person_id)`, allows each person each role only once per work item.
+A second active `A` row raises a unique violation, which `withAudit.ts` turns into a 409. A second partial unique index, `uk_raci_role_user_active` on `(work_item_type, work_item_id, role, user_id)`, allows each user each role only once per work item.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -658,7 +680,7 @@ A second active `A` row raises a unique violation, which `withAudit.ts` turns in
 | `work_item_type` | varchar(64) | `project`, `system`, `connection`, `flow`, `mapping`, `open_question`, `assumption`, `risk`, … |
 | `work_item_id` | integer | id in the matching table (not a foreign key) |
 | `role` | ENUM('R','A','C','I') | |
-| `person_id` | FK → person | an own project person or a central person with an active membership on the project |
+| `user_id` | FK → app_user | a user on the project's People list |
 | `notes` | text | |
 
 Index `idx_raci_work_item (work_item_type, work_item_id)`.
@@ -693,11 +715,11 @@ A participating application or service. The table is simply named `system`; `sys
 
 [↑ Back to TOC](#table-of-contents)
 
-### `system_person`
+### `system_user_link`
 
-Per-system responsibilities: business owner, technical SME, API contact, vendor support, security contact, data steward.
+Per-system responsibilities of a user: `manager`, `sme` or `backup_sme` (`SYSTEM_USER_ROLE` in `src/shared/enums.ts`); a system can have any number of each.
 
-**Unique among active**: `(system_id, person_id, responsibility)`.
+**Unique among active**: `(system_id, user_id, responsibility)`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -765,11 +787,11 @@ Per-environment `source_host`, `source_ip`, `source_cidr`, `dest_host`, `dest_ip
 
 [↑ Back to TOC](#table-of-contents)
 
-### `connection_person`
+### `connection_user_link`
 
-People responsible for the connection, with `responsibility` (source_sme, dest_sme, firewall_engineer, security_approver, cert_owner, proxy_owner, vpn_owner, dns_owner, oncall) and `side` (source, destination, network, both).
+Users responsible for the connection, with `responsibility` (source_sme, dest_sme, firewall_engineer, security_approver, cert_owner, proxy_owner, vpn_owner, dns_owner, oncall) and `side` (source, destination, network, both).
 
-**Unique among active**: `(connection_id, person_id, responsibility, side)`.
+**Unique among active**: `(connection_id, user_id, responsibility, side)`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -1393,7 +1415,7 @@ Every mutation writes one row in the same transaction as the change, via `src/re
 | `id` | integer PK | |
 | `actor_user_id` | integer NULL | NULL when the actor is a system label |
 | `actor_label` | varchar(255) NOT NULL | the user's email or a `system:…` label |
-| `project_id` | integer NULL | the project the change belongs to, used for the per-project audit view. NULL for edits in the client and global people directories; adding, removing and promoting people on a project are audited on that project |
+| `project_id` | integer NULL | the project the change belongs to, used for the per-project audit view. NULL for platform-wide edits such as Admin › Users; adding and removing people on a project are audited on that project |
 | `entity_type` | varchar(64) | what changed |
 | `entity_id` | integer NULL | |
 | `action` | ENUM | `create`, `update`, `archive`, `restore`, `redact`, `login`, `logout`, `password_reset` (snapshots of `app_user` never include `password_hash`), `lock`, `unlock` |
@@ -1413,15 +1435,14 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 | Stable ID (unique among active) | `project`, `system`, `connection`, `data_mapping`, `flow`, `firewall_rule`, `functional_req`, `non_functional_req`, `business_rule` |
 | Generated column | `endpoint.stable_id_dotted` |
 | Env overlay | `endpoint_env_overlay`, `connection_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay` |
-| PII redaction (`redacted_at_UTC`) | `app_user`, `person` |
-| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `person_role_option` (code), `user_group` (name), `execution_target` (name), `git_target` (name), `api_token` (name, among active) |
+| PII redaction (`redacted_at_UTC`) | `app_user` |
+| Case-insensitive unique (`lower(col)`) | `app_user` (email), `client` (code, name), `project` (name), `environment` (code), `system_of_record` (entity), `glossary_term` (term), `project_role_option` (code), `user_group` (name), `execution_target` (name), `git_target` (name), `api_token` (name, among active) |
 | One per project | `error_handling_policy` |
 | One active grant per principal and scope | `role_assignment` (`uk_role_assignment_active`) |
 | One integration manager per project | `role_assignment` (`uk_role_assignment_im_active`) |
-| One per (project, user) | `project_member` (legacy, no longer read) |
-| One code per client or project | `person_role_option` |
-| One global person per user | `person` (`uk_person_global_user_active`) |
-| One membership per (project, person) | `project_person_member` |
+| One per (project, user) | `project_member` |
+| One code per client or project | `project_role_option` |
+| One primary channel per user | `user_channel` (`uk_user_channel_primary`) |
 | One per (project, entity) | `system_of_record` |
 | One Accountable per work item | `raci_assignment` (`uk_raci_accountable_one`) |
 | One active link per (flow, environment) | `flow_implementation` (`uk_flow_implementation_env_active`) |

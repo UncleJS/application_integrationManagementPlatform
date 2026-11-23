@@ -29,8 +29,8 @@ interface RaciRow {
   work_item_type: string;
   work_item_id: number;
   role: Role;
-  person_id: number;
-  full_name?: string | null;
+  user_id: number;
+  display_name?: string | null;
   email?: string | null;
   archived_at_UTC?: string | null;
 }
@@ -80,7 +80,7 @@ interface MatrixRow {
   stableId: string | null;
   name: string;
   link: string | null;
-  roles: Map<number, Role[]>;  // person_id -> roles
+  roles: Map<number, Role[]>;  // user_id -> roles
   hasA: boolean;
   mustHaveA: boolean;
 }
@@ -130,8 +130,8 @@ export function Raci(): JSX.Element {
   const model = useMemo(() => {
     if (!raci || !project) return null;
     const people = new Map<number, string>();
-    for (const p of lists.people ?? []) people.set(Number(p.id), String(p.full_name ?? `Person #${p.id}`));
-    for (const r of raci) if (r.full_name) people.set(Number(r.person_id), r.full_name);
+    for (const p of lists.people ?? []) people.set(Number(p.id), String(p.display_name ?? `Person #${p.id}`));
+    for (const r of raci) if (r.display_name) people.set(Number(r.user_id), r.display_name);
 
     const byId = (path: string | undefined) => new Map((path ? lists[path] ?? [] : []).map((x) => [Number(x.id), x]));
     const lookups = new Map<string, Map<number, AnyRow>>();
@@ -166,7 +166,7 @@ export function Raci(): JSX.Element {
     for (const f of [...(lists.flows ?? [])].reverse()) if (f.archived_at_UTC == null) ensure("flow", Number(f.id));
     for (const r of raci) {
       const row = ensure(r.work_item_type, Number(r.work_item_id));
-      const pid = Number(r.person_id);
+      const pid = Number(r.user_id);
       if (!people.has(pid)) people.set(pid, `Person #${pid}`);
       const list = row.roles.get(pid) ?? [];
       if (!list.includes(r.role)) list.push(r.role);
@@ -180,7 +180,7 @@ export function Raci(): JSX.Element {
     // (e.g. an archived person) who still holds an active assignment.
     const columnIds = new Set<number>();
     for (const p of lists.people ?? []) if (p.archived_at_UTC == null) columnIds.add(Number(p.id));
-    for (const r of raci) columnIds.add(Number(r.person_id));
+    for (const r of raci) columnIds.add(Number(r.user_id));
     const columns = [...columnIds]
       .map((id) => ({ id, name: people.get(id) ?? `Person #${id}` }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);

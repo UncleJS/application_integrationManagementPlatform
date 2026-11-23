@@ -5,6 +5,7 @@ import { SESSION_COOKIE, loadActor } from "../auth/sessions.ts";
 import { db } from "../db/client.ts";
 import { ForbiddenError, NotFoundError, UnauthorizedError } from "../shared/errors.ts";
 import type { Actor } from "../repo/context.ts";
+import type { GlobalRoleName } from "../shared/enums.ts";
 import { type ScopedTable, lookupScope } from "../repo/scope.ts";
 import {
   canExport, clientRoleFromRank, effectiveClientRank, effectiveClientRoleSql, effectiveProjectRank, effectiveProjectRoleSql,
@@ -46,7 +47,7 @@ export function authPlugin() {
     });
 }
 
-export type GlobalRole = "admin" | "editor" | "viewer";
+export type GlobalRole = GlobalRoleName;
 // Effective role on one project. Rank: viewer < editor < integration_manager.
 export type ProjectRole = "integration_manager" | "editor" | "viewer";
 export type ClientRole = "client_admin" | "editor" | "viewer";
@@ -114,9 +115,7 @@ export async function projectIdFor(table: ScopedTable, id: number): Promise<numb
 
 // projectIdFor + requireProjectRole. A row in a project the actor can't see
 // is reported as "<table> not found" (404), never 403. Write needs editor or
-// higher. A central person (global / client contact) has no owning project,
-// so lookupScope returns null and this is 404 too: by-id access to central
-// people goes through a project route (personOnProject) or the directory.
+// higher.
 export async function authorizeRow(
   actor: Actor,
   table: ScopedTable,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Platform admin area: users, groups, the global people directory, execution targets, Git targets, API tokens and settings. Only platform admins get in.
+// Platform admin area: users (everyone, with or without sign-in), groups, execution targets, Git targets, API tokens and settings. Only platform admins get in.
 import React from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { RequireAdmin } from "../../access.ts";
@@ -9,7 +9,6 @@ import { navItemCls } from "../../components/ui.tsx";
 const TABS = [
   { to: "users", label: "Users" },
   { to: "groups", label: "Groups" },
-  { to: "people", label: "People" },
   { to: "execution-targets", label: "Execution targets" },
   { to: "git-targets", label: "Git targets" },
   { to: "api-tokens", label: "API tokens" },

@@ -40,10 +40,10 @@ function fullDesign(): Design {
   };
   d.roleLabels = { custom_role: "Custom role" };
   d.environments = [{ id: 770001, code: "PROD", name: "Production", ordinal: 1, notes: null }];
-  d.people = [{ id: 770011, scope_type: "client", full_name: "Ann Smith", email: "ann@x.test", org: "Acme" }];
-  d.projectRoles = [{ person_id: 770011, role: "custom_role", notes: null }, { person_id: 770011, role: "sponsor", notes: null }];
+  d.people = [{ id: 770011, display_name: "Ann Smith", email: "ann@x.test", org: "Acme" }];
+  d.projectRoles = [{ user_id: 770011, role: "custom_role", notes: null }, { user_id: 770011, role: "sponsor", notes: null }];
   d.systems = [{ id: 770021, stable_id: "SYS-A", name: "CRM", role: "source", hosting: "saas", sandbox_available: 1 }];
-  d.systemPeople = [{ system_id: 770021, person_id: 770011, responsibility: "backup_sme", notes: null }];
+  d.systemPeople = [{ system_id: 770021, user_id: 770011, responsibility: "backup_sme", notes: null }];
   d.endpoints = [
     { id: 770031, system_id: 770021, stable_id_dotted: "SYS-A.E1", name: "Customers", mechanism: "rest", delta_supported: 0 },
     { id: 770032, system_id: 770021, stable_id_dotted: "SYS-A.E2", name: "Hook", mechanism: "webhook", delta_supported: 0 },
@@ -51,7 +51,7 @@ function fullDesign(): Design {
   d.endpointOverlays = [{ endpoint_id: 770031, environment_id: 770001, base_url: "https://prod.example", notes: null }];
   d.connections = [{ id: 770041, stable_id: "CONN-01", name: "CRM to ERP", source_endpoint_id: 770031, dest_endpoint_id: 770032,
     protocol: "https", direction: "outbound", ports: "443" }];
-  d.raci = [{ work_item_type: "system", work_item_id: 770021, role: "A", person_id: 770011, notes: null }];
+  d.raci = [{ work_item_type: "system", work_item_id: 770021, role: "A", user_id: 770011, notes: null }];
   d.mappings = [{ id: 770051, stable_id: "MAP-01", entity: "Customer", source_endpoint_id: 770031, target_endpoint_id: 770032,
     direction: "one_way", unique_key_strategy: "source_field", unmapped_field_policy: "ignore" }];
   d.fieldRules = [{ mapping_id: 770051, ordinal: 1, source_field: "name", target_field: "full_name", transform: "trim", required: 1 }];
@@ -125,7 +125,7 @@ describe("buildDocument", () => {
     expect(text).toContain("System: SYS-A – CRM");   // RACI work item
     expect(text).toContain("Accountable");
     expect(text).toContain("Ann Smith");
-    expect(text).toContain("Custom role\nSponsor");  // person_role_option label + built-in role label, one row
+    expect(text).toContain("Custom role\nSponsor");  // project_role_option label + built-in role label, one row
     expect(text).toContain("Backup SME");
     expect(text).toContain("Production");            // environment name in an overlay
     expect(text).toContain("CONN-01 – CRM to ERP");  // flow link
@@ -182,15 +182,15 @@ describe("buildDocument", () => {
   test("people are sorted by name and a person's project roles share one row", () => {
     const d = fullDesign();
     d.people = [
-      { id: 770012, scope_type: "project", full_name: "zoe Brown" },
-      { id: 770011, scope_type: "client", full_name: "Ann Smith" },
-      { id: 770013, scope_type: "global", full_name: "Mark Jones" },
+      { id: 770012, display_name: "zoe Brown" },
+      { id: 770011, display_name: "Ann Smith" },
+      { id: 770013, display_name: "Mark Jones" },
     ];
     d.projectRoles = [
-      { person_id: 770012, role: "sponsor", notes: null },
-      { person_id: 770011, role: "custom_role", notes: "Part time" },
-      { person_id: 770013, role: "sponsor", notes: null },
-      { person_id: 770011, role: "sponsor", notes: null },
+      { user_id: 770012, role: "sponsor", notes: null },
+      { user_id: 770011, role: "custom_role", notes: "Part time" },
+      { user_id: 770013, role: "sponsor", notes: null },
+      { user_id: 770011, role: "sponsor", notes: null },
     ];
     const doc = buildDocument(d);
     const tableAfter = (title: string) => {
@@ -216,9 +216,9 @@ describe("buildDocument", () => {
     };
     const d = fullDesign();
     d.people = [
-      { id: 770012, scope_type: "project", full_name: "zoe Brown" },
-      { id: 770011, scope_type: "client", full_name: "Ann Smith" },
-      { id: 770013, scope_type: "global", full_name: "Mark Jones" },
+      { id: 770012, display_name: "zoe Brown" },
+      { id: 770011, display_name: "Ann Smith" },
+      { id: 770013, display_name: "Mark Jones" },
     ];
     const t = raciTable(buildDocument(d));
     if (!t || t.kind !== "table") throw new Error("no RACI table");

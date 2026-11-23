@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Everything a person is linked to (GET /projects/:id/people/:personId/links),
+// Everything a person is linked to (GET /projects/:id/people/:userId/links),
 // as shown under each row on the People tab.
 import { describe, test, expect, beforeAll } from "bun:test";
 import {
@@ -12,30 +12,30 @@ let admin: TestClient;
 let outsider: TestClient;
 let p: BuiltProject;
 let other: BuiltProject;
-let personId: number;
+let userId: number;
 let fr: any;
 let assumption: any;
 
-const links = (id = personId, projId = p.projId) => admin.get<any>(`/api/v1/projects/${projId}/people/${id}/links`);
+const links = (id = userId, projId = p.projId) => admin.get<any>(`/api/v1/projects/${projId}/people/${id}/links`);
 
 beforeAll(async () => {
   await setupIntegrationFile();
   admin = await adminClient();
   p = await buildProject(admin, "Person links");
   other = await buildProject(admin, "Person links (other)");
-  personId = (await admin.post(`/api/v1/projects/${p.projId}/people`, { fullName: "Lina Links" })).id;
+  userId = (await admin.post(`/api/v1/projects/${p.projId}/people`, { displayName: "Lina Links", email: "lina@x.test" })).id;
 
-  await admin.post(`/api/v1/projects/${p.projId}/project-people`, { personId, role: "sponsor" });
-  await admin.post(`/api/v1/systems/${p.sysA.id}/people`, { personId, responsibility: "manager" });
-  await admin.post(`/api/v1/systems/${p.sysB.id}/people`, { personId, responsibility: "sme" });
-  await admin.post(`/api/v1/connections/${p.conn.id}/people`, { personId, responsibility: "firewall_engineer", side: "network" });
+  await admin.post(`/api/v1/projects/${p.projId}/project-people`, { userId, role: "sponsor" });
+  await admin.post(`/api/v1/systems/${p.sysA.id}/people`, { userId, responsibility: "manager" });
+  await admin.post(`/api/v1/systems/${p.sysB.id}/people`, { userId, responsibility: "sme" });
+  await admin.post(`/api/v1/connections/${p.conn.id}/people`, { userId, responsibility: "firewall_engineer", side: "network" });
   fr = await admin.post(`/api/v1/projects/${p.projId}/functional-reqs`, { statement: "Sync customers nightly" });
   assumption = await admin.post(`/api/v1/projects/${p.projId}/assumptions`, { statement: "CRM is the master" });
   for (const [type, id, role] of [
     ["system", p.sysA.id, "R"], ["functional_req", fr.id, "C"], ["flow", p.flow.id, "I"],
     ["endpoint", p.epA.id, "C"], ["assumption", assumption.id, "I"],
   ] as const) {
-    await admin.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: type, workItemId: id, role, personId });
+    await admin.post(`/api/v1/projects/${p.projId}/raci`, { workItemType: type, workItemId: id, role, userId });
   }
 
   await createUser("pl-outsider@test.local", "viewer");
@@ -62,12 +62,12 @@ describe("person links", () => {
   });
 
   test("a person with no links gets empty lists", async () => {
-    const lone = await admin.post(`/api/v1/projects/${p.projId}/people`, { fullName: "Nobody Linked" });
+    const lone = await admin.post(`/api/v1/projects/${p.projId}/people`, { displayName: "Nobody Linked", email: "nobody@x.test" });
     expect(await links(lone.id)).toEqual({ projectRoles: [], systems: [], connections: [], raci: [] });
   });
 
   test("archived links and archived targets are left out", async () => {
-    const sysLink = (await admin.get<any[]>(`/api/v1/systems/${p.sysB.id}/people?limit=1000`)).find((l) => l.person_id === personId)!;
+    const sysLink = (await admin.get<any[]>(`/api/v1/systems/${p.sysB.id}/people?limit=1000`)).find((l) => l.user_id === userId)!;
     await admin.post(`/api/v1/systems/${p.sysB.id}/people/${sysLink.id}/archive`);
     await admin.post(`/api/v1/projects/${p.projId}/functional-reqs/${fr.id}/archive`);
     const r = await links();
@@ -76,7 +76,7 @@ describe("person links", () => {
   });
 
   test("a person from another project, or without access, is not found", async () => {
-    expect((await admin.call("GET", `/api/v1/projects/${other.projId}/people/${personId}/links`)).status).toBe(404);
-    expect((await outsider.call("GET", `/api/v1/projects/${p.projId}/people/${personId}/links`)).status).toBe(404);
+    expect((await admin.call("GET", `/api/v1/projects/${other.projId}/people/${userId}/links`)).status).toBe(404);
+    expect((await outsider.call("GET", `/api/v1/projects/${p.projId}/people/${userId}/links`)).status).toBe(404);
   });
 });

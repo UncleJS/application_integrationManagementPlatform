@@ -38,7 +38,7 @@ This is the technical map of IMP: what runs where, how the pieces fit together, 
 
 ## A design platform, not a runtime
 
-IMP holds the **design** of an integration programme and nothing else. Every entity in the data model lives in PostgreSQL: project, environment, person, system, endpoint, connection, mapping, field rule, flow, RACI, firewall rule, credential location, requirements, and so on. The web UI edits it and the REST API gives programs access to it.
+IMP holds the **design** of an integration programme and nothing else. Every entity in the data model lives in PostgreSQL: project, environment, user (people), system, endpoint, connection, mapping, field rule, flow, RACI, firewall rule, credential location, requirements, and so on. The web UI edits it and the REST API gives programs access to it.
 
 What IMP does with that design:
 
@@ -294,7 +294,7 @@ The only caller is the mapping preview, `POST /api/v1/mappings/:id/preview`. It 
 | `paginate.ts`, `render.ts` | Measure, paginate and draw the PDF |
 | `serialize.ts` | `serializeDesign(design)`: the stable, id-free JSON/YAML model (`formatVersion` 1) |
 
-The routes are `GET /api/v1/projects/:projectId/export.pdf`, `export.json` and `export.yaml`. The JSON and YAML models contain **no numeric database ids**: references use stable IDs (`SYS-A`, `SYS-A.E1`, `CONN-01`, `MAP-01`, `FLOW-01`, …), environments are referenced by code and people by a unique `ref`. Children are nested under their parent, keys and rows have a fixed order so two exports diff cleanly, and timestamps are ISO 8601 UTC with `Z`. Archived records are left out.
+The routes are `GET /api/v1/projects/:projectId/export.pdf`, `export.json` and `export.yaml`. The JSON and YAML models contain **no numeric database ids**: references use stable IDs (`SYS-A`, `SYS-A.E1`, `CONN-01`, `MAP-01`, `FLOW-01`, …), environments are referenced by code and people (users) by a unique `ref`. Children are nested under their parent, keys and rows have a fixed order so two exports diff cleanly, and timestamps are ISO 8601 UTC with `Z`. Archived records are left out.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -386,8 +386,8 @@ src/
     transform.ts                       # pure transform DSL, KNOWN_TRANSFORMS (shared with the web app)
     load.ts                            # buildTransformForMapping
   repo/
-    context.ts  ids.ts  people.ts  personRoles.ts  platformSettings.ts
-    raci.ts  rbac.ts  scope.ts
+    context.ts  ids.ts  platformSettings.ts  projectRoles.ts
+    raci.ts  rbac.ts  scope.ts  users.ts
     withAudit.ts                       # the mutation chokepoint
   seed/
     client.ts                          # ImpClient used by scripts/seed-acme.ts

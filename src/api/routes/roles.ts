@@ -3,8 +3,8 @@
 import { Elysia, t } from "elysia";
 import { db, type Queryable, type Row } from "../../db/client.ts";
 import type { Actor } from "../../repo/context.ts";
-import { auditSideEffect, withAudit } from "../../repo/withAudit.ts";
-import { activeMembershipId, findOrCreateGlobalPersonForUser, insertMembership } from "../../repo/people.ts";
+import { withAudit } from "../../repo/withAudit.ts";
+import { addMember } from "../../repo/users.ts";
 import { assertProjectWritable } from "../../repo/scope.ts";
 import { managesAnything } from "../../repo/rbac.ts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../shared/errors.ts";
@@ -164,14 +164,7 @@ export async function setGrantArchived(conn: Q, row: Row, archived: boolean): Pr
 
 export async function loadIntegrationManager(conn: Q, projectId: number): Promise<Row | null> {
   const rows = await conn.query(
-    `SELECT ra.user_id, u.email, u.display_name,
-            COALESCE(
-              (SELECT pe.id FROM person pe WHERE pe.scope_type = 'project' AND pe.project_id = ra.project_id
-                  AND pe.user_id = ra.user_id AND pe.archived_at_UTC IS NULL ORDER BY pe.id DESC LIMIT 1),
-              (SELECT pe.id FROM person pe JOIN project_person_member m
-                   ON m.person_id = pe.id AND m.project_id = ra.project_id AND m.archived_at_UTC IS NULL
-                WHERE pe.user_id = ra.user_id AND pe.archived_at_UTC IS NULL
-                ORDER BY pe.scope_type = 'global' DESC, pe.id DESC LIMIT 1)) AS person_id
+    `SELECT ra.user_id, u.email, u.display_name, u.login_enabled, u.role AS global_role
        FROM role_assignment ra JOIN app_user u ON u.id = ra.user_id
       WHERE ra.project_id = ? AND ra.role = 'integration_manager' AND ra.archived_at_UTC IS NULL`,
     [projectId],
@@ -179,41 +172,9 @@ export async function loadIntegrationManager(conn: Q, projectId: number): Promis
   return rows[0] ?? null;
 }
 
-// The user's People contact for the project: an own person already linked to
-// the user, else an own unlinked person with the user's email (now linked),
-// else the user's global person (found or created) with an active membership
-// on the project. No new per-project person is created.
-async function linkPerson(conn: Queryable, actor: Actor, projectId: number, userId: number): Promise<number> {
-  const linked = await conn.query(
-    `SELECT id FROM person WHERE scope_type = 'project' AND project_id = ? AND user_id = ? AND archived_at_UTC IS NULL
-      LIMIT 1`, [projectId, userId],
-  );
-  if (linked[0]) return Number(linked[0].id);
-  const u = await conn.query("SELECT email, display_name FROM app_user WHERE id = ?", [userId]);
-  const user = u[0]!;
-  const byEmail = await conn.query(
-    `SELECT * FROM person WHERE scope_type = 'project' AND project_id = ? AND user_id IS NULL AND archived_at_UTC IS NULL
-        AND LOWER(email) = LOWER(?) ORDER BY id ASC LIMIT 1 FOR UPDATE`,
-    [projectId, user.email],
-  );
-  if (byEmail[0]) {
-    const id = Number(byEmail[0].id);
-    await conn.exec("UPDATE person SET user_id = ?, updated_at_UTC = now() WHERE id = ?", [userId, id]);
-    await auditSideEffect(conn, {
-      actor, entityType: "person", table: "person", entityId: id, action: "update", projectId, before: byEmail[0],
-    });
-    return id;
-  }
-  const { personId } = await findOrCreateGlobalPersonForUser(conn, userId, { actor, projectId });
-  if ((await activeMembershipId(conn, projectId, personId, true)) == null) {
-    await insertMembership(conn, projectId, personId, { actor });
-  }
-  return personId;
-}
-
 // In one transaction: archive the old IM grant, make `userId` the IM (by
-// upgrading their direct project grant or creating one) and link their
-// People contact. Returns the new grant id.
+// upgrading their direct project grant or creating one) and add them to the
+// project's People list. Returns the new grant id.
 export async function appointIntegrationManager(conn: Queryable, actor: Actor, projectId: number, userId: number): Promise<number> {
   await assertProjectWritable(conn, projectId, { allowLocked: true });
   const u = await conn.query("SELECT id FROM app_user WHERE id = ? AND archived_at_UTC IS NULL", [userId]);
@@ -249,7 +210,7 @@ export async function appointIntegrationManager(conn: Queryable, actor: Actor, p
       });
     }
   }
-  await linkPerson(conn, actor, projectId, userId);
+  await addMember(conn, projectId, userId, { actor });
   return grantId;
 }
 
@@ -398,14 +359,15 @@ export const roleRoutes = new Elysia({ name: "roles" })
   .get("/directory/users", async ({ query, actor }) => {
     await requireDirectoryAccess(actor);
     const args: unknown[] = [];
-    let where = "archived_at_UTC IS NULL";
+    let where = "archived_at_UTC IS NULL AND redacted_at_UTC IS NULL";
     if (query.q) {
       const like = `%${query.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-      where += " AND (email ILIKE ? OR display_name ILIKE ?)";
-      args.push(like, like);
+      where += " AND (email ILIKE ? OR display_name ILIKE ? OR COALESCE(org, '') ILIKE ?)";
+      args.push(like, like, like);
     }
+    // has_login: whether the user can sign in now (login on); role "none" = project access only.
     const rows = await db.query(
-      `SELECT id, email, display_name FROM app_user WHERE ${where}
+      `SELECT id, email, display_name, org, role, login_enabled AS has_login FROM app_user WHERE ${where}
         ORDER BY email ASC, id DESC${pageClause(parsePagination(query, { default: 50, max: 200 }))}`,
       args,
     );

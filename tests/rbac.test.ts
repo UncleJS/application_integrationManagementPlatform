@@ -183,7 +183,7 @@ describe("group grants", () => {
 });
 
 describe("integration manager", () => {
-  test("exactly one per project; appoint links a person; only admin/client_admin may appoint", async () => {
+  test("exactly one per project; appoint adds them to People; only admin/client_admin may appoint", async () => {
     const cur = await admin.get(`/api/v1/projects/${p1}/integration-manager`);
     expect(cur.user_id).not.toBe(ID.im);
     // A second IM via the roles API is refused.
@@ -201,9 +201,11 @@ describe("integration manager", () => {
     const appointed = await ca.put(`/api/v1/projects/${p1}/integration-manager`, { userId: ID.im });
     expect(appointed.user_id).toBe(ID.im);
     expect(appointed.email).toBe(E.im);
-    expect(appointed.person_id).toBeGreaterThan(0);
-    const [person] = await q("SELECT user_id, email FROM person WHERE id = ?", [appointed.person_id]);
-    expect(Number(person!.user_id)).toBe(ID.im);
+    // Appointing also puts the user on the project's People list.
+    const onList = await q(
+      "SELECT 1 FROM project_member WHERE project_id = ? AND user_id = ? AND archived_at_UTC IS NULL", [p1, ID.im],
+    );
+    expect(onList.length).toBe(1);
     const active = await q(
       "SELECT COUNT(*)::int AS n FROM role_assignment WHERE project_id = ? AND role = 'integration_manager' AND archived_at_UTC IS NULL",
       [p1],

@@ -18,7 +18,6 @@ import { clientRoutes } from "./routes/clients.ts";
 import { roleRoutes } from "./routes/roles.ts";
 import { entityRoutes } from "./routes/entities.ts";
 import { projectPeopleRoutes } from "./routes/project-people.ts";
-import { peopleDirectoryRoutes } from "./routes/people-directory.ts";
 import { systemRoutes } from "./routes/systems.ts";
 import { endpointRoutes } from "./routes/endpoints.ts";
 import { connectionRoutes } from "./routes/connections.ts";
@@ -27,7 +26,7 @@ import { flowRoutes } from "./routes/flows.ts";
 import { firewallRoutes } from "./routes/firewall.ts";
 import { raciRoutes } from "./routes/raci.ts";
 import { personLinkRoutes } from "./routes/person-links.ts";
-import { personRoleOptionRoutes } from "./routes/person-role-options.ts";
+import { projectRoleOptionRoutes } from "./routes/project-role-options.ts";
 import { completenessRoutes } from "./routes/completeness.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { relationshipMapRoutes } from "./routes/relationship-map.ts";
@@ -167,8 +166,7 @@ export const app = baseApp
       .use(groupRoutes)
       .use(clientRoutes)
       .use(roleRoutes)
-      // Static /people/directory and /people/members before /people/:id.
-      .use(peopleDirectoryRoutes)
+      // Static /people/candidates before /people/:id.
       .use(projectPeopleRoutes)
       .use(entityRoutes)
       .use(systemRoutes)
@@ -179,7 +177,7 @@ export const app = baseApp
       .use(firewallRoutes)
       .use(raciRoutes)
       .use(personLinkRoutes)
-      .use(personRoleOptionRoutes)
+      .use(projectRoleOptionRoutes)
       .use(completenessRoutes)
       .use(auditRoutes)
       .use(relationshipMapRoutes)

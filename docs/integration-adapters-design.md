@@ -79,7 +79,7 @@ All phases (0 to 4) are done. The decision asked of readers was to agree on the 
 
 With no adapter enabled, IMP provides:
 
-- Clients, projects, environments, people and RACI.
+- Clients, projects, environments, users (people) and RACI.
 - Systems, endpoints (with hostnames and IPs), connections, firewall rules and path intermediaries.
 - Data mappings, field rules, enum lookups, business rules, error-handling policies, NFRs.
 - Flows: trigger, schedule, mappings, error handling, as documentation.

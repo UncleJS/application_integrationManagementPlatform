@@ -15,9 +15,7 @@ import { FirewallLinksPanel } from "./components/FirewallLinksPanel.tsx";
 import { ConnectionPeoplePanel } from "./components/ConnectionPeoplePanel.tsx";
 import { EnvOverlaysPanel } from "./components/EnvOverlaysPanel.tsx";
 import { PersonLinksRowPanel } from "./components/PersonLinksRowPanel.tsx";
-import { scopeColumn } from "./components/PeopleDirectory.tsx";
-import { AddFromDirectory, CentralRowActions, PersonDetailExtras } from "./components/ProjectPeopleExtras.tsx";
-import { isCentral, personFields } from "./personFields.ts";
+import { AddUser, MemberDetailExtras, MemberRowActions, memberColumns, userFields } from "./components/ProjectPeopleExtras.tsx";
 import {
   SYSTEM_ROLE, SYSTEM_HOSTING, SYSTEM_AUTH_METHOD,
   CONNECTION_PROTOCOL, CONNECTION_DIRECTION,
@@ -114,31 +112,22 @@ export const fkCol = (key: string, label: string, kind: FkKind): ColumnDef => ({
 
 export const entityScreens: EntityScreenSchema[] = [
   {
-    path: "people", label: "People",
-    description: "Contacts and owners involved in this project: its own, and shared client / global contacts.",
-    listUrl: (p) => `/api/v1/projects/${p}/people`,
+    path: "people", label: "People", singularLabel: "Person",
+    description: "Users involved in this project. Being on the list gives no access by itself; project roles do.",
+    // includeFormer: removed members show under "Show archived" and can be re-added.
+    listUrl: (p) => `/api/v1/projects/${p}/people?includeFormer=true`,
     createUrl: (p) => `/api/v1/projects/${p}/people`,
-    columns: [
-      { key: "id", label: "#", className: "tabnum" },
-      { key: "full_name", label: "Name" },
-      scopeColumn,
-      { key: "email", label: "Email" },
-      { key: "org", label: "Org" },
-      { key: "notes", label: "Notes" },
-      createdCol,
-    ],
-    fields: personFields,
-    // Everything the person is linked to: project roles, systems, connections, RACI.
+    columns: [...memberColumns, createdCol],
+    fields: userFields,
+    // Everything the user is linked to: project roles, systems, connections, RACI.
     rowExtras: (row, { projectId }) =>
       projectId ? React.createElement(PersonLinksRowPanel, { person: row, projectId }) : null,
-    // Shared (client / global) contacts are picked from the directory and
-    // edited there; on the project they can only be removed.
-    headerActions: ({ projectId, reload }) => React.createElement(AddFromDirectory, { projectId, onAdded: reload }),
-    rowActions: (row, { projectId, open, reload, setErr }) => isCentral(row)
-      ? React.createElement(CentralRowActions, { row, projectId, onOpen: open, onDone: reload, onError: setErr })
-      : undefined,
-    readOnlyRow: isCentral,
-    detailExtras: (row, ctx) => React.createElement(PersonDetailExtras, { row, ...ctx }),
+    headerActions: ({ projectId, reload }) => React.createElement(AddUser, { projectId, onAdded: reload }),
+    rowActions: (row, { projectId, open, reload, setErr }) =>
+      React.createElement(MemberRowActions, { row, projectId, onOpen: open, onDone: reload, onError: setErr }),
+    // Users who can sign in or have application access are edited by admins only.
+    readOnlyRow: (row) => !row.contact_editable,
+    detailExtras: (row, ctx) => React.createElement(MemberDetailExtras, { row, projectId: ctx.projectId }),
   },
   {
     path: "systems", label: "Systems",

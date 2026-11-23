@@ -9,7 +9,7 @@ import { api, errorMessage, isAbortError } from "../api.ts";
 import { Button, Input } from "./ui.tsx";
 import type { PrincipalType } from "../access.ts";
 
-export interface DirUser { id: number; email: string; display_name?: string | null }
+export interface DirUser { id: number; email: string; display_name?: string | null; has_login?: boolean }
 export interface DirGroup { id: number; name: string }
 
 export function userLabel(u: { email?: string | null; display_name?: string | null }): string {
@@ -49,7 +49,12 @@ export function PrincipalPicker({
           setLoading(false);
           setOpts(rows
             .filter((r) => !exclude?.has(r.id))
-            .map((r) => ({ id: r.id, label: type === "user" ? userLabel(r as DirUser) : (r as DirGroup).name })));
+            .map((r) => ({
+              id: r.id,
+              label: type === "user"
+                ? `${userLabel(r as DirUser)}${(r as DirUser).has_login === false ? " (login off)" : ""}`
+                : (r as DirGroup).name,
+            })));
         })
         .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) { setErr(errorMessage(e)); setLoading(false); } });
     }, 250);

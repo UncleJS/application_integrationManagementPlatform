@@ -6,13 +6,13 @@
 // are managed where they live (Systems, RACI, …).
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage, isAbortError } from "../api.ts";
-import { PROJECT_PERSON_ROLE_LABEL, RACI_ROLE_LABEL, type RaciRole } from "../../shared/enums.ts";
+import { PROJECT_USER_ROLE_LABEL, RACI_ROLE_LABEL, type RaciRole } from "../../shared/enums.ts";
 import { ROLE_LABEL as SYSTEM_ROLE_LABEL } from "./SystemPeoplePanel.tsx";
 import { SummaryLinks, type SummaryItem } from "./SummaryLinks.tsx";
 import { Button, Empty, ErrorBox, Input, Loading, Pill, Select } from "./ui.tsx";
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
-import { PERSON_ROLE_SOURCE_LABEL, type EffectivePersonRole, type PersonRoleSource } from "./PersonRoleOptionsPanel.tsx";
+import { PERSON_ROLE_SOURCE_LABEL, type EffectiveUserRole, type UserRoleSource } from "./PersonRoleOptionsPanel.tsx";
 
 interface Item { linkId: number; targetId: number; stableId: string | null; label: string; tab: string | null }
 interface ProjectRoleLink { linkId: number; role: string; notes: string | null }
@@ -46,18 +46,18 @@ function Line({ children }: { children: React.ReactNode }): JSX.Element {
 }
 
 // Built-in labels are known locally; client/project options come from
-// /person-role-options/effective, fetched only when the roles modal opens.
-function personRoleLabel(role: string, effective: EffectivePersonRole[] | null): string {
+// /project-role-options/effective, fetched only when the roles modal opens.
+function personRoleLabel(role: string, effective: EffectiveUserRole[] | null): string {
   return effective?.find((r) => r.code === role)?.label
-    ?? (PROJECT_PERSON_ROLE_LABEL as Record<string, string>)[role]
+    ?? (PROJECT_USER_ROLE_LABEL as Record<string, string>)[role]
     ?? words(role);
 }
 
-export function PersonLinksRowPanel({ person, projectId }: { person: { id: number; full_name?: string }; projectId: string }): JSX.Element {
+export function PersonLinksRowPanel({ person, projectId }: { person: { id: number; display_name?: string }; projectId: string }): JSX.Element {
   const [data, setData] = useState<PersonLinks | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const [effective, setEffective] = useState<EffectivePersonRole[] | null>(null);
+  const [effective, setEffective] = useState<EffectiveUserRole[] | null>(null);
   const acRef = useRef<AbortController | null>(null);
   // Viewers and locked projects can see the roles but not change them.
   const canWrite = useCanWriteProject(projectId);
@@ -90,17 +90,17 @@ export function PersonLinksRowPanel({ person, projectId }: { person: { id: numbe
   const modal = (
     <Modal
       open={open}
-      label={`Project roles for ${person.full_name ?? "person"}`}
+      label={`Project roles for ${person.display_name ?? "person"}`}
       onClose={() => setOpen(false)}
       widthClass="max-w-2xl"
       title={
         <div className="flex items-center gap-2">
           <span className="font-semibold">Project roles —</span>
-          <span>{person.full_name}</span>
+          <span>{person.display_name}</span>
         </div>
       }
     >
-      <RolesBody projectId={projectId} personId={person.id} roles={data?.projectRoles ?? []} loaded={data != null}
+      <RolesBody projectId={projectId} userId={person.id} roles={data?.projectRoles ?? []} loaded={data != null}
         onReload={load} canWrite={canWrite} effective={effective} onEffective={setEffective} />
     </Modal>
   );
@@ -149,14 +149,14 @@ export function PersonLinksRowPanel({ person, projectId }: { person: { id: numbe
   );
 }
 
-const SOURCE_ORDER: PersonRoleSource[] = ["builtin", "client", "project"];
-const SOURCE_GROUP: Record<PersonRoleSource, string> = {
+const SOURCE_ORDER: UserRoleSource[] = ["builtin", "client", "project"];
+const SOURCE_GROUP: Record<UserRoleSource, string> = {
   builtin: "Built-in", client: "From the client", project: "This project",
 };
 
-function RolesBody({ projectId, personId, roles, loaded, onReload, canWrite, effective, onEffective }: {
-  projectId: string; personId: number; roles: ProjectRoleLink[]; loaded: boolean; onReload: () => Promise<void>; canWrite: boolean;
-  effective: EffectivePersonRole[] | null; onEffective: (r: EffectivePersonRole[]) => void;
+function RolesBody({ projectId, userId, roles, loaded, onReload, canWrite, effective, onEffective }: {
+  projectId: string; userId: number; roles: ProjectRoleLink[]; loaded: boolean; onReload: () => Promise<void>; canWrite: boolean;
+  effective: EffectiveUserRole[] | null; onEffective: (r: EffectiveUserRole[]) => void;
 }): JSX.Element {
   const roleSelectId = useId();
   const notesId = useId();
@@ -168,7 +168,7 @@ function RolesBody({ projectId, personId, roles, loaded, onReload, canWrite, eff
   // Fetched each time the modal opens, so options added elsewhere show up.
   useEffect(() => {
     const ac = new AbortController();
-    api.get<EffectivePersonRole[]>(`/api/v1/projects/${projectId}/person-role-options/effective`, { signal: ac.signal })
+    api.get<EffectiveUserRole[]>(`/api/v1/projects/${projectId}/project-role-options/effective`, { signal: ac.signal })
       .then((r) => { if (!ac.signal.aborted) onEffective(r); })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();
@@ -178,7 +178,7 @@ function RolesBody({ projectId, personId, roles, loaded, onReload, canWrite, eff
     setBusy(true); setErr(null);
     try { await fn(); }
     catch (e) {
-      setErr((e as Error | null)?.message === "unknown_person_role"
+      setErr((e as Error | null)?.message === "unknown_project_role"
         ? "That role is no longer in the People roles list (it may have been archived)."
         : errorMessage(e));
     }
@@ -193,7 +193,7 @@ function RolesBody({ projectId, personId, roles, loaded, onReload, canWrite, eff
     const n = notes.trim();
     void act(async () => {
       await api.post(`/api/v1/projects/${projectId}/project-people`,
-        n ? { personId, role: pickRole, notes: n } : { personId, role: pickRole });
+        n ? { userId, role: pickRole, notes: n } : { userId, role: pickRole });
       setPickRole(""); setNotes("");
     });
   }

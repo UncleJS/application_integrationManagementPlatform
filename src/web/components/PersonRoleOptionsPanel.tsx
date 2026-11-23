@@ -7,7 +7,7 @@
 // created; removing an option archives it.
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
-import { PROJECT_PERSON_ROLE, PROJECT_PERSON_ROLE_LABEL } from "../../shared/enums.ts";
+import { PROJECT_USER_ROLE, PROJECT_USER_ROLE_LABEL } from "../../shared/enums.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Input, Loading, Notice, Pill } from "./ui.tsx";
 
 export interface PersonRoleOption {
@@ -23,10 +23,10 @@ export interface PersonRoleOption {
   archived_at_UTC: string | null;
 }
 
-export type PersonRoleSource = "builtin" | "client" | "project";
-export interface EffectivePersonRole { code: string; label: string; source: PersonRoleSource }
+export type UserRoleSource = "builtin" | "client" | "project";
+export interface EffectiveUserRole { code: string; label: string; source: UserRoleSource }
 
-export const PERSON_ROLE_SOURCE_LABEL: Record<PersonRoleSource, string> = {
+export const PERSON_ROLE_SOURCE_LABEL: Record<UserRoleSource, string> = {
   builtin: "built-in", client: "client", project: "project",
 };
 
@@ -47,8 +47,8 @@ function optionError(e: unknown): string {
   return errorMessage(e);
 }
 
-const BUILTINS: EffectivePersonRole[] = PROJECT_PERSON_ROLE.map((c) => ({
-  code: c, label: PROJECT_PERSON_ROLE_LABEL[c], source: "builtin" as const,
+const BUILTINS: EffectiveUserRole[] = PROJECT_USER_ROLE.map((c) => ({
+  code: c, label: PROJECT_USER_ROLE_LABEL[c], source: "builtin" as const,
 }));
 
 export function PersonRoleOptionsPanel({ scope, scopeId, canEdit, title = "People roles" }: {
@@ -57,9 +57,9 @@ export function PersonRoleOptionsPanel({ scope, scopeId, canEdit, title = "Peopl
   canEdit: boolean;
   title?: string;
 }): JSX.Element {
-  const base = `/api/v1/${scope === "client" ? "clients" : "projects"}/${scopeId}/person-role-options`;
+  const base = `/api/v1/${scope === "client" ? "clients" : "projects"}/${scopeId}/project-role-options`;
   const [rows, setRows] = useState<PersonRoleOption[] | null>(null);
-  const [inherited, setInherited] = useState<EffectivePersonRole[] | null>(scope === "client" ? BUILTINS : null);
+  const [inherited, setInherited] = useState<EffectiveUserRole[] | null>(scope === "client" ? BUILTINS : null);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | "add" | null>(null);
@@ -82,7 +82,7 @@ export function PersonRoleOptionsPanel({ scope, scopeId, canEdit, title = "Peopl
       const [own, eff] = await Promise.all([
         api.get<PersonRoleOption[]>(base, { signal: ac.signal }),
         scope === "project"
-          ? api.get<EffectivePersonRole[]>(`${base}/effective`, { signal: ac.signal })
+          ? api.get<EffectiveUserRole[]>(`${base}/effective`, { signal: ac.signal })
           : Promise.resolve(BUILTINS),
       ]);
       if (ac.signal.aborted) return;

@@ -18,9 +18,34 @@ export async function verifyPassword(plain: string, hash: string): Promise<boole
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 256;
 
-// A random temporary password (24 base64url chars, ~144 bits).
-export function generateTempPassword(): string {
-  const bytes = new Uint8Array(18);
-  crypto.getRandomValues(bytes);
-  return Buffer.from(bytes).toString("base64url");
+// A random strong password: GENERATED_PASSWORD_LENGTH characters from a
+// CSPRNG, with at least one upper case letter, lower case letter, digit and
+// symbol. Used whenever a user is created without a password and on reset.
+export const GENERATED_PASSWORD_LENGTH = 50;
+const UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const LOWER = "abcdefghijkmnopqrstuvwxyz";
+const DIGIT = "23456789";
+const SYMBOL = "!#$%&*+-=?@^_~";
+const ALL = UPPER + LOWER + DIGIT + SYMBOL;
+
+// Unbiased index in [0, n) (rejection sampling).
+function randomIndex(n: number): number {
+  const limit = 256 - (256 % n);
+  const b = new Uint8Array(1);
+  for (;;) {
+    crypto.getRandomValues(b);
+    if (b[0]! < limit) return b[0]! % n;
+  }
+}
+const pick = (set: string) => set[randomIndex(set.length)]!;
+
+export function generateTempPassword(length = GENERATED_PASSWORD_LENGTH): string {
+  const chars = [pick(UPPER), pick(LOWER), pick(DIGIT), pick(SYMBOL)];
+  while (chars.length < length) chars.push(pick(ALL));
+  // Fisher-Yates, so the guaranteed classes are not always first.
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j]!, chars[i]!];
+  }
+  return chars.join("");
 }

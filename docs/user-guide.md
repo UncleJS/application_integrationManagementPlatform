@@ -58,13 +58,12 @@ Every date and time in the UI is shown in your local time zone as `yyyy-MM-dd HH
 - [14. Platform admin: users and groups](#14-platform-admin-users-and-groups)
   - [14.1 Users](#141-users)
   - [14.2 Groups](#142-groups)
-  - [14.3 People directory](#143-people-directory)
-  - [14.4 Settings: the owning company](#144-settings-the-owning-company)
-  - [14.5 Settings: the execution adapter](#145-settings-the-execution-adapter)
-  - [14.6 Execution targets](#146-execution-targets)
-  - [14.7 Settings: the Git target](#147-settings-the-git-target)
-  - [14.8 Git targets](#148-git-targets)
-  - [14.9 API tokens for CI](#149-api-tokens-for-ci)
+  - [14.3 Settings: the owning company](#143-settings-the-owning-company)
+  - [14.4 Settings: the execution adapter](#144-settings-the-execution-adapter)
+  - [14.5 Execution targets](#145-execution-targets)
+  - [14.6 Settings: the Git target](#146-settings-the-git-target)
+  - [14.7 Git targets](#147-git-targets)
+  - [14.8 API tokens for CI](#148-api-tokens-for-ci)
 - [What's not in this guide](#whats-not-in-this-guide)
 - [License](#license)
 
@@ -186,7 +185,7 @@ The same files are available from the API as `GET /api/v1/projects/:projectId/ex
 
 ### 3.2 Releases: design versions in Git
 
-The **Releases** tab lists the project's numbered design releases, newest first. A release is a snapshot of the whole design, committed to the client's Git repository and tagged with the project ID and version, for example `PROJ-03-v2`. Releases are only made while a platform admin has switched on the optional Git target ([14.7](#147-settings-the-git-target)); otherwise the tab says so, earlier releases stay listed, and design export ([3.1](#31-export-the-design)) still works as a file download.
+The **Releases** tab lists the project's numbered design releases, newest first. A release is a snapshot of the whole design, committed to the client's Git repository and tagged with the project ID and version, for example `PROJ-03-v2`. Releases are only made while a platform admin has switched on the optional Git target ([14.6](#146-settings-the-git-target)); otherwise the tab says so, earlier releases stay listed, and design export ([3.1](#31-export-the-design)) still works as a file download.
 
 A release is made:
 
@@ -219,7 +218,7 @@ What is checked, for each linked workflow:
 
 A workflow **drifts** when it has any error or warning. IMP reads only the names of hosts and credentials from n8n, never parameter values or secrets.
 
-Results are refreshed after every sync of a link (every 15 minutes by default, and on **Refresh**), after every release, and when an editor or the integration manager presses **Check now**. A CI pipeline can run the same check with an API token ([14.9](#149-api-tokens-for-ci)).
+Results are refreshed after every sync of a link (every 15 minutes by default, and on **Refresh**), after every release, and when an editor or the integration manager presses **Check now**. A CI pipeline can run the same check with an API token ([14.8](#148-api-tokens-for-ci)).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -239,24 +238,21 @@ Add people on the **People** tab whenever you know them (it sits near the end of
 
 ### 4.1 People
 
-The **People** tab lists the people involved in the project: sponsors, SMEs, engineers, approvers, vendor contacts. People are contacts; they do not sign in (for sign-in access, see [4.14 Project roles and People roles](#414-project-roles-and-people-roles)). The integration manager's contact is linked to their login user (see [section 13](#13-the-integration-manager)).
+The **People** tab is the project's People list: the users involved in the project, such as sponsors, SMEs, engineers, approvers and vendor contacts. There is one table of people in IMP, the user table (**Admin › Users**, see [14.1](#141-users)). A user on this list may or may not be able to sign in; being on the list gives no access by itself. Access comes from client and project roles (see [4.14](#414-project-roles-and-people-roles)). The integration manager is always on the list (see [section 13](#13-the-integration-manager)).
 
-Columns: #, Name, Scope, Email, Org, Notes. Form fields: **Full name** (required), Email, Phone, Channel (slack/teams/…), Organisation, Department, Notes / area of ownership.
+Columns: #, Name, Email, Org, Channel (the primary one), Project access, Login, Created. Form fields: **Name** (required), **Email** (required), Phone, Organisation (empty means the platform's owner company), Department, **Channels** and Notes / area of ownership.
 
-**Project, client and global people.** The **Scope** pill shows where a person is kept:
+**Channels.** A person can have several channels. Each has a type, a handle (the address or username in that channel) and one can be marked primary. The types are a fixed list: Slack, Microsoft Teams, Google Chat, Mattermost, Discord, WhatsApp, Signal, Telegram, SMS and Other. The list is the hook for future channel integrations.
 
-- **Project**: belongs to this project only. **New** on the People tab always creates a project person.
-- **Client**: kept in the client's directory (the client page's **People** tab, see [section 12](#12-clients)) and usable on every project of that client.
-- **Global**: kept in the platform-wide directory (**Admin**, **People**, see [14.3](#143-people-directory)) and usable on every project.
+**Adding people.** You need editor access on an unlocked project.
 
-Client and global people are *central*: one record, added to as many projects as needed, so you do not re-type the same person on each project.
+- **Add user**: start typing a name, email or organisation and pick an existing user who is not on the project yet, then **Add to project**.
+- **New**: fill in the form. If the email already belongs to a user, that user is reused as is. Otherwise a new user is created with the application role "Project access only" and login off, so the new person cannot sign in and has no application access.
+- **Remove** takes a person off the list, and **Re-add** (tick **Show archived**) restores a former member. Their existing roles, RACI assignments and system and connection links stay as history, but no new link can point at someone who is not on the list.
 
-- **Add from directory**: start typing a name or email and pick a match. The list offers global contacts, the client's contacts and platform users who are not on the project yet. Picking a user adds that user's global contact, created from their name and email if they have none. Needs editor access on an unlocked project.
-- A central row is **read-only** on the project. It has a link to its directory record (edit it there; changes show on every project) and **Remove from project**. Removing takes the person off the project's list and pickers, but their existing roles, RACI assignments and system and connection links stay as history.
-- **Make central** on an own project person moves it into the client directory (needs client admin) or the global directory (needs platform admin) and keeps it on this project with all its links. It is refused when the linked user already has a global contact.
-- Redacting a central person's personal data affects every project it is on.
+**Who can edit a person's details.** A platform admin edits anyone. The project's integration manager edits the contact details of people who have "Project access only" and login off. Anyone who can sign in or has application access is edited by a platform admin only (**Admin › Users**); for them the record page shows the details read-only.
 
-Roles, RACI and system links can use any person on the list, own or central.
+Roles, RACI and system links can use any person on the list. Each row also shows what the person is linked to: project roles, systems, connections and RACI.
 
 In ACME Sync the seed creates Ada Sponsor, Bob Lead, Cara CRM SME, Dan Billing SME, Eve Net Eng and Frank Sec. Each person can have a **Phone** (contact number), which is shown next to them wherever they are linked to a system. To put a person on a system, use **Manage people** on the Systems tab (see [4.2 Systems](#42-systems)). To make a person responsible for a connection, use the connection's **People** panel (see [4.4 Connections](#44-connections)).
 
@@ -287,7 +283,7 @@ Form fields: **Name** (required), Role (source / target / both), Vendor, Product
 
 Under each active system row a line lists its people, for example "People (3): Bob Lead (Manager), Cara CRM SME (SME), Dan Billing SME (Backup SME)", with a **Manage people** button. Each name is a link that opens that person on the **People** tab. The button opens a dialog:
 
-- each linked person is shown with their contact number (or "no contact number"; set it on the People tab), email, a **role** dropdown and **Remove**;
+- each linked person is shown with their contact number (or "no contact number"; set it on the People tab, or by an admin in Admin › Users), email, a **role** dropdown and **Remove**;
 - roles are **Manager**, **SME** and **Backup SME**. A system can have any number of each, so you can add several backup SMEs. One person can also hold more than one role on the same system;
 - to add someone, pick a person and a role and press **Add**. The same person with the same role cannot be added twice ("Already has that role.");
 - changing the dropdown saves the new role straight away. **Remove** archives the link, and the person can be added again later.
@@ -336,7 +332,7 @@ Each active connection row has a "└─ RACI: …" line with a **Manage RACI** 
 
 **People.** Each active connection row also has a **People** panel: the people responsible for that network path.
 
-- **Add**: pick a project person, a **responsibility** (source SME, dest SME, firewall engineer, security approver, cert owner, proxy owner, VPN owner, DNS owner or on-call), a **side** (source, destination, network or both) and optional notes.
+- **Add**: pick a person from the project's People list, a **responsibility** (source SME, dest SME, firewall engineer, security approver, cert owner, proxy owner, VPN owner, DNS owner or on-call), a **side** (source, destination, network or both) and optional notes.
 - **Edit** changes the responsibility, side or notes of a link.
 - **Remove** archives the link; the person can be added again later.
 
@@ -450,7 +446,7 @@ Form fields: **Code** (required, for example `DEV` or `UAT`), **Name** (required
 
 ### 4.13 RACI assignments
 
-RACI (Responsible, Accountable, Consulted, Informed) ties a person to a work item, such as the project, a system, a connection or a flow, with one role. Add the people on the **People** tab first; a RACI assignment always points at an existing person.
+RACI (Responsible, Accountable, Consulted, Informed) ties a user to a work item, such as the project, a system, a connection or a flow, with one role. Add the people on the **People** tab first; a RACI assignment always points at someone on the project's People list.
 
 **The RACI panel.** The project **Overview** has a **RACI** tab for the project itself, and each flow's page has one for that flow. It lists the assignments grouped by role (R, A, C, I); each name is a link to that person on the **People** tab. A **No Accountable** warning pill is shown while the work item has no Accountable. Editors of an unlocked project also see:
 
@@ -471,7 +467,7 @@ Rules that affect you:
 
 ACME Sync has Ada Sponsor Accountable on the project, and on FLOW-01 Bob Lead (Accountable), Cara CRM SME (Responsible) and Frank Sec (Consulted).
 
-The same data is available through the API: `GET`/`POST /api/v1/projects/:projectId/raci` (with a work item type, work item ID, role `R`, `A`, `C` or `I`, and person) and `POST /api/v1/raci/:id/archive`. See [api-reference.md](./api-reference.md#people-and-raci).
+The same data is available through the API: `GET`/`POST /api/v1/projects/:projectId/raci` (with a work item type, work item ID, role `R`, `A`, `C` or `I`, and `userId`) and `POST /api/v1/raci/:id/archive`. See [api-reference.md](./api-reference.md#people-and-raci).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -633,7 +629,7 @@ ACME Sync has three flows: FLOW-01 Nightly Customer sync (schedule, `@daily`), F
 
 ### 7.1 Implementation: linked n8n workflows
 
-This tab exists only when a platform admin has switched on the optional execution adapter ([14.5](#145-settings-the-execution-adapter)); otherwise IMP looks exactly as described above. IMP still runs nothing: it records which n8n workflow implements the flow in each environment and shows the runs n8n reports, labelled **observed in n8n**.
+This tab exists only when a platform admin has switched on the optional execution adapter ([14.4](#144-settings-the-execution-adapter)); otherwise IMP looks exactly as described above. IMP still runs nothing: it records which n8n workflow implements the flow in each environment and shows the runs n8n reports, labelled **observed in n8n**.
 
 The **Implementation** tab on a flow's page shows one card per environment that has a linked workflow:
 
@@ -649,7 +645,7 @@ All times are your local time, `yyyy-MM-dd HH:mm:ss`. The buttons:
 - **Refresh** (editors and the integration manager) reads the workflow and its runs from n8n now. IMP also does this by itself every 15 minutes by default.
 - **Unlink** (integration manager) removes the link. Nothing changes in n8n.
 
-**Linking a workflow** (integration manager). Below the cards, **Link a workflow** offers every environment of the project that has no link yet. Pick the **Environment** and the **Execution target** (the n8n instances the admin made available to this project's client), type part of the workflow's name or its ID in **Find workflow (name or id)** and press **Search**, choose the **Workflow**, and press **Link workflow**. IMP checks the workflow in n8n, saves the link and reads its runs straight away. Each flow can have one linked workflow per environment; to switch to another, unlink first. If the project has no environments yet, add them on the **Environments** tab ([4.12](#412-environments)); if no target is listed, ask a platform admin ([14.6](#146-execution-targets)).
+**Linking a workflow** (integration manager). Below the cards, **Link a workflow** offers every environment of the project that has no link yet. Pick the **Environment** and the **Execution target** (the n8n instances the admin made available to this project's client), type part of the workflow's name or its ID in **Find workflow (name or id)** and press **Search**, choose the **Workflow**, and press **Link workflow**. IMP checks the workflow in n8n, saves the link and reads its runs straight away. Each flow can have one linked workflow per environment; to switch to another, unlink first. If the project has no environments yet, add them on the **Environments** tab ([4.12](#412-environments)); if no target is listed, ask a platform admin ([14.5](#145-execution-targets)).
 
 Linking and unlinking also work on a locked or approved project: a link is a fact about the implementation, not part of the design. Each link and unlink is recorded on the **Audit** tab.
 
@@ -671,7 +667,7 @@ While both optional adapters are on, a flow also has a **Deploy** tab. It is for
 
 1. **Generate skeleton.** The project must be approved or locked, and the flow must be complete (no error on the **Completeness** tab), or IMP refuses. IMP builds an inactive n8n workflow from the design: a trigger, an HTTP node per endpoint with the retry settings of the error-handling policy ([4.11](#411-error-handling)), a Code node that applies the field rules, and an error workflow. It uses the latest release ([3.2](#32-releases-design-versions-in-git)), and makes a new one first if the design changed. The files go to a new branch in the client's repository, and a pull request is opened on Forgejo, GitHub and GitLab (other hosts get the branch only). The table **Generated skeletons** shows the release, branch, status (**pending**, **pushed**, **pr_open** or **failed**), a link to the pull request and the number of items to finish. If a push fails, **Retry** sends the same files again.
 2. **Review and finish.** Developers finish the workflow in the pull request, for example credentials and anything the generator warned about (n8n retries stop at 5 tries and 5 seconds, so a longer policy shows a warning). Endpoint addresses in the skeleton are placeholders that IMP fills in per environment when it deploys. Then a reviewer merges.
-3. **Deploy.** Under **Deploy the merged workflow**, pick the **Environment**, optionally a **Commit** (the full 40-character ID, on the repository's branch; empty = the newest) and tick **Activate** to switch the workflow on in n8n, then press **Deploy**. IMP reads the merged files from Git, refuses values that look like secrets, creates or updates the error workflow and the workflow in the environment's n8n, links it to the flow (**Implementation**, [7.1](#71-implementation-linked-n8n-workflows)) and checks for drift ([7.2](#72-drift-on-a-flow)). Anything but DEV needs an approved or locked project. The first deploy to an environment needs an execution target with that **Deploy environment** ([14.6](#146-execution-targets)), unless the flow is already linked there.
+3. **Deploy.** Under **Deploy the merged workflow**, pick the **Environment**, optionally a **Commit** (the full 40-character ID, on the repository's branch; empty = the newest) and tick **Activate** to switch the workflow on in n8n, then press **Deploy**. IMP reads the merged files from Git, refuses values that look like secrets, creates or updates the error workflow and the workflow in the environment's n8n, links it to the flow (**Implementation**, [7.1](#71-implementation-linked-n8n-workflows)) and checks for drift ([7.2](#72-drift-on-a-flow)). Anything but DEV needs an approved or locked project. The first deploy to an environment needs an execution target with that **Deploy environment** ([14.5](#145-execution-targets)), unless the flow is already linked there.
 4. **Observe.** The **Implementation** tab shows the runs n8n reports; the **Deployments** list on this tab, and on the project's **Deployments** tab ([3.4](#34-deployments-what-reached-n8n)), keeps the history.
 
 A pipeline can do step 3 by itself when a pull request is merged; see [operations.md → Deploy from CI](./operations.md#deploy-from-ci). Generating and deploying are recorded on the **Audit** tab.
@@ -702,7 +698,7 @@ Before you set the project to **Approved**:
 - [ ] Overview: problem, desired outcome, scope and out of scope are filled in.
 - [ ] Overview: the right integration manager is appointed.
 - [ ] Project roles (on Overview): the right people and groups are editors and viewers.
-- [ ] People: everyone involved is listed, with contact details, and linked to their systems (Systems tab, **Manage people**).
+- [ ] People: everyone involved is on the list, with contact details, and linked to their systems (Systems tab, **Manage people**).
 - [ ] Systems: at least two, each with Base URL and Auth method, and each with at least one endpoint.
 - [ ] Connections: one per network path, with both endpoints active.
 - [ ] SoR: every mapped entity has exactly one system of record.
@@ -726,10 +722,11 @@ IMP has roles at three levels. Your **global role** is set by a platform admin. 
 
 | Level | Role | What it allows |
 |---|---|---|
-| Platform (global) | admin | Everything: users, groups, clients, the global people directory, all projects and all role grants |
+| Platform (global) | admin | Everything: users, groups, clients, all projects and all role grants |
 | | editor | May create projects (in clients where you are client admin or editor) and has no other extra platform rights |
 | | viewer | No extra platform rights |
-| Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it; manage the client's people directory. Acts as integration manager on every project in the client |
+| | none ("Project access only") | No application access: only what client and project roles give the user |
+| Client | client admin | Edit the client; give client and project roles inside it; appoint integration managers; create projects in it. Acts as integration manager on every project in the client |
 | | editor | Editor on every project in the client |
 | | viewer | Viewer on every project in the client |
 | Project | integration manager | Editor rights, plus managing the project's **Project roles** list (on Overview), locking or unlocking the project, linking or unlinking n8n workflows on flows when the execution adapter is on ([7.1](#71-implementation-linked-n8n-workflows)), and making design releases or retrying their push when the Git target is on ([3.2](#32-releases-design-versions-in-git)). Exactly one per project, always a user |
@@ -761,13 +758,12 @@ A **client** (shown as "Client / System") groups projects, for example all the i
 
 The **Clients** page (in the header) lists the clients you hold a role on; admins see all of them. Columns are Code, Name, Projects (the number of projects) and My role. Click a row to open the client. Admins also see **New client**, which opens the **New client** page (`/clients/new`: Code, Name and Description; the code is a short unique tag such as `ACME`) and **Archive** / **Restore**. A client with active projects cannot be archived (409); move or archive its projects first.
 
-The client page has five in-page tabs:
+The client page has four in-page tabs:
 
 - **Details**: the description and its created and updated times. Admins and client admins can **Edit** them (the **Edit** button opens the Details tab);
 - **Projects** (with the number of projects): the client's active projects with their integration manager and your role. **New project in this client** opens the new-project form with the client already set (you need the global role admin or editor, and client admin or editor on this client);
 - **Client roles** (they apply to every project in this client): the same grant list as the project's **Project roles** tab on Overview, with the roles client admin, editor and viewer. Admins and client admins can grant, change, remove and restore them;
 - **People roles**: extra roles for people on every project of this client, added on top of the built-in roles (see [4.1 People](#41-people)). Admins and client admins can add a role (a lowercase snake_case **Code** that cannot change later, a **Label** and an optional sort order), edit its label and order, and **Archive** or **Restore** it. A code that is already a built-in role is refused. Archiving a role removes it from the picker on every project of the client, but people who already have it keep it. Others see the tab read-only;
-- **People**: the client's people directory, contacts that can be added to any project of this client (see [4.1 People](#41-people)). Admins and client admins can add, edit, **Archive** and **Restore** them; anyone who can see the client can read the list. A person's record shows **Used on projects**. An archived client's directory cannot be changed.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -775,11 +771,11 @@ The client page has five in-page tabs:
 
 Every project has exactly one **integration manager** (IM): the login user responsible for the project. The IM has editor rights and also manages the project's **Project roles** list on Overview. Whoever creates a project becomes its IM.
 
-The **Integration manager** tab on the project Overview shows the IM's name and email, with a **Contact in People** link to their person record in this project. Platform admins and client admins of the project's client see **Appoint** (when there is none) or **Replace**: search for a user, pick one and press **Appoint**. IMP then, in one step:
+The **Integration manager** tab on the project Overview shows the IM's name and email, with an **In People** link to their record on this project's People tab. Platform admins and client admins of the project's client see **Appoint** (when there is none) or **Replace**: search for a user, pick one and press **Appoint**. IMP then, in one step:
 
 1. ends the previous IM's grant;
 2. makes the chosen user the IM;
-3. links the user to a person on the project's **People** tab: an own project person already linked to the user (or with the same email) if there is one; otherwise the user's **global** contact (created from the user's name and email if needed) is added to the project. The same IM on several projects therefore shares one contact instead of a copy per project.
+3. adds the user to the project's **People** list if they are not on it yet. A user with login off or "Project access only" can be appointed too; the appointment grants the IM role on this project only.
 
 A group cannot be the integration manager, and a project cannot have two.
 
@@ -822,18 +818,27 @@ stateDiagram-v2
 
 ## 14. Platform admin: users and groups
 
-Platform admins see **Admin** in the header. It has five tabs, **Users**, **Groups**, **People**, **Execution targets** and **Settings**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
+Platform admins see **Admin** in the header. It has six tabs, **Users**, **Groups**, **Execution targets**, **Git targets**, **API tokens** and **Settings**, and a link to **Clients**. Anyone else who opens `/admin` sees "This page is for platform admins only."
 
 [↑ Back to TOC](#table-of-contents)
 
 ### 14.1 Users
 
-The **Users** tab lists the login users: Email, Name, Global role, Password (a **temporary** tag while the user still has to change it), Last sign-in and Created. Type in the search box to filter by name or email; tick **Show deactivated** to include deactivated users.
+**Users** is the one table of people in IMP. Everybody who signs in, and everybody who is only named on a project (a vendor contact, an SME), is a user. They differ only in access: the **Application role**, the **Login** switch and the client and project roles they hold.
 
-- **New user**: enter Email, Display name and Global role, and optionally a temporary password (at least 12 characters). Leave it empty and IMP generates one. After **Create user**, the **Temporary password** dialog shows the password **once**; press **Copy** and pass it on safely. The user must change it at first sign-in.
-- **Global role**: change it with the select in the row; it saves straight away. You cannot remove your own admin role, and the last active admin cannot be demoted.
-- **Edit** changes the email and display name.
-- **Reset password** (after a confirmation) sets a new temporary password, shows it once in the same dialog, and makes the user change it at next sign-in.
+The list shows Name, Email, Org, Channel (the primary one), Application role, Login (on or off, with a **temporary password** tag while the user still has to change it), Projects (how many project People lists the user is on), Last sign-in and Created. Filter by text (name, email or organisation), by application role and by login (any, on, off); tick **Show deactivated** to include deactivated users.
+
+**Application role.** `admin`, `editor` or `viewer` give application access (see [section 11](#11-roles-and-permissions)). **Project access only** gives none: the user can only reach what client and project roles give them, and cannot create projects or use Admin.
+
+**Login.** A separate switch, off by default. With login off the user cannot sign in: the sign-in form answers the same generic "invalid credentials" (401) as for a wrong password, so nobody can probe which accounts exist. Turning login off ends the user's sessions at once. People added on a project's People tab start as "Project access only" with login off, and stay that way until an admin changes it here.
+
+**Passwords.** Every user has a password. When you create a user, either type one (12 to 256 characters) or leave the field empty and IMP generates a random 50-character one. A generated password is shown **once** in the **Generated password** dialog; press **Copy** and pass it on safely. The user must change it at first sign-in (this applies even when login is still off, once you switch it on).
+
+- **New user**: enter Email (required, unique among active users), Name (required), Organisation (empty means the platform's owner company), Department, Phone, Channels, Notes, the Application role, the Login switch and optionally a password. Channels are a list of type, handle and a primary flag; the types are Slack, Microsoft Teams, Google Chat, Mattermost, Discord, WhatsApp, Signal, Telegram, SMS and Other (a fixed list that future channel integrations will build on).
+- **Application role**: change it with the select in the row; it saves straight away. You cannot remove your own admin role, and the last active admin cannot be demoted.
+- **Allow login** / **Block login**: turn the Login switch on or off for the row. You cannot block your own login, nor the last admin who can sign in.
+- **Edit** changes the contact details, channels, role and Login switch.
+- **Reset password** (after a confirmation) generates a new 50-character password, shows it once in the same dialog, and makes the user change it at next sign-in.
 - **Deactivate** (after a confirmation) archives the user and ends their sessions at once. You cannot deactivate yourself. **Restore** brings a deactivated user back.
 - **Access** lists every client and project role the user holds, with where it comes from: **Direct** or **Group:** followed by the group name. Admins have full access everywhere regardless of this list.
 
@@ -853,43 +858,30 @@ To give a group a role, grant it on a client page or on the **Project roles** ta
 
 [↑ Back to TOC](#table-of-contents)
 
-### 14.3 People directory
-
-The **People** tab is the global people directory: contacts that can be added to any project (see [4.1 People](#41-people)). These are contacts, not login users. The fields are the same as on a project's People tab.
-
-- **New person** adds a global contact; clicking a row opens it to **Edit**. **Archive** / **Restore** (tick **Show archived** to see archived people).
-- A person's record shows **Used on projects**: every project it is on, with a link.
-- A change here shows on every project the person is on.
-- While an owning company is set ([14.4](#144-settings-the-owning-company)), **Organisation** is not editable here: every global person shows the owning company.
-
-Only platform admins can change the global directory. Every signed-in user can read it, and editors find its people through **Add from directory** on a project's People tab. Client contacts are kept on the client page instead ([section 12](#12-clients)).
-
-[↑ Back to TOC](#table-of-contents)
-
-### 14.4 Settings: the owning company
+### 14.3 Settings: the owning company
 
 The **Settings** tab holds platform-wide settings. **Owning company** is the company that owns this integration platform, with an optional short **Company code** (letters, digits, `-` and `_`). Press **Save changes** to apply it.
 
-- While an owning company is set, it is the **Organisation** of every global person: the platform's own users (the global person made for a user, for example when a user is added to a project's People or appointed integration manager) and the global contacts in **Admin > People**. Saving replaces the Organisation of all existing global people at once; new and promoted global people get it automatically, and the field is read-only for them.
-- Client and project people keep their own Organisation.
-- Clear **Owning company** and save to switch this off. Global people keep the value they had, and their Organisation can be edited again.
+- While an owning company is set, it is the default **Organisation** for new users: the **Organisation** field of a new user (in **Admin › Users** and the **New** form on a project's People tab) is pre-filled with it when you leave it empty. It does not rewrite existing users.
+- A user's own Organisation can still be set to anything else.
+- Clear **Owning company** and save to switch the default off.
 
 Every signed-in user can read the settings; only platform admins can change them. Changes are recorded in the audit log.
 
 [↑ Back to TOC](#table-of-contents)
 
-### 14.5 Settings: the execution adapter
+### 14.4 Settings: the execution adapter
 
 The **Execution adapter (n8n)** card on the **Settings** tab switches the optional link-and-observe features on or off for the whole installation. A pill shows **on** or **off**; it is **off** by default. Press **Switch on** or **Switch off**.
 
 - **On**: every flow page gets the **Implementation** tab ([7.1](#71-implementation-linked-n8n-workflows)), integration managers can link workflows, and IMP checks the linked workflows in n8n every 15 minutes by default.
 - **Off**: the **Implementation** tab disappears and the periodic check stops. Linked workflows and observed runs are kept, hidden, and come back when you switch it on again.
 
-The switch is recorded in the audit log. Set up at least one execution target ([14.6](#146-execution-targets)) before or after switching on.
+The switch is recorded in the audit log. Set up at least one execution target ([14.5](#145-execution-targets)) before or after switching on.
 
 [↑ Back to TOC](#table-of-contents)
 
-### 14.6 Execution targets
+### 14.5 Execution targets
 
 The **Execution targets** tab lists the n8n instances IMP may read from and deploy to, usually one per environment (for example `n8n DEV` and `n8n PROD`). You can prepare targets while the execution adapter is off; a notice says so, and nobody else sees them until it is on.
 
@@ -905,13 +897,13 @@ Creating, editing, archiving and restoring a target is recorded in the audit log
 
 [↑ Back to TOC](#table-of-contents)
 
-### 14.7 Settings: the Git target
+### 14.6 Settings: the Git target
 
 The **Git target (design releases)** card on the **Settings** tab switches design releases to Git on or off for the whole installation. It is **off** by default; press **Switch on** or **Switch off**. While it is on, projects get numbered, tagged releases in their client's repository ([3.2](#32-releases-design-versions-in-git)). Switching it off keeps every release already made; new ones are not made and pending pushes wait. The change is recorded in the audit log.
 
 [↑ Back to TOC](#table-of-contents)
 
-### 14.8 Git targets
+### 14.7 Git targets
 
 The **Git targets** tab lists the repositories releases go to: one per client, plus an optional **default** target for every client without its own (and for projects without a client). You can prepare targets while Git publishing is off; a notice says so.
 
@@ -926,7 +918,7 @@ Creating, editing, archiving and restoring a target is recorded in the audit log
 
 [↑ Back to TOC](#table-of-contents)
 
-### 14.9 API tokens for CI
+### 14.8 API tokens for CI
 
 The **API tokens** tab manages tokens that let a CI pipeline read a project's drift report, run a drift check or deploy a merged workflow, over `/api/v1/ci/…`. A token works only there, never for signing in or for other screens.
 

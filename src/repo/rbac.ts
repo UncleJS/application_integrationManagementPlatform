@@ -137,20 +137,17 @@ export async function userAccessSummary(userId: number): Promise<Row[]> {
   return rows;
 }
 
-// Design export (PDF/JSON/YAML, issue 9): true when user `?` is linked (person.user_id) to an
-// active, non-redacted person that holds one of EXPORT_ROLES on the
-// project in an active project_person row. The person is the project's own
-// row, or a central person with an active membership on the project.
+// Design export (PDF/JSON/YAML, issue 9): true when user `?` is an active
+// member of the project and holds one of EXPORT_ROLES there in an active
+// project_user_role row.
 // `projectCol` is the SQL expression for the project id (a column or `?`).
 export function canExportSql(userId: number, projectCol: string): { sql: string; params: unknown[] } {
   const roles = EXPORT_ROLES.map(() => "?").join(", ");
   return {
-    sql: `EXISTS (SELECT 1 FROM project_person pp JOIN person pe ON pe.id = pp.person_id
+    sql: `EXISTS (SELECT 1 FROM project_user_role pp
+                    JOIN project_member m ON m.project_id = pp.project_id AND m.user_id = pp.user_id AND m.archived_at_UTC IS NULL
                    WHERE pp.project_id = ${projectCol} AND pp.archived_at_UTC IS NULL AND pp.role IN (${roles})
-                     AND pe.user_id = ? AND pe.archived_at_UTC IS NULL AND pe.redacted_at_UTC IS NULL
-                     AND ((pe.scope_type = 'project' AND pe.project_id = pp.project_id)
-                       OR (pe.scope_type <> 'project' AND EXISTS (SELECT 1 FROM project_person_member m
-                             WHERE m.project_id = pp.project_id AND m.person_id = pe.id AND m.archived_at_UTC IS NULL))))`,
+                     AND pp.user_id = ?)`,
     params: [...EXPORT_ROLES, userId],
   };
 }

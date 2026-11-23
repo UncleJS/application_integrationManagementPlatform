@@ -20,14 +20,14 @@ describe("end-to-end through public REST", () => {
 
   test("RACI: second Accountable on the same (real) flow is rejected; nonexistent work item is 422", async () => {
     const { projId, flow } = await buildProject(c, "RACI");
-    const p1 = await c.post(`/api/v1/projects/${projId}/people`, { fullName: "P1" });
-    const p2 = await c.post(`/api/v1/projects/${projId}/people`, { fullName: "P2" });
-    await c.post(`/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: flow.id, role: "A", personId: p1.id });
-    const dup = await c.call("POST", `/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: flow.id, role: "A", personId: p2.id });
+    const p1 = await c.post(`/api/v1/projects/${projId}/people`, { displayName: "P1", email: "p1@x.test" });
+    const p2 = await c.post(`/api/v1/projects/${projId}/people`, { displayName: "P2", email: "p2@x.test" });
+    await c.post(`/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: flow.id, role: "A", userId: p1.id });
+    const dup = await c.call("POST", `/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: flow.id, role: "A", userId: p2.id });
     expect(dup.status).toBe(409);
     // A Responsible alongside the Accountable is fine.
-    await c.post(`/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: flow.id, role: "R", personId: p2.id });
-    const ghost = await c.call("POST", `/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: 999999, role: "A", personId: p1.id });
+    await c.post(`/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: flow.id, role: "R", userId: p2.id });
+    const ghost = await c.call("POST", `/api/v1/projects/${projId}/raci`, { workItemType: "flow", workItemId: 999999, role: "A", userId: p1.id });
     expect(ghost.status).toBe(422);
   });
 
@@ -41,12 +41,12 @@ describe("end-to-end through public REST", () => {
 
   test("audit_entry rows are written with the mutation and scoped to the project", async () => {
     const proj = await c.post("/api/v1/projects", { name: "Audit" });
-    const person = await c.post(`/api/v1/projects/${proj.id}/people`, { fullName: "Witness" });
+    await c.post(`/api/v1/projects/${proj.id}/people`, { displayName: "Witness", email: "witness@x.test" });
     const rows = await q(
       "SELECT entity_type, entity_id, action, project_id FROM audit_entry WHERE project_id = ? ORDER BY id",
       [proj.id],
     );
     expect(rows.some((r) => r.entity_type === "project" && Number(r.entity_id) === proj.id && r.action === "create")).toBe(true);
-    expect(rows.some((r) => r.entity_type === "person" && Number(r.entity_id) === person.id && r.action === "create")).toBe(true);
+    expect(rows.some((r) => r.entity_type === "project_member" && r.action === "create")).toBe(true);
   });
 });

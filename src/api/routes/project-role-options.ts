@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Person role options: extra allowed values for project_person.role, defined
+// Project role options: extra allowed values for project_user_role.role, defined
 // on a client (inherited by its projects) or on a single project. Built-in
 // roles live in code and can't be hidden; options can only be added,
 // relabelled, reordered, archived and restored (the code is immutable).
@@ -13,8 +13,8 @@ import type { Actor } from "../../repo/context.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { assertProjectWritable } from "../../repo/scope.ts";
 import {
-  PERSON_ROLE_CODE_RE, activeClientOptions, effectivePersonRoles, isBuiltinPersonRole,
-} from "../../repo/personRoles.ts";
+  USER_ROLE_CODE_RE, activeClientOptions, effectiveUserRoles, isBuiltinUserRole,
+} from "../../repo/projectRoles.ts";
 import { ConflictError, NotFoundError, ValidationError } from "../../shared/errors.ts";
 import { authPlugin, requireClientAdmin, requireClientRead, requireProjectManage, requireProjectRead } from "../auth.ts";
 import { numericParams, pageClause, paginationQuery, parsePagination } from "../pagination.ts";
@@ -22,7 +22,7 @@ import { numericParams, pageClause, paginationQuery, parsePagination } from "../
 type Q = Queryable;
 type ScopeType = "client" | "project";
 
-const ENTITY = "person_role_option";
+const ENTITY = "project_role_option";
 const COLS = `id, scope_type, client_id, project_id, code, label, sort_order,
               created_at_UTC, updated_at_UTC, archived_at_UTC`;
 
@@ -61,7 +61,7 @@ const PROJECT: ScopeDef = {
 
 async function loadOption(conn: Q, s: ScopeDef, parentId: number, id: number): Promise<Row | undefined> {
   const rows = await conn.query(
-    `SELECT ${COLS} FROM person_role_option WHERE id = ? AND scope_type = ? AND ${s.col} = ?`,
+    `SELECT ${COLS} FROM project_role_option WHERE id = ? AND scope_type = ? AND ${s.col} = ?`,
     [id, s.type, parentId],
   );
   return rows[0];
@@ -77,7 +77,7 @@ const projectOf = (s: ScopeDef, parentId: number) => (s.type === "project" ? par
 
 function scopeRoutes(s: ScopeDef) {
   const parent = s.type === "client" ? "clientId" : "projectId";
-  const base = `/${s.type === "client" ? "clients" : "projects"}/:${parent}/person-role-options`;
+  const base = `/${s.type === "client" ? "clients" : "projects"}/:${parent}/project-role-options`;
   const listParams = numericParams(parent);
   const itemParams = numericParams(parent, "optionId");
   const tags = ["people"];
@@ -89,7 +89,7 @@ function scopeRoutes(s: ScopeDef) {
     const id = params.optionId!;
     await s.write(actor, parentId);
     return withAudit({
-      actor, entityType: ENTITY, entityId: id, action: archive ? "archive" : "restore", table: "person_role_option",
+      actor, entityType: ENTITY, entityId: id, action: archive ? "archive" : "restore", table: "project_role_option",
       projectId: projectOf(s, parentId), requestId,
       run: async (conn) => {
         const cur = await loadOption(conn, s, parentId, id);
@@ -102,12 +102,12 @@ function scopeRoutes(s: ScopeDef) {
           // Restoring next to an active option with the same code in this
           // scope trips the active-unique key (-> 409); an inherited layer
           // that gained the code meanwhile is checked here.
-          if (isBuiltinPersonRole(code) || (await s.inheritedCode(conn, parentId, code))) {
+          if (isBuiltinUserRole(code) || (await s.inheritedCode(conn, parentId, code))) {
             throw new ConflictError("role_code_inherited", { field: "code", code });
           }
         }
         await conn.exec(
-          `UPDATE person_role_option SET archived_at_UTC = ${archive ? "now()" : "NULL"},
+          `UPDATE project_role_option SET archived_at_UTC = ${archive ? "now()" : "NULL"},
                   updated_at_UTC = now() WHERE id = ?`,
           [id],
         );
@@ -116,7 +116,7 @@ function scopeRoutes(s: ScopeDef) {
     });
   };
 
-  return new Elysia({ name: `person-role-options:${s.type}` })
+  return new Elysia({ name: `project-role-options:${s.type}` })
     .use(authPlugin())
     .get(base, async (ctx) => {
       const { params, query, actor } = ctx as unknown as {
@@ -125,14 +125,14 @@ function scopeRoutes(s: ScopeDef) {
       const parentId = params[parent]!;
       await s.read(actor, parentId);
       const rows = await db.query(
-        `SELECT ${COLS} FROM person_role_option WHERE scope_type = ? AND ${s.col} = ?
+        `SELECT ${COLS} FROM project_role_option WHERE scope_type = ? AND ${s.col} = ?
           ORDER BY archived_at_UTC IS NOT NULL, sort_order, label, id${pageClause(parsePagination(query))}`,
         [s.type, parentId],
       );
       return rows;
     }, {
       params: listParams, query: paginationQuery,
-      detail: { tags, summary: `List person role options of a ${s.type} (archived included)` },
+      detail: { tags, summary: `List project role options of a ${s.type} (archived included)` },
     })
     .post(base, async (ctx) => {
       const { params, body, actor, requestId } = ctx as unknown as {
@@ -142,22 +142,22 @@ function scopeRoutes(s: ScopeDef) {
       const parentId = params[parent]!;
       await s.write(actor, parentId);
       const code = body.code;
-      if (!PERSON_ROLE_CODE_RE.test(code)) {
-        throw new ValidationError("invalid_role_code", { field: "code", pattern: PERSON_ROLE_CODE_RE.source });
+      if (!USER_ROLE_CODE_RE.test(code)) {
+        throw new ValidationError("invalid_role_code", { field: "code", pattern: USER_ROLE_CODE_RE.source });
       }
       const label = cleanLabel(body.label);
       return withAudit({
-        actor, entityType: ENTITY, action: "create", table: "person_role_option", projectId: projectOf(s, parentId), requestId,
+        actor, entityType: ENTITY, action: "create", table: "project_role_option", projectId: projectOf(s, parentId), requestId,
         run: async (conn) => {
           await s.assertWritable(conn, parentId);
-          if (isBuiltinPersonRole(code)) {
+          if (isBuiltinUserRole(code)) {
             throw new ValidationError("role_code_inherited", { field: "code", code, source: "builtin" });
           }
           if (await s.inheritedCode(conn, parentId, code)) {
             throw new ValidationError("role_code_inherited", { field: "code", code, source: "client" });
           }
           const newId = await conn.insertReturningId(
-            `INSERT INTO person_role_option (scope_type, ${s.col}, code, label, sort_order, created_at_UTC, updated_at_UTC)
+            `INSERT INTO project_role_option (scope_type, ${s.col}, code, label, sort_order, created_at_UTC, updated_at_UTC)
              VALUES (?, ?, ?, ?, ?, now(), now())`,
             [s.type, parentId, code, label, body.sortOrder ?? 0],
           );
@@ -171,7 +171,7 @@ function scopeRoutes(s: ScopeDef) {
         label: t.String({ minLength: 1, maxLength: 128 }),
         sortOrder: t.Optional(t.Integer()),
       }),
-      detail: { tags, summary: `Add a person role option to a ${s.type} (${who})` },
+      detail: { tags, summary: `Add a project role option to a ${s.type} (${who})` },
     })
     .patch(`${base}/:optionId`, async (ctx) => {
       const { params, body, actor, requestId } = ctx as unknown as {
@@ -186,14 +186,14 @@ function scopeRoutes(s: ScopeDef) {
       if (body.label !== undefined) { set.push("label = ?"); args.push(cleanLabel(body.label)); }
       if (body.sortOrder !== undefined) { set.push("sort_order = ?"); args.push(body.sortOrder); }
       return withAudit({
-        actor, entityType: ENTITY, entityId: id, action: "update", table: "person_role_option",
+        actor, entityType: ENTITY, entityId: id, action: "update", table: "project_role_option",
         projectId: projectOf(s, parentId), requestId,
         run: async (conn) => {
           if (!(await loadOption(conn, s, parentId, id))) throw new NotFoundError(`${ENTITY} #${id} not found`);
           await s.assertWritable(conn, parentId);
           if (set.length > 0) {
             await conn.exec(
-              `UPDATE person_role_option SET ${set.join(", ")}, updated_at_UTC = now() WHERE id = ?`,
+              `UPDATE project_role_option SET ${set.join(", ")}, updated_at_UTC = now() WHERE id = ?`,
               [...args, id],
             );
           }
@@ -206,26 +206,26 @@ function scopeRoutes(s: ScopeDef) {
         label: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
         sortOrder: t.Optional(t.Integer()),
       }),
-      detail: { tags, summary: `Relabel / reorder a ${s.type} person role option (code is immutable)` },
+      detail: { tags, summary: `Relabel / reorder a ${s.type} project role option (code is immutable)` },
     })
     .post(`${base}/:optionId/archive`, setArchived(true), {
-      params: itemParams, detail: { tags, summary: `Archive a ${s.type} person role option` },
+      params: itemParams, detail: { tags, summary: `Archive a ${s.type} project role option` },
     })
     .post(`${base}/:optionId/restore`, setArchived(false), {
-      params: itemParams, detail: { tags, summary: `Restore a ${s.type} person role option` },
+      params: itemParams, detail: { tags, summary: `Restore a ${s.type} project role option` },
     });
 }
 
-export const personRoleOptionRoutes = new Elysia({ name: "person-role-options" })
+export const projectRoleOptionRoutes = new Elysia({ name: "project-role-options" })
   .use(authPlugin())
   // Registered before the project-scope :optionId routes; GET has no
   // /:optionId route, so "effective" never collides with an id.
-  .get("/projects/:projectId/person-role-options/effective", async ({ params, actor }) => {
+  .get("/projects/:projectId/project-role-options/effective", async ({ params, actor }) => {
     await requireProjectRead(actor, params.projectId);
-    return effectivePersonRoles(db, params.projectId);
+    return effectiveUserRoles(db, params.projectId);
   }, {
     params: numericParams("projectId"),
-    detail: { tags: ["people"], summary: "Allowed project_person roles: built-ins, then client options, then project options" },
+    detail: { tags: ["people"], summary: "Allowed project_user_role roles: built-ins, then client options, then project options" },
   })
   .use(scopeRoutes(CLIENT))
   .use(scopeRoutes(PROJECT));

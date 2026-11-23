@@ -72,7 +72,7 @@ After seeding, open the ACME Sync project, browse its tabs (**Systems**, **Mappi
 
 ## Conventions used throughout the docs
 
-- **Archive-only**: configuration is never hard-deleted. "Archive" sets `archived_at_UTC`; "restore" sets it back to `NULL`. PII on person rows is redacted in place via `redacted_at_UTC`.
+- **Archive-only**: configuration is never hard-deleted. "Archive" sets `archived_at_UTC`; "restore" sets it back to `NULL`. PII on user rows is redacted in place via `redacted_at_UTC`.
 - **UTC**: every datetime column ends in `_UTC`, and the database session runs at UTC. The API sends and receives ISO 8601 with a trailing `Z`. The UI shows the viewer's local time as `yyyy-MM-dd HH:mm:ss`.
 - **Stable IDs**: human-friendly identifiers (`PROJ-01`, `SYS-A`, `CONN-01`, `MAP-01`, `FLOW-01`, `FW-01`, `FR-01`, `NFR-01`, `BR-01`) are issued by the server (`src/repo/ids.ts`) and used throughout the UI, API, audit log, and seeded fixtures.
 - **Secrets-by-name**: the database stores only the *name* of the env var that holds a secret (e.g. `env:IMP_SYS_A_API_KEY`; names must match `^IMP_SYS_[A-Z0-9_]+$`). The value lives in the repo-local `.env`. The API never returns a value, and IMP never reads the value. The one exception is the optional execution adapter's n8n API key (`IMP_SECRET_…`), which IMP reads from `.env` to call n8n but still never stores or returns.

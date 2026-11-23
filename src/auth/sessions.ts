@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db, type Queryable } from "../db/client.ts";
 import type { Actor } from "../repo/context.ts";
+import type { GlobalRoleName } from "../shared/enums.ts";
 
 const SESSION_TTL_HOURS = 12;
 // Expired / revoked sessions are kept this long (for forensics), then deleted.
@@ -68,7 +69,7 @@ export async function deleteStaleSessions(): Promise<number> {
 interface SessionRow {
   user_id: number;
   email: string;
-  role: "admin" | "editor" | "viewer";
+  role: GlobalRoleName;
   must_change_password: boolean;
   expires_at_UTC: Date;
 }
@@ -80,7 +81,7 @@ export async function loadActor(token: string | undefined): Promise<Actor | null
        FROM app_session s
        JOIN app_user u ON u.id = s.user_id
       WHERE s.id = ? AND s.revoked_at_UTC IS NULL AND s.expires_at_UTC > now()
-        AND u.archived_at_UTC IS NULL`,
+        AND u.archived_at_UTC IS NULL AND u.login_enabled`,
     [sessionKey(token)],
   );
   const r = rows[0];

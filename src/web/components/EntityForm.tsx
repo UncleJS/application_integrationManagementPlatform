@@ -4,11 +4,14 @@ import React, { useId, useState } from "react";
 import { Button, Input, Select, Textarea } from "./ui.tsx";
 import { DateTimeInput, localToUTCISO, type DateTimeValue } from "./DateTimeInput.tsx";
 import { useFkOptions, type FkKind } from "../fk.ts";
+import { ChannelsEditor, cleanChannels, type ChannelValue } from "./ChannelsEditor.tsx";
 import { errorMessage } from "../api.ts";
 
 // "datetime" fields hold {date,time} in the viewer's local zone while
 // editing and are submitted as UTC ISO strings (see localToUTCISO).
-export type FieldKind = "text" | "textarea" | "number" | "boolean" | "select" | "json" | "fk" | "datetime" | "custom";
+// "channels" holds a list of {type, handle, primary} (ChannelsEditor) and is
+// always submitted as the full list.
+export type FieldKind = "text" | "textarea" | "number" | "boolean" | "select" | "json" | "fk" | "datetime" | "channels" | "custom";
 
 export interface FieldDef {
   key: string;
@@ -44,6 +47,7 @@ function normalize(f: FieldDef, raw: unknown): unknown {
   let v = raw;
   if ((f.kind === "number" || f.kind === "fk") && v !== "" && v != null) v = Number(v);
   if (f.kind === "boolean") return !!v;
+  if (f.kind === "channels") return cleanChannels(v);
   if (f.kind === "json" && typeof v === "string") {
     try { v = v.trim() ? JSON.parse(v) : undefined; } catch { throw new Error(`${f.label} is not valid JSON`); }
   }
@@ -135,8 +139,8 @@ export function EntityForm({
         const helpId = f.help ? `${id}-help` : undefined;
         const common = { id, "aria-describedby": helpId, required: f.required };
         return (
-          <div key={f.key} className="flex flex-col gap-1">
-            {f.kind === "boolean" || f.kind === "custom" || f.kind === "datetime" ? (
+          <div key={f.key} className={`flex flex-col gap-1${f.kind === "channels" ? " md:col-span-2" : ""}`}>
+            {f.kind === "boolean" || f.kind === "custom" || f.kind === "datetime" || f.kind === "channels" ? (
               <span className="text-xs text-foreground" id={`${id}-label`}>{f.label}{f.required && <span aria-hidden="true" className="ml-1 text-danger">*</span>}</span>
             ) : (
               <label htmlFor={id} className="text-xs text-foreground">{f.label}{f.required && <span aria-hidden="true" className="ml-1 text-danger">*</span>}</label>
@@ -185,6 +189,11 @@ export function EntityForm({
                   onChange={(v) => set(f.key, v)}
                 />
               </div>
+            )}
+            {f.kind === "channels" && (
+              <ChannelsEditor labelledBy={`${id}-label`}
+                value={Array.isArray(values[f.key]) ? (values[f.key] as ChannelValue[]) : []}
+                onChange={(v) => set(f.key, v)} />
             )}
             {f.kind === "custom" && (f.render?.(context ?? {}) ?? null)}
             {f.help && <span id={helpId} className="text-[11px] text-secondary">{f.help}</span>}

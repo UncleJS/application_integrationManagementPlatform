@@ -5,7 +5,7 @@
 // Removing a person archives the link; adding them again creates a new link.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
-import { SYSTEM_PERSON_ROLE, type SystemPersonRole } from "../../shared/enums.ts";
+import { SYSTEM_USER_ROLE, type SystemUserRole } from "../../shared/enums.ts";
 import { Button, Empty, ErrorBox, Loading, Pill, Select } from "./ui.tsx";
 import { Modal } from "./Modal.tsx";
 import { useCanWriteProject } from "../access.ts";
@@ -13,11 +13,11 @@ import { Link } from "react-router-dom";
 import { SummaryLinks } from "./SummaryLinks.tsx";
 
 // Opens the person's record on the People tab.
-const personUrl = (projectId: string, personId: number) => `/projects/${projectId}/people/${personId}`;
+const personUrl = (projectId: string, userId: number) => `/projects/${projectId}/people/${userId}`;
 
 const ALL = 1000; // API max page size.
 
-export const ROLE_LABEL: Record<SystemPersonRole, string> = {
+export const ROLE_LABEL: Record<SystemUserRole, string> = {
   manager: "Manager",
   sme: "SME",
   backup_sme: "Backup SME",
@@ -28,23 +28,23 @@ function roleLabel(r: string): string {
 }
 
 function roleRank(r: string): number {
-  const i = (SYSTEM_PERSON_ROLE as readonly string[]).indexOf(r);
-  return i < 0 ? SYSTEM_PERSON_ROLE.length : i;
+  const i = (SYSTEM_USER_ROLE as readonly string[]).indexOf(r);
+  return i < 0 ? SYSTEM_USER_ROLE.length : i;
 }
 
 interface SystemRow { id: number; stable_id?: string; name?: string }
 
 interface LinkRow {
   id: number;
-  person_id: number;
+  user_id: number;
   responsibility: string;
-  full_name: string;
+  display_name: string;
   email?: string | null;
   phone?: string | null;
   notes?: string | null;
 }
 
-interface PersonRow { id: number; full_name: string; archived_at_UTC?: string | null }
+interface PersonRow { id: number; display_name: string; archived_at_UTC?: string | null }
 
 export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; projectId: string }): JSX.Element {
   const [links, setLinks] = useState<LinkRow[] | null>(null);
@@ -74,14 +74,14 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
   }, [load]);
 
   const sorted = useMemo(() => (links ?? []).slice().sort((a, b) =>
-    roleRank(a.responsibility) - roleRank(b.responsibility) || a.full_name.localeCompare(b.full_name)), [links]);
+    roleRank(a.responsibility) - roleRank(b.responsibility) || a.display_name.localeCompare(b.display_name)), [links]);
 
   const summary = (
     <SummaryLinks title="People" emptyText="none yet"
       items={links == null ? null : sorted.map((l) => ({
         key: l.id,
-        label: `${l.full_name} (${roleLabel(l.responsibility)})`,
-        to: personUrl(projectId, l.person_id),
+        label: `${l.display_name} (${roleLabel(l.responsibility)})`,
+        to: personUrl(projectId, l.user_id),
       }))} />
   );
 
@@ -121,7 +121,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
   const roleSelectId = useId();
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [pickPerson, setPickPerson] = useState("");
-  const [pickRole, setPickRole] = useState<SystemPersonRole>("sme");
+  const [pickRole, setPickRole] = useState<SystemUserRole>("sme");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -131,7 +131,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
     api.get<PersonRow[]>(withPage(`/api/v1/projects/${projectId}/people`, ALL, 0), { signal: ac.signal })
       .then((r) => {
         if (ac.signal.aborted) return;
-        setPeople(r.filter((p) => p.archived_at_UTC == null).sort((a, b) => a.full_name.localeCompare(b.full_name)));
+        setPeople(r.filter((p) => p.archived_at_UTC == null).sort((a, b) => a.display_name.localeCompare(b.display_name)));
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();
@@ -144,14 +144,14 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
     finally { setBusy(false); await onReload(); }
   }
 
-  const taken = new Set(links.map((l) => `${l.person_id}:${l.responsibility}`));
+  const taken = new Set(links.map((l) => `${l.user_id}:${l.responsibility}`));
   const duplicate = pickPerson !== "" && taken.has(`${pickPerson}:${pickRole}`);
 
   function add() {
-    const personId = Number(pickPerson);
-    if (!personId || duplicate) return;
+    const userId = Number(pickPerson);
+    if (!userId || duplicate) return;
     void act(async () => {
-      await api.post(`/api/v1/systems/${systemId}/people`, { personId, responsibility: pickRole });
+      await api.post(`/api/v1/systems/${systemId}/people`, { userId, responsibility: pickRole });
       setPickPerson("");
     });
   }
@@ -165,7 +165,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
     void act(() => api.post(`/api/v1/systems/${systemId}/people/${l.id}/archive`));
   }
 
-  const roleOptions = SYSTEM_PERSON_ROLE.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>);
+  const roleOptions = SYSTEM_USER_ROLE.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>);
 
   return (
     <div className="space-y-3 text-sm text-foreground">
@@ -178,7 +178,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
             <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border px-2 py-1">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-foreground">
-                  <Link className="underline" to={personUrl(projectId, l.person_id)}>{l.full_name}</Link>
+                  <Link className="underline" to={personUrl(projectId, l.user_id)}>{l.display_name}</Link>
                 </div>
                 <div className="text-xs text-foreground/70">
                   {l.phone
@@ -189,15 +189,15 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
               </div>
               {canWrite ? (
                 <>
-                  <label className="sr-only" htmlFor={`role-${l.id}`}>Role of {l.full_name}</label>
+                  <label className="sr-only" htmlFor={`role-${l.id}`}>Role of {l.display_name}</label>
                   <Select id={`role-${l.id}`} value={l.responsibility} disabled={busy}
                     onChange={(e) => changeRole(l, e.target.value)}>
-                    {!(SYSTEM_PERSON_ROLE as readonly string[]).includes(l.responsibility) &&
+                    {!(SYSTEM_USER_ROLE as readonly string[]).includes(l.responsibility) &&
                       <option value={l.responsibility}>{l.responsibility}</option>}
                     {roleOptions}
                   </Select>
                   <Button variant="secondary" onClick={() => remove(l)} disabled={busy}
-                    aria-label={`Remove ${l.full_name} (${roleLabel(l.responsibility)})`}>Remove</Button>
+                    aria-label={`Remove ${l.display_name} (${roleLabel(l.responsibility)})`}>Remove</Button>
                 </>
               ) : (
                 <Pill>{roleLabel(l.responsibility)}</Pill>
@@ -212,10 +212,10 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
         <Select id={personSelectId} value={pickPerson} onChange={(e) => setPickPerson(e.target.value)}
           disabled={busy || people.length === 0}>
           <option value="">{people.length === 0 ? "No people in this project — add them on the People tab" : "Select a person…"}</option>
-          {people.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+          {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
         </Select>
         <label htmlFor={roleSelectId} className="sr-only">Role</label>
-        <Select id={roleSelectId} value={pickRole} onChange={(e) => setPickRole(e.target.value as SystemPersonRole)} disabled={busy}>
+        <Select id={roleSelectId} value={pickRole} onChange={(e) => setPickRole(e.target.value as SystemUserRole)} disabled={busy}>
           {roleOptions}
         </Select>
         <Button onClick={add} disabled={busy || !pickPerson || duplicate}>Add</Button>

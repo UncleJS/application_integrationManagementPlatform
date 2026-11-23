@@ -42,7 +42,7 @@ export interface CrudOptions {
   bodySchema: TObject;
   cols: ColumnMap;                     // body keys → DB columns (client-settable)
   // body key → table it must reference inside the same project
-  fkChecks?: Record<string, ScopedTable>;
+  fkChecks?: Record<string, ScopedTable | "member">;
   // Extra semantic validation (throw ValidationError → 422). `partial` on PATCH.
   // Runs before the write transaction; `ctx` gives read access to the DB and
   // the parent id for checks against other rows. May be async.

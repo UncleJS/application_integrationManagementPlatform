@@ -6,12 +6,11 @@
 // executionAdapterEnabled switches the optional execution adapter (n8n) on or
 // off for the whole installation (off by default); gitTargetEnabled does the
 // same for the optional Git target (design releases).
-// Setting the owning company's name also makes it the organisation of every
-// global person (person.org); clearing it leaves their org as it is.
+// The owning company's name is the default organisation of new users.
 import { Elysia, t } from "elysia";
 import { db } from "../../db/client.ts";
 import { withAudit } from "../../repo/withAudit.ts";
-import { loadPlatformSettings, syncGlobalPeopleOrg } from "../../repo/platformSettings.ts";
+import { loadPlatformSettings } from "../../repo/platformSettings.ts";
 import { ValidationError } from "../../shared/errors.ts";
 import { authPlugin, requireAdmin } from "../auth.ts";
 
@@ -59,7 +58,6 @@ export const settingsRoutes = new Elysia({ name: "settings" })
           );
         }
         const s = await loadPlatformSettings(conn);
-        if (s.ownerCompanyName) await syncGlobalPeopleOrg(conn, s.ownerCompanyName);
         return s;
       },
     });
@@ -70,5 +68,5 @@ export const settingsRoutes = new Elysia({ name: "settings" })
       executionAdapterEnabled: t.Optional(t.Boolean()),
       gitTargetEnabled: t.Optional(t.Boolean()),
     }),
-    detail: { tags, summary: "Update platform settings (platform admin); the owner becomes every global person's organisation" },
+    detail: { tags, summary: "Update platform settings (platform admin); the owner is the default organisation of new users" },
   });

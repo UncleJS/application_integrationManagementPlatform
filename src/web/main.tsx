@@ -19,6 +19,7 @@ import { ProjectCreate } from "./screens/ProjectCreate.tsx";
 import { ClientCreate } from "./screens/ClientCreate.tsx";
 import { Audit } from "./screens/Audit.tsx";
 import { Releases } from "./screens/Releases.tsx";
+import { Deployments } from "./screens/Deployments.tsx";
 import { Drift } from "./screens/Drift.tsx";
 import { Completeness } from "./screens/Completeness.tsx";
 import { AccessRedirect } from "./screens/ProjectAccess.tsx";
@@ -85,6 +86,7 @@ createRoot(root).render(
             <Route path="flows/:flowId" element={<FlowDetail />} />
             <Route path="releases" element={<Releases />} />
             <Route path="drift" element={<Drift />} />
+            <Route path="deployments" element={<Deployments />} />
             <Route path="audit" element={<Audit />} />
             <Route path="access" element={<AccessRedirect />} />
             <Route path="members" element={<AccessRedirect />} />

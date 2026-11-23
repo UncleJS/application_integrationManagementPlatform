@@ -52,6 +52,9 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
 - [Drift check in CI](#drift-check-in-ci)
   - [API token](#api-token)
   - [Forgejo Actions example](#forgejo-actions-example)
+- [Generate and deploy](#generate-and-deploy)
+  - [Switching it on and the n8n key](#switching-it-on-and-the-n8n-key)
+  - [Deploy from CI](#deploy-from-ci)
 - [Backups](#backups)
   - [Logical backup (preferred)](#logical-backup-preferred)
   - [Volume snapshot (fast, version-locked)](#volume-snapshot-fast-version-locked)
@@ -236,13 +239,13 @@ Runs `scripts/seed-acme.ts` inside `imp-dev`. It logs in as the bootstrap admin 
 `./scripts/n8n-admin.sh [--rotate-key] [--no-enable]` wires the optional bundled n8n into IMP automatically. It needs the pod running with n8n (`./scripts/install.sh --with-n8n`, then `./scripts/restart.sh`) and `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD` in `.env`. Steps:
 
 1. Owner credentials: `IMP_N8N_OWNER_EMAIL`, `IMP_N8N_OWNER_PASSWORD`, `IMP_N8N_OWNER_FIRST_NAME` and `IMP_N8N_OWNER_LAST_NAME` come from `.env.n8n`. Any that are missing are generated and appended there (`owner@imp.local`, a random password, `IMP` / `Owner`).
-2. It sets up the n8n owner on the first run and signs in on later runs, then creates a read-only n8n API key labelled `IMP` (scopes `workflow:read`, `workflow:list`, `execution:read`, `execution:list`) and saves it in `.env` as `IMP_SECRET_N8N_DEV`. A working existing key is kept.
+2. It sets up the n8n owner on the first run and signs in on later runs, then creates an n8n API key labelled `IMP` (scopes `workflow:read`, `workflow:list`, `execution:read`, `execution:list` for observing, plus `workflow:create`, `workflow:update`, `workflow:activate` and `workflow:deactivate` for Phase 4 deploys; the deploy scopes are left out with a note when the n8n version does not offer them) and saves it in `.env` as `IMP_SECRET_N8N_DEV`. A working existing key is kept.
 3. It restarts `imp-dev` only when the key the app has loaded differs from `.env`.
 4. Through IMP's API, signed in as the bootstrap admin (so the change is validated and audited), it creates, restores or updates the execution target **Bundled n8n** (`http://127.0.0.1:28604`, variable `IMP_SECRET_N8N_DEV`), runs the connection test, and switches the execution adapter on.
 
 Flags:
 
-- `--rotate-key` deletes the old `IMP` key in n8n, creates a new one and restarts `imp-dev`.
+- `--rotate-key` deletes the old `IMP` key in n8n, creates a new one and restarts `imp-dev`. Run it on an existing install after updating to Phase 4: an older, read-only key cannot deploy.
 - `--no-enable` sets everything up but leaves the execution adapter switch (Admin › Settings) as it is.
 - `-h`, `--help` prints the usage.
 
@@ -413,7 +416,7 @@ The seed script logs in with the same two variables.
 
 ## Execution adapter (n8n)
 
-Phase 1 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-1-link-and-observe): an optional link from each flow to the n8n workflow that implements it, per environment, with the runs n8n reports shown as "observed in n8n". IMP never runs, schedules or changes anything in n8n; it only reads. It works with any reachable n8n (Community edition is enough, the public API must be on), with or without the bundled container below. Plan one n8n instance per environment.
+Phase 1 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-1-link-and-observe): an optional link from each flow to the n8n workflow that implements it, per environment, with the runs n8n reports shown as "observed in n8n". IMP never runs or schedules anything in n8n. It reads, and since Phase 4 it can also deploy a reviewed workflow (see [Generate and deploy](#generate-and-deploy)). It works with any reachable n8n (Community edition is enough, the public API must be on), with or without the bundled container below. Plan one n8n instance per environment.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -587,6 +590,87 @@ jobs:
 - A second run within 30 seconds of the last check of the same project waits for that check to finish and returns its stored report with `throttled: true` instead of checking again.
 - The step fails on HTTP errors as well: `401` (token), `403` (scope), `404` (project unknown, archived or of another client) and `409 drift_check_disabled` (an adapter is off).
 - Any CI system works the same way: one `POST` with the bearer token, then fail on `.ok == false`.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Generate and deploy
+
+Phase 4 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-4-generate-and-deploy): IMP generates an inactive n8n workflow skeleton for an approved flow and opens it as a pull request on the client's Git target; once it is reviewed and merged, IMP deploys it to the n8n of an environment, from Flow › **Deploy** or from CI. The n8n API keys stay in IMP; the Git host and its runner never hold them. There is no extra container.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Switching it on and the n8n key
+
+- It is on while both the execution adapter and the Git target are switched on (Admin › Settings), like the drift check. Otherwise the `GET` routes answer `enabled: false` and the `POST` routes `409 deploy_disabled`.
+- The n8n API key of each target also needs the scopes `workflow:create`, `workflow:update`, `workflow:activate` and `workflow:deactivate`. For the bundled n8n, existing installs create a new key with `./scripts/n8n-admin.sh --rotate-key` (new installs get the scopes from the start). For another n8n, create a key with those scopes next to the read scopes under **Settings → n8n API** and update the `IMP_SECRET_…` variable in `.env`, then `./scripts/restart.sh`.
+- The Git target's token needs permission to push branches and open pull requests. For a host that is not derived from an https remote URL, set **API base URL** on the Git target (Admin › Git targets).
+- For the first deploy of a flow to an environment there is no link yet. Set **Deploy environment** (for example `DEV`) on the execution target that serves that environment (Admin › Execution targets); at most one active target per client scope and environment. IMP links the new workflow after deploying it. Later deploys update the linked workflow.
+- Beyond DEV a deploy needs an approved or locked project. The workflow's endpoint base URLs (`__IMP_BASE_URL__[<endpoint>]__`) are resolved from the environment's documented base URL in the latest design release, so release the design after changing a base URL.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Deploy from CI
+
+Create a token under Admin › **API tokens** with scope `deploy:write` (see [API token](#api-token)), restricted to the client of the repository, and store it as a repository secret, for example `IMP_TOKEN`. The call is `POST /api/v1/ci/projects/<PROJECT>/flows/<FLOW>/deploy` with `{"environment": "DEV", "activate": true}` and an optional `commitSha` (default: the head of the Git target's branch). IMP reads the workflow files from Git itself, so the pipeline sends no workflow JSON. A flow and environment deploy at most once every 30 seconds (`429`); the deploy is recorded as `ci:<token name>`. A workflow such as `.forgejo/workflows/imp-deploy.yml` in the client's repository (IMP does not commit it for you): pushes to `main` that touch `projects/*/src/**` deploy to DEV, and `workflow_dispatch` promotes to another environment.
+
+```yaml
+# Deploys merged workflow skeletons through IMP. IMP holds the n8n keys.
+name: imp-deploy
+on:
+  push:
+    branches: [main]
+    paths: ["projects/*/src/**"]
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Project stable ID, e.g. PROJ-01"
+        required: true
+      flow:
+        description: "Flow stable ID, e.g. FLOW-01"
+        required: true
+      environment:
+        description: "TEST, STG or PROD"
+        required: true
+        type: choice
+        options: [TEST, STG, PROD]
+jobs:
+  deploy:
+    runs-on: docker
+    container:
+      image: docker.io/library/node:22-alpine   # actions/checkout needs node
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Deploy
+        env:
+          IMP_URL: ${{ vars.IMP_URL }}
+          IMP_TOKEN: ${{ secrets.IMP_TOKEN }}
+          PROJECT: ${{ inputs.project }}
+          FLOW: ${{ inputs.flow }}
+          ENVIRONMENT: ${{ inputs.environment || 'DEV' }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          apk add --no-cache curl jq git >/dev/null
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # Deploy every flow whose files changed in this push.
+            files=$(git diff --name-only "${BEFORE}" "${SHA}" -- 'projects/*/src/*.json' | grep -v '\.error\.json$' || true)
+          else
+            files="projects/${PROJECT}/src/${FLOW}.json"
+          fi
+          for f in ${files}; do
+            p=$(echo "$f" | cut -d/ -f2); n=$(basename "$f" .json)
+            curl -sS --fail-with-body -X POST \
+              -H "Authorization: Bearer ${IMP_TOKEN}" -H "Content-Type: application/json" \
+              -d "{\"environment\":\"${ENVIRONMENT}\",\"commitSha\":\"${SHA}\",\"activate\":true}" \
+              "${IMP_URL}/api/v1/ci/projects/${p}/flows/${n}/deploy" | jq '{ok, flow, environment, workflowId, activated}'
+          done
+```
+
+- The workflow runs on a `forgejo-runner` as described in [Forgejo Actions example](#forgejo-actions-example); `IMP_URL` must be reachable from the job container. The push job checks out the full history because it runs `git diff` between the push's `before` and `sha` to find the changed flows.
+- Failures fail the step: `401` (token), `403` (scope), `404` (project or flow unknown, or of another client), `409` (`deploy_disabled`, `deploy_requires_approval`, `no_deploy_target`, `linked_workflow_missing`), `422` (`source_unavailable`, `source_rejected`), `429` (throttled) and `502` (n8n unreachable). A refused activation is not a failure: the step succeeds with `activated: false` and an `activationError`.
+- Without CI, press **Deploy** on Flow › **Deploy**. Every attempt, from the UI or CI, is listed under Project › **Deployments** and in the audit log.
 
 [↑ Back to TOC](#table-of-contents)
 

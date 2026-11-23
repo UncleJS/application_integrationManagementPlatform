@@ -2,11 +2,12 @@
 // Copyright (C) 2026 UncleJS
 //
 // n8n execution adapter over n8n's public REST API (/api/v1, X-N8N-API-KEY).
-// Read-only (Phase 1 observe, Phase 2 export, Phase 3 drift facts). Calls go only to the target's configured base URL,
+// Reads (Phase 1 observe, Phase 2 export, Phase 3 drift facts) and, since
+// Phase 4, workflow create/update/activate for deploys. Calls go only to the target's configured base URL,
 // with a timeout, a response size cap and no redirects. Error messages never
 // contain the API key or the raw response body.
 import {
-  AdapterError, type DriftFacts, type ExecutionAdapter, type ExecutionStatus, type ExecutionSummary, type WorkflowExport, type WorkflowSummary,
+  AdapterError, type DriftFacts, type ExecutionAdapter, type ExecutionStatus, type ExecutionSummary, type WorkflowDefinition, type WorkflowExport, type WorkflowSummary,
 } from "./types.ts";
 import { sanitizeN8nWorkflow } from "./workflowExport.ts";
 import { n8nDriftFacts } from "./driftFacts.ts";
@@ -58,14 +59,25 @@ export class N8nAdapter implements ExecutionAdapter {
     return `${this.workflowUrl(workflowId)}/executions/${encodeURIComponent(executionId)}`;
   }
 
-  private async get(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<Json> {
+  private get(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<Json> {
+    return this.request("GET", path, { params });
+  }
+
+  private async request(
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    opts: { params?: Record<string, string | number | boolean | undefined>; json?: unknown } = {},
+  ): Promise<Json> {
     const url = new URL(`${this.baseUrl}/api/v1${path}`);
-    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
+    for (const [k, v] of Object.entries(opts.params ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
+    const headers: Record<string, string> = { "X-N8N-API-KEY": this.apiKey, accept: "application/json" };
+    if (opts.json !== undefined) headers["content-type"] = "application/json";
     let r: Response;
     try {
       r = await fetch(url, {
-        method: "GET",
-        headers: { "X-N8N-API-KEY": this.apiKey, accept: "application/json" },
+        method,
+        headers,
+        body: opts.json === undefined ? undefined : JSON.stringify(opts.json),
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
@@ -80,15 +92,25 @@ export class N8nAdapter implements ExecutionAdapter {
     }
     if (r.status === 401 || r.status === 403) {
       await r.body?.cancel();
-      throw new AdapterError(`n8n refused the API key (${r.status})`, r.status);
+      throw new AdapterError(`n8n refused the API key (${r.status})${method === "GET" ? "" : "; the key may lack workflow write scopes"}`, r.status);
     }
     if (r.status === 404) {
       await r.body?.cancel();
       throw new AdapterError("not found in n8n (404)", 404);
     }
     if (!r.ok) {
-      await r.body?.cancel();
-      throw new AdapterError(`n8n answered ${r.status}`, r.status);
+      // For writes, n8n explains a rejected definition in `message`; keep a
+      // short version for admins, never the raw body.
+      let detail = "";
+      if (method !== "GET" && (r.status === 400 || r.status === 422)) {
+        try {
+          const b = JSON.parse(await readCapped(r, 64 * 1024));
+          if (typeof b?.message === "string") detail = `: ${clip(b.message, 300)}`;
+        } catch { /* no detail */ }
+      } else {
+        await r.body?.cancel();
+      }
+      throw new AdapterError(`n8n answered ${r.status}${detail}`, r.status, `n8n answered ${r.status}`);
     }
     const text = await readCapped(r, MAX_BYTES);
     try {
@@ -181,6 +203,22 @@ export class N8nAdapter implements ExecutionAdapter {
     return n8nDriftFacts(r);
   }
 
+  async createWorkflow(def: WorkflowDefinition): Promise<WorkflowSummary> {
+    const r = await this.request("POST", "/workflows", { json: writableDefinition(def) });
+    if (r.id == null) throw new AdapterError("unexpected answer from POST /api/v1/workflows");
+    return this.toWorkflow(r);
+  }
+
+  async updateWorkflow(id: string, def: WorkflowDefinition): Promise<WorkflowSummary> {
+    const r = await this.request("PUT", `/workflows/${encodeURIComponent(id)}`, { json: writableDefinition(def) });
+    if (r.id == null) throw new AdapterError("unexpected answer from PUT /api/v1/workflows/:id");
+    return this.toWorkflow(r);
+  }
+
+  async setWorkflowActive(id: string, active: boolean): Promise<void> {
+    await this.request("POST", `/workflows/${encodeURIComponent(id)}/${active ? "activate" : "deactivate"}`);
+  }
+
   private toExecution(e: Json): ExecutionSummary {
     return {
       id: String(e.id ?? ""),
@@ -224,6 +262,17 @@ export class N8nAdapter implements ExecutionAdapter {
       return null; // details are optional; the status is already known
     }
   }
+}
+
+/** n8n's public API accepts only these keys on create and update (anything else is a 400). */
+function writableDefinition(def: WorkflowDefinition): Json {
+  return {
+    name: def.name,
+    nodes: def.nodes,
+    connections: def.connections,
+    settings: def.settings ?? {},
+    ...(def.staticData != null ? { staticData: def.staticData } : {}),
+  };
 }
 
 async function readCapped(r: Response, max: number): Promise<string> {

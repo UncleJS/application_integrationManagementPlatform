@@ -23,7 +23,7 @@ import { executionAdapterEnabled } from "../adapters/sync.ts";
 import { gitTargetEnabled } from "../adapters/release.ts";
 import { compareFlow, type DriftFinding, type DriftReport, type DriftStatus, type ReleasePin } from "./compare.ts";
 
-export const DRIFT_VIA = ["sync", "manual", "ci", "release"] as const;
+export const DRIFT_VIA = ["sync", "manual", "ci", "release", "deploy"] as const;
 export type DriftVia = (typeof DRIFT_VIA)[number];
 const MAX_LINKS = 200;
 const DRIFT_ACTOR: Actor = { kind: "system", label: "drift-check" };

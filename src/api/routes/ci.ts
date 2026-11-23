@@ -13,20 +13,30 @@
 // ?failOn=drift (default): ok only when every link is in sync.
 // ?failOn=error: only error findings, unreadable workflows and unchecked links fail.
 //
+//   POST  /ci/projects/:stableId/flows/:flowStableId/deploy   scope deploy:write
+//                                               (Phase 4) deploy the merged workflow
+//                                               of a flow; at most once per flow and
+//                                               environment per 30 s (429 otherwise)
+//
 // 401 for a missing, unknown, revoked or expired token; 403 for a missing
 // scope; 404 for a project that does not exist, is archived or belongs to
 // another client than the token's (no existence leak); 409 while drift is off.
 import { Elysia, t } from "elysia";
 import { db, type Row } from "../../db/client.ts";
-import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from "../../shared/errors.ts";
+import { ConflictError, ForbiddenError, HttpError, NotFoundError, TooManyRequestsError, UnauthorizedError } from "../../shared/errors.ts";
 import type { Actor } from "../../repo/context.ts";
 import { checkProject, ciVerdict, driftEnabled, driftSummary, projectCheckSettled } from "../../drift/run.ts";
 import { literalUnion } from "../pagination.ts";
 import { hashToken, type TokenScope } from "./api-tokens.ts";
+import { deployFlow } from "../../deploy/run.ts";
+import { deployBody } from "./deploy.ts";
+import { sanitizeRequestId } from "../auth.ts";
 
 const tags = ["ci"];
 const CHECK_INTERVAL_MS = 30_000;
 const lastCheck = new Map<number, number>();
+const DEPLOY_INTERVAL_MS = 30_000;
+const lastDeploy = new Map<string, number>();
 
 async function authenticate(request: Request, scope: TokenScope): Promise<Row> {
   const h = request.headers.get("authorization") ?? "";
@@ -87,4 +97,37 @@ export const ciRoutes = new Elysia({ name: "ci" })
     try { checked = await checkProject(project.id, actor, "ci"); }
     catch (e) { lastCheck.delete(project.id); throw e; }
     return report(project, query.failOn ?? "drift", { checked, throttled: false });
-  }, { params, query, detail: { tags, summary: "Run a drift check of a project now (API token, scope drift:check)" } });
+  }, { params, query, detail: { tags, summary: "Run a drift check of a project now (API token, scope drift:check)" } })
+  .post("/ci/projects/:stableId/flows/:flowStableId/deploy", async ({ request, params, body }) => {
+    const tok = await authenticate(request, "deploy:write");
+    const requestId = sanitizeRequestId(request.headers.get("x-request-id"));
+    const project = await projectFor(tok, params.stableId);
+    const flow = (await db.query(
+      "SELECT id FROM flow WHERE project_id = ? AND stable_id = ? AND archived_at_UTC IS NULL", [project.id, params.flowStableId],
+    ))[0];
+    if (!flow) throw new NotFoundError("flow not found");
+    const key = `${flow.id}/${body.environment.toUpperCase()}`;
+    const last = lastDeploy.get(key) ?? 0;
+    if (Date.now() - last < DEPLOY_INTERVAL_MS) {
+      throw new TooManyRequestsError("deploy_throttled", { retryAfterSeconds: Math.ceil((DEPLOY_INTERVAL_MS - (Date.now() - last)) / 1000) });
+    }
+    lastDeploy.set(key, Date.now());
+    const actor: Actor = { kind: "system", label: `ci:${String(tok.name).slice(0, 100)}` };
+    let res;
+    try {
+      res = await deployFlow({
+        actor, via: "ci", flowId: Number(flow.id), envCode: body.environment, commitSha: body.commitSha ?? null,
+        activate: body.activate === true, requestId,
+      });
+    } catch (e) {
+      // A refused deploy (e.g. run before the merge landed) may retry at once;
+      // an engine failure keeps the throttle so n8n is not hammered.
+      if (e instanceof HttpError && e.status < 500) lastDeploy.delete(key);
+      throw e;
+    }
+    return { project: project.stable_id, flow: params.flowStableId, ok: true, ...res };
+  }, {
+    params: t.Object({ stableId: t.String({ minLength: 1, maxLength: 32 }), flowStableId: t.String({ minLength: 1, maxLength: 32 }) }),
+    body: deployBody,
+    detail: { tags, summary: "Deploy the merged workflow of a flow to an environment (API token, scope deploy:write)" },
+  });

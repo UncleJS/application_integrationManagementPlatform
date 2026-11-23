@@ -32,6 +32,7 @@ Detailed documentation lives in [`docs/`](docs/README.md).
 - [Execution adapter (n8n, optional)](#execution-adapter-n8n-optional)
 - [Git host (Forgejo, optional)](#git-host-forgejo-optional)
 - [Drift check (optional)](#drift-check-optional)
+- [Generate and deploy (optional)](#generate-and-deploy-optional)
 - [Where things live](#where-things-live)
 - [Common operations](#common-operations)
 - [Security & reliability changes (2026-11-21)](#security--reliability-changes-2026-11-21)
@@ -125,7 +126,7 @@ All scripts live in [`scripts/`](scripts/), work from any directory, support `-h
 | `migrate.sh` | Apply DB migrations (they also run automatically when `imp-dev` starts). |
 | `seed.sh` | Seed the ACME Sync sample project through the API. `--backfill` fills demo hostnames/IPs into ACME projects seeded before 0007. |
 | `lock.sh [--fresh]` | Regenerate `bun.lock` in a throwaway container. |
-| `n8n-admin.sh [--rotate-key] [--no-enable]` | Wire the optional bundled n8n into IMP: set up the n8n owner (`IMP_N8N_OWNER_*` in `.env.n8n`, generated if missing), create a read-only API key saved as `IMP_SECRET_N8N_DEV` in `.env`, restart `imp-dev` only if the key changed, create the "Bundled n8n" execution target through IMP's API as the bootstrap admin, test it and switch the execution adapter on. `--rotate-key` replaces the key; `--no-enable` leaves the adapter switch alone. Idempotent. |
+| `n8n-admin.sh [--rotate-key] [--no-enable]` | Wire the optional bundled n8n into IMP: set up the n8n owner (`IMP_N8N_OWNER_*` in `.env.n8n`, generated if missing), create the API key (read scopes plus the workflow create, update, activate and deactivate scopes that Phase 4 deploys need) saved as `IMP_SECRET_N8N_DEV` in `.env`, restart `imp-dev` only if the key changed, create the "Bundled n8n" execution target through IMP's API as the bootstrap admin, test it and switch the execution adapter on. `--rotate-key` replaces the key (run it on an existing install after updating to Phase 4); `--no-enable` leaves the adapter switch alone. Idempotent. |
 | `forgejo-admin.sh [--reset-password]` | Create the optional Forgejo's admin account from `FORGEJO_ADMIN_*` in `.env.forgejo` (idempotent), then print the URL and how to generate an access token for IMP. |
 
 Script log timestamps are UTC (`yyyy-MM-dd HH:mm:ss`). `./dev.sh` is a compatibility wrapper (`up`, `down`, `restart`, `logs`, `exec`, `migrate`, `seed`, `test`, `lock`, `purge`) that forwards to these scripts.
@@ -255,7 +256,7 @@ Each project has DEV / TEST / STG / PROD environments created with the project. 
 
 ## Execution adapter (n8n, optional)
 
-Off by default. A platform admin switches it on under **Admin › Settings** and adds **execution targets** (one n8n instance each, ideally one per environment) under **Admin › Execution targets**. A target stores the base URL and only the *name* of the env var with the n8n API key (`IMP_SECRET_…`, in `.env`). Integration managers then link a flow to an n8n workflow per environment on the flow's **Implementation** tab; everyone who can see the flow sees the last runs, marked "observed in n8n". IMP reads the workflows and runs (every `IMP_EXECUTION_SYNC_MINUTES`, default 15, or on **Refresh**) and never changes anything in n8n. A newer successful run updates the flow's `verified_working_at_UTC`.
+Off by default. A platform admin switches it on under **Admin › Settings** and adds **execution targets** (one n8n instance each, ideally one per environment) under **Admin › Execution targets**. A target stores the base URL and only the *name* of the env var with the n8n API key (`IMP_SECRET_…`, in `.env`). Integration managers then link a flow to an n8n workflow per environment on the flow's **Implementation** tab; everyone who can see the flow sees the last runs, marked "observed in n8n". IMP reads the workflows and runs (every `IMP_EXECUTION_SYNC_MINUTES`, default 15, or on **Refresh**) and changes nothing in n8n unless you deploy a workflow ([Generate and deploy](#generate-and-deploy-optional)). A newer successful run updates the flow's `verified_working_at_UTC`.
 
 For dev and self-hosting, IMP can also run n8n in its own pod:
 
@@ -287,6 +288,14 @@ Forgejo 15 LTS (`codeberg.org/forgejo/forgejo:15.0.12-rootless`) then runs as `i
 ## Drift check (optional)
 
 When both the execution adapter and the Git target are on, IMP compares each linked n8n workflow with the project's latest design release (Phase 3): trigger type and schedule, the hosts the workflow calls, the n8n credentials it uses (documented as credential store location `n8n:<name>`) and whether the mapping target fields appear. An undocumented host or a wrong trigger is an error. Results show on the flow's and the project's **Drift** tabs and are refreshed after each sync, after each release and on **Check now**. CI pipelines run the same check with an API token (Admin › **API tokens**, shown once, stored as a hash): `POST /api/v1/ci/projects/<PROJECT>/drift/check` answers `ok: false` on drift. A Forgejo Actions example is in the [operations guide](docs/operations.md#drift-check-in-ci).
+
+[↑ Back to TOC](#table-of-contents)
+
+## Generate and deploy (optional)
+
+Phase 4. With both the execution adapter and the Git target on, an integration manager can press **Generate skeleton** on an approved or locked project's flow (**Flow › Deploy**; `POST /api/v1/flows/<id>/generate`). IMP builds an inactive n8n workflow from the latest design release (trigger, HTTP nodes with the policy's retry settings, a Code node that inlines the field-rule runtime, an error workflow), pushes it to the branch `imp/<PROJECT>-<FLOW>-g<id>` of the client's repository as `projects/<PROJECT>/src/<FLOW>.json` and opens a pull request on Forgejo, GitHub or GitLab. After review and merge, **Deploy** (or `POST /api/v1/flows/<id>/deploy`) reads the merged files from Git, resolves the per-environment base URLs and creates or updates the workflow in that environment's n8n; the n8n keys never leave IMP. Anything beyond DEV needs an approved or locked project. Every attempt is listed on **Flow › Deploy** and **Project › Deployments** and audited.
+
+CI deploys through IMP too: `POST /api/v1/ci/projects/<PROJECT>/flows/<FLOW>/deploy` with an API token of scope `deploy:write` (Admin › **API tokens**). A Forgejo Actions example is in the [operations guide](docs/operations.md#deploy-from-ci). The n8n API key needs the workflow create, update, activate and deactivate scopes; existing installs run `./scripts/n8n-admin.sh --rotate-key`. Details in the [operations guide](docs/operations.md#generate-and-deploy) and the [API reference](docs/api-reference.md#deploy).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -343,7 +352,7 @@ More in the [operations guide](docs/operations.md).
 ## Design decisions
 
 - The Vite dev server and the API run in the single `imp-dev` container during development (one fewer hop for iteration). A production split means separate API and web units in the same pod (see the [operations guide](docs/operations.md#production-split)).
-- IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), the optional Git target only commits and tags design releases (Phase 2), and the drift check only compares the two (Phase 3); see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
+- IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), the optional Git target only commits and tags design releases (Phase 2), the drift check only compares the two (Phase 3), and generate and deploy (Phase 4) delivers a reviewed workflow skeleton through Git and deploys it to n8n only through IMP; see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
 - The database is PostgreSQL 18 for everything. There is no data copy from older MariaDB installs: purge and re-seed.
 - The v1 secret handling is name-only: the DB records which environment variable documents a secret, never the value.
 - The outbox/broker, scheduler and reconciliation of the former engine were removed together with it.

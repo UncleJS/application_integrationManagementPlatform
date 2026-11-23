@@ -32,6 +32,8 @@ const KEY_LABEL = "IMP";
 const TARGET_NAME = "Bundled n8n";
 // Read-only: IMP lists and reads workflows and executions, nothing else.
 const KEY_SCOPES = ["workflow:read", "workflow:list", "execution:read", "execution:list"];
+// Phase 4 deploys; left out (with a note) when the n8n version does not offer them.
+const DEPLOY_SCOPES = ["workflow:create", "workflow:update", "workflow:activate", "workflow:deactivate"];
 // n8n binds its session cookie to this header.
 const BROWSER_ID = "imp-n8n-admin";
 
@@ -120,6 +122,9 @@ async function wireN8n(rotate: boolean): Promise<void> {
     const have = new Set(avail.data.map(String));
     const missing = KEY_SCOPES.filter((x) => !have.has(x));
     if (missing.length) fail(`n8n offers no API key scope(s) ${missing.join(", ")}`);
+    const deploy = DEPLOY_SCOPES.filter((x) => have.has(x));
+    if (deploy.length < DEPLOY_SCOPES.length) say(`note: n8n offers no scope(s) ${DEPLOY_SCOPES.filter((x) => !have.has(x)).join(", ")}; deploys from IMP may be refused`);
+    scopes = [...KEY_SCOPES, ...deploy];
   } else {
     scopes = [];  // older n8n without scoped keys
   }

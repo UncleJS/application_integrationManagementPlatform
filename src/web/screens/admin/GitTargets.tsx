@@ -13,7 +13,7 @@ import { usePlatformSettings } from "../../platformSettings.ts";
 const HOST_KINDS = ["forgejo", "github", "gitlab", "generic"] as const;
 
 interface TargetRow {
-  id: number; name: string; host_kind: string; remote_url: string; branch: string;
+  id: number; name: string; host_kind: string; remote_url: string; branch: string; api_base_url: string | null;
   username: string | null; token_secret_name: string | null;
   client_id: number | null; client_name: string | null; author_name: string; author_email: string;
   release_on_approve: boolean; release_on_lock: boolean; notes: string | null;
@@ -22,18 +22,18 @@ interface TargetRow {
 }
 interface ClientOpt { id: number; name: string; code: string }
 interface Draft {
-  name: string; hostKind: string; remoteUrl: string; branch: string; username: string; tokenSecretName: string;
+  name: string; hostKind: string; remoteUrl: string; branch: string; apiBaseUrl: string; username: string; tokenSecretName: string;
   clientId: string; authorName: string; authorEmail: string; releaseOnApprove: boolean; releaseOnLock: boolean; notes: string;
 }
 
 const EMPTY: Draft = {
-  name: "", hostKind: "forgejo", remoteUrl: "", branch: "main", username: "", tokenSecretName: "IMP_SECRET_",
+  name: "", hostKind: "forgejo", remoteUrl: "", branch: "main", apiBaseUrl: "", username: "", tokenSecretName: "IMP_SECRET_",
   clientId: "", authorName: "IMP", authorEmail: "imp@localhost", releaseOnApprove: true, releaseOnLock: true, notes: "",
 };
 
 function toDraft(t: TargetRow): Draft {
   return {
-    name: t.name, hostKind: t.host_kind, remoteUrl: t.remote_url, branch: t.branch, username: t.username ?? "",
+    name: t.name, hostKind: t.host_kind, remoteUrl: t.remote_url, branch: t.branch, apiBaseUrl: t.api_base_url ?? "", username: t.username ?? "",
     tokenSecretName: t.token_secret_name ?? "", clientId: t.client_id ? String(t.client_id) : "",
     authorName: t.author_name, authorEmail: t.author_email, releaseOnApprove: t.release_on_approve,
     releaseOnLock: t.release_on_lock, notes: t.notes ?? "",
@@ -71,7 +71,7 @@ export function GitTargets(): JSX.Element {
   const save = () => run(async () => {
     const body = {
       name: draft.name, hostKind: draft.hostKind, remoteUrl: draft.remoteUrl.trim(), branch: draft.branch.trim() || "main",
-      username: draft.username.trim() || null,
+      apiBaseUrl: draft.apiBaseUrl.trim() || null, username: draft.username.trim() || null,
       tokenSecretName: draft.tokenSecretName.trim() && draft.tokenSecretName.trim() !== "IMP_SECRET_" ? draft.tokenSecretName.trim() : null,
       clientId: draft.clientId ? Number(draft.clientId) : null,
       authorName: draft.authorName.trim() || "IMP", authorEmail: draft.authorEmail.trim() || "imp@localhost",
@@ -116,7 +116,7 @@ export function GitTargets(): JSX.Element {
             <Field label="Name" help="e.g. Acme designs">
               <Input value={draft.name} maxLength={255} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             </Field>
-            <Field label="Host" help="Used to build links to commits and tags.">
+            <Field label="Host" help="Used to build links to commits and tags, and to open pull requests for generated workflows (forgejo, github, gitlab; generic gets the branch only).">
               <Select value={draft.hostKind} onChange={(e) => setDraft({ ...draft, hostKind: e.target.value })}>
                 {HOST_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
               </Select>
@@ -126,6 +126,9 @@ export function GitTargets(): JSX.Element {
             </Field>
             <Field label="Branch" help="Releases are committed to this branch; it is created if the repository is empty.">
               <Input value={draft.branch} maxLength={200} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} />
+            </Field>
+            <Field label="API base URL" help="Optional. The host API for pull requests (Phase 4), e.g. https://git.example.com/api/v1. Leave empty to derive it from the remote URL; set it for hosts under a sub-path.">
+              <Input value={draft.apiBaseUrl} maxLength={500} placeholder="derived from the remote URL" onChange={(e) => setDraft({ ...draft, apiBaseUrl: e.target.value })} />
             </Field>
             <Field label="Username" help="Account the token belongs to. Optional for most hosts (GitHub: any value works).">
               <Input value={draft.username} maxLength={128} onChange={(e) => setDraft({ ...draft, username: e.target.value })} />

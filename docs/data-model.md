@@ -86,6 +86,9 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 - [Drift check (optional)](#drift-check-optional)
   - [`flow_drift`](#flow_drift)
   - [`api_token`](#api_token)
+- [Generate and deploy (optional)](#generate-and-deploy-optional)
+  - [`workflow_generation`](#workflow_generation)
+  - [`workflow_deployment`](#workflow_deployment)
 - [Audit](#audit)
   - [`audit_entry`](#audit_entry)
 - [Quick-reference: which tables have what](#quick-reference-which-tables-have-what)
@@ -101,6 +104,7 @@ The schema starts from a **single baseline migration**, `0001_initial.sql`. It r
 | `0002_execution_adapter.sql` | the optional execution adapter (Phase 1, link and observe): `platform_setting.execution_adapter_enabled` and the tables `execution_target`, `flow_implementation` and `execution_observation`. The core design tables do not change shape |
 | `0003_git_target.sql` | the optional Git target (Phase 2, version and snapshot): `platform_setting.git_target_enabled` and the tables `git_target`, `design_release` and `design_release_file`. The core design tables do not change shape |
 | `0004_drift_check.sql` | the optional drift check (Phase 3): the tables `flow_drift` and `api_token`. No new setting; the core design tables do not change shape |
+| `0005_generate_deploy.sql` | the optional generate and deploy (Phase 4): the tables `workflow_generation` and `workflow_deployment`, the columns `git_target.api_base_url` and `execution_target.deploy_env_code`, the token scope `deploy:write` and the drift source `deploy`. No new setting; the core design tables do not change shape |
 
 `scripts/migrate.ts` creates `schema_migrations` itself if it is missing (there is no `CREATE TABLE schema_migrations` in `0001`), applies the files in name order, runs each file in a transaction and records it by name. It runs inside the `imp-dev` container:
 
@@ -1057,11 +1061,12 @@ One engine instance, such as the DEV n8n. Managed by platform admins (Admin › 
 | `base_url` | varchar(500) | normalised: `http`/`https` only, no user name, password, query or fragment, no trailing `/` |
 | `api_key_secret_name` | varchar(128) | the **name** of an environment variable in the app's `.env` that holds the API key; CHECK `^IMP_SECRET_[A-Z0-9_]{1,100}$`. The key itself is never stored |
 | `client_id` | FK → client NULL | restricts the target to one client's projects; NULL = every client |
+| `deploy_env_code` | varchar(16) NULL | the environment this target serves for the first deploy of a flow there (no link yet), `^[A-Z][A-Z0-9_]{0,15}$`; since Phase 4 |
 | `notes` | text NULL | |
 | `last_test_at_UTC`, `last_test_ok`, `last_test_message` | timestamptz / boolean / varchar(500), NULL | result of the last **Test connection** (a cache, not audited) |
 | `created_at_UTC`, `updated_at_UTC`, `archived_at_UTC` | timestamptz | archive-only lifecycle |
 
-**Unique among active**: `lower(name)` (`uk_execution_target_name_active`). Create, update, archive and restore are audited with `project_id` NULL.
+**Unique among active**: `lower(name)` (`uk_execution_target_name_active`) and `(COALESCE(client_id, 0), deploy_env_code)` where `deploy_env_code` is set (`uk_execution_target_deploy_env`: one deploy target per client scope and environment). Create, update, archive and restore are audited with `project_id` NULL.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -1156,6 +1161,7 @@ A repository that receives design releases. Managed by platform admins (`/admin/
 | `username` | varchar(128) NULL | HTTPS user for the token (default `oauth2`) |
 | `token_secret_name` | varchar(128) NULL | name of the `.env` variable holding the access token (`IMP_SECRET_…`); the token itself is never stored. NULL = no token |
 | `client_id` | FK → client NULL | the client whose projects use it; NULL = the default target for every other project |
+| `api_base_url` | varchar(500) NULL | the host API used to open pull requests; NULL = derived from an https `remote_url` (Forgejo `/api/v1`, GitHub `api.github.com`, GitLab `/api/v4`); since Phase 4 |
 | `author_name`, `author_email` | varchar(255) | commit and tag author (default `IMP <imp@localhost>`) |
 | `release_on_approve`, `release_on_lock` | boolean, default `true` | automatic releases |
 | `notes` | text NULL | |
@@ -1255,7 +1261,7 @@ The latest drift check of one flow implementation link: the linked workflow comp
 | `message` | varchar(500) NULL | why the check failed (`error`) or could not compare (`no_release`) |
 | `checked_at_UTC` | timestamptz | |
 | `checked_by` | FK → app_user NULL | the user who ran **Check now**; NULL for sync, release and CI |
-| `checked_via` | text | `sync`, `manual`, `ci` or `release` |
+| `checked_via` | text | `sync`, `manual`, `ci`, `release` or `deploy` |
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -1269,7 +1275,7 @@ Bearer tokens for CI. Managed by platform admins (`/admin/api-tokens`); they wor
 | `name` | varchar(255) | unique among active tokens, case-insensitive (`uk_api_token_name_active`) |
 | `token_prefix` | varchar(16) | the first 12 characters, to tell tokens apart |
 | `token_sha256` | char(64) | SHA-256 of the token (`uk_api_token_sha`); the token itself is never stored and is left out of audit snapshots |
-| `scopes` | text[] | one or more of `drift:read`, `drift:check` |
+| `scopes` | text[] | one or more of `drift:read`, `drift:check`, `deploy:write` |
 | `client_id` | FK → client NULL | only that client's projects; NULL = every client |
 | `notes` | text NULL | |
 | `created_by` | FK → app_user NULL | |
@@ -1279,6 +1285,98 @@ Bearer tokens for CI. Managed by platform admins (`/admin/api-tokens`); they wor
 | `revoked_at_UTC` | timestamptz NULL | revoked tokens stop working at once and are never restored |
 
 Create and revoke are audited (`create`, `archive`) with `project_id` NULL.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Generate and deploy (optional)
+
+Added by `0005_generate_deploy.sql` for Phase 4 of [`integration-adapters-design.md`](./integration-adapters-design.md#phase-4-generate-and-deploy). Both tables are only filled while both [`platform_setting`](#platform_setting)`.execution_adapter_enabled` and `.git_target_enabled` are on. See [`deploy`](./api-reference.md#deploy) and [`ci`](./api-reference.md#ci) in the API reference.
+
+```mermaid
+erDiagram
+  flow ||--o{ workflow_generation : "generated as"
+  design_release ||--o{ workflow_generation : "based on"
+  git_target |o--o{ workflow_generation : "pushed to"
+  app_user |o--o{ workflow_generation : "generated by"
+  flow ||--o{ workflow_deployment : "deployed as"
+  environment ||--o{ workflow_deployment : "deployed to"
+  execution_target |o--o{ workflow_deployment : "deployed by"
+  flow_implementation |o--o{ workflow_deployment : "linked as"
+  app_user |o--o{ workflow_deployment : "deployed by"
+  workflow_generation {
+    integer id PK
+    integer flow_id FK
+    integer design_release_id FK
+    varchar branch
+    integer pr_number
+    text status
+    timestamptz generated_at_UTC
+  }
+  workflow_deployment {
+    integer id PK
+    integer flow_id FK
+    integer environment_id FK
+    integer execution_target_id FK
+    varchar commit_sha
+    varchar workflow_id
+    text status
+    text deployed_via
+    timestamptz deployed_at_UTC
+  }
+```
+
+[↑ Back to TOC](#table-of-contents)
+
+### `workflow_generation`
+
+One generated n8n workflow skeleton: built from a design release and pushed as a review branch, with a pull request, to the client's Git target. Rows are never archived. Creating one is audited (`create`); push and pull request state is technical state and is not.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `project_id` | FK → project | |
+| `flow_id` | FK → flow | |
+| `design_release_id` | FK → design_release | the release the skeleton was generated from |
+| `git_target_id` | FK → git_target NULL | the target pushed to |
+| `branch` | varchar(200) | `imp/<PROJECT>-<FLOW>-g<id>` |
+| `base_branch` | varchar(200) | the target's branch the pull request goes to |
+| `path` | varchar(500) | folder of the generated files, e.g. `projects/PROJ-01/src` |
+| `commit_sha` | varchar(64) NULL | the pushed commit |
+| `pr_number`, `pr_url` | integer / varchar(1000), NULL | the pull request; NULL on a `generic` host |
+| `status` | text, default `pending` | `pending`, `pushed`, `pr_open` or `failed` |
+| `warnings_json` | jsonb, default `[]` | `[{ code, message }]`, for example `generate.retry.capped` |
+| `message` | varchar(500) NULL | why a push or pull request failed |
+| `generated_at_UTC`, `updated_at_UTC` | timestamptz | |
+| `generated_by` | FK → app_user NULL | |
+
+Indexes: `idx_workflow_generation_flow (flow_id, id DESC)` and one per foreign key.
+
+[↑ Back to TOC](#table-of-contents)
+
+### `workflow_deployment`
+
+One deploy attempt of a merged skeleton to the n8n target of an environment. Every attempt is a row, also a refused one. Rows are never archived; each one is audited (`create`).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | integer PK | |
+| `project_id` | FK → project | |
+| `flow_id` | FK → flow | |
+| `environment_id` | FK → environment | |
+| `execution_target_id` | FK → execution_target NULL | the n8n instance used |
+| `flow_implementation_id` | FK → flow_implementation NULL | the link of the deployed workflow |
+| `commit_sha` | varchar(64) NULL | the commit on the Git target's branch the files were read from |
+| `source_path` | varchar(500) NULL | e.g. `projects/PROJ-01/src/FLOW-01.json` |
+| `workflow_id`, `error_workflow_id` | varchar(128) NULL | the n8n workflow IDs |
+| `activated` | boolean, default `false` | whether the workflow was activated |
+| `status` | text | `ok`, `failed` or `refused` |
+| `message` | varchar(500) NULL | the reason for `failed` or `refused` |
+| `deployed_via` | text | `ui` or `ci` |
+| `deployed_by` | FK → app_user NULL | NULL for CI |
+| `deployed_by_label` | varchar(255) NULL | the CI token name for `deployed_via` `ci` (shown as `ci:<name>`) |
+| `deployed_at_UTC` | timestamptz | |
+
+Indexes: `idx_workflow_deployment_flow (flow_id, id DESC)`, `idx_workflow_deployment_project (project_id, id DESC)` and one per foreign key.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -1311,7 +1409,7 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 
 | Pattern | Tables |
 |---|---|
-| Archive-only (`archived_at_UTC`) | every table except `app_session`, `id_sequence`, `audit_entry`, `platform_setting` and `execution_observation` |
+| Archive-only (`archived_at_UTC`) | every table except `app_session`, `id_sequence`, `audit_entry`, `platform_setting`, `execution_observation`, `workflow_generation` and `workflow_deployment` |
 | Stable ID (unique among active) | `project`, `system`, `connection`, `data_mapping`, `flow`, `firewall_rule`, `functional_req`, `non_functional_req`, `business_rule` |
 | Generated column | `endpoint.stable_id_dotted` |
 | Env overlay | `endpoint_env_overlay`, `connection_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay` |
@@ -1330,7 +1428,8 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 | One active Git target per client, one default | `git_target` (`uk_git_target_client_active`) |
 | One release per (project, version) | `design_release` (`uk_design_release_version`) |
 | One drift result per link | `flow_drift` (`uk_flow_drift_impl`) |
-| Cache, not audited | `execution_observation`; the `last_test_*`, `workflow_*` and `last_sync_*` columns of `execution_target`, `git_target` and `flow_implementation`; the `push_*`, `commit_sha` and `pushed_at_UTC` columns of `design_release`; `flow_drift`; `api_token.last_used_at_UTC` |
+| One deploy target per client scope and environment | `execution_target` (`uk_execution_target_deploy_env`) |
+| Cache, not audited | `execution_observation`; the `last_test_*`, `workflow_*` and `last_sync_*` columns of `execution_target`, `git_target` and `flow_implementation`; the `push_*`, `commit_sha` and `pushed_at_UTC` columns of `design_release`; `flow_drift`; `api_token.last_used_at_UTC`; the push and pull request state of `workflow_generation` |
 | No foreign keys | `audit_entry` |
 
 [↑ Back to TOC](#table-of-contents)

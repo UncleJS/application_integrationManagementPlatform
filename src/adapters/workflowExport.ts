@@ -58,6 +58,39 @@ export function redactParameters(v: J): J {
   return out;
 }
 
+/**
+ * Paths of string values that look like secrets (Phase 4 deploy check):
+ * a sensitive key, a { name: "Authorization", value } pair or a sensitive
+ * query parameter. n8n expressions ("={{ … }}") are not secrets unless a
+ * sensitive field embeds a quoted literal; the redaction marker is not one. Credential references may only hold id and name.
+ */
+const EXPR_LITERAL = /(['"`])[^'"`]{8,}\1/;
+
+export function findSecretLikeValues(v: J, path = "", out: string[] = []): string[] {
+  if (out.length >= 20) return out;
+  if (Array.isArray(v)) { v.forEach((x, i) => findSecretLikeValues(x, `${path}[${i}]`, out)); return out; }
+  if (!v || typeof v !== "object") return out;
+  const src = v as Record<string, J>;
+  const pairName = typeof src.name === "string" && SENSITIVE.test(src.name);
+  for (const [k, val] of Object.entries(src)) {
+    const at = path ? `${path}.${k}` : k;
+    if (typeof val === "string") {
+      if (val === "" || val === REDACTED) continue;
+      const sensitive = SENSITIVE.test(k) || (pairName && k === "value");
+      if (val.startsWith("=")) {
+        // An expression is fine unless a sensitive field embeds a literal ("={{ 'Bearer sk_…' }}").
+        if (sensitive && EXPR_LITERAL.test(val)) out.push(at);
+        continue;
+      }
+      if (sensitive) out.push(at);
+      else if (new RegExp(SENSITIVE_QUERY.source, "i").test(val)) out.push(at);
+    } else {
+      findSecretLikeValues(val, at, out);
+    }
+  }
+  return out;
+}
+
 /** The committed form of an n8n workflow definition (see the file header). */
 export function sanitizeN8nWorkflow(w: Record<string, any>): Record<string, J> {
   const nodes = Array.isArray(w.nodes) ? w.nodes : [];

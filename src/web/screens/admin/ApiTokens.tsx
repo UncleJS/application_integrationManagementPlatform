@@ -11,6 +11,7 @@ import { DateTimeInput, formatUTCToLocal, localToUTCISO, type DateTimeValue } fr
 const SCOPES = [
   { key: "drift:read", label: "drift:read: read the stored drift report" },
   { key: "drift:check", label: "drift:check: run a fresh drift check" },
+  { key: "deploy:write", label: "deploy:write: deploy merged workflows to n8n (CI)" },
 ] as const;
 
 interface TokenRow {

@@ -60,13 +60,16 @@ const targetBody = t.Object({
   baseUrl: t.String({ minLength: 1, maxLength: 500 }),
   apiKeySecretName: t.String({ minLength: 1, maxLength: 128 }),
   clientId: t.Optional(t.Union([t.Integer({ minimum: 1 }), t.Null()])),
+  // Phase 4: the environment (DEV, TEST, ...) this target serves for a flow's first deploy.
+  deployEnvCode: t.Optional(t.Union([t.String({ pattern: "^[A-Za-z][A-Za-z0-9_]{0,15}$" }), t.Null()])),
   notes: t.Optional(t.Union([t.String(), t.Null()])),
 });
 const targetPatch = t.Partial(targetBody);
+const envCodeOf = (v: string | null | undefined) => (v?.trim() ? v.trim().toUpperCase() : null);
 
 // Columns safe for any reader (no secret values exist, only the name).
 const TARGET_SELECT = `
-  SELECT t.id, t.name, t.engine_kind, t.base_url, t.api_key_secret_name, t.client_id, c.name AS client_name, t.notes,
+  SELECT t.id, t.name, t.engine_kind, t.base_url, t.api_key_secret_name, t.client_id, c.name AS client_name, t.deploy_env_code, t.notes,
          t.last_test_at_UTC, t.last_test_ok, t.last_test_message, t.created_at_UTC, t.updated_at_UTC, t.archived_at_UTC,
          (SELECT COUNT(*)::int FROM flow_implementation fi WHERE fi.execution_target_id = t.id AND fi.archived_at_UTC IS NULL) AS link_count
     FROM execution_target t LEFT JOIN client c ON c.id = t.client_id`;
@@ -181,9 +184,10 @@ export const executionRoutes = new Elysia({ name: "execution" })
       run: async (conn) => {
         await assertClient(conn, body.clientId);
         const id = await conn.insertReturningId(
-          `INSERT INTO execution_target (name, engine_kind, base_url, api_key_secret_name, client_id, notes, created_at_UTC, updated_at_UTC)
-           VALUES (?, ?, ?, ?, ?, ?, now(), now())`,
-          [body.name.trim(), body.engineKind ?? "n8n", baseUrl, body.apiKeySecretName, body.clientId ?? null, body.notes ?? null],
+          `INSERT INTO execution_target (name, engine_kind, base_url, api_key_secret_name, client_id, deploy_env_code, notes, created_at_UTC, updated_at_UTC)
+           VALUES (?, ?, ?, ?, ?, ?, ?, now(), now())`,
+          [body.name.trim(), body.engineKind ?? "n8n", baseUrl, body.apiKeySecretName, body.clientId ?? null, envCodeOf(body.deployEnvCode),
+            body.notes ?? null],
         );
         return { id };
       },
@@ -199,6 +203,7 @@ export const executionRoutes = new Elysia({ name: "execution" })
     if (body.baseUrl !== undefined) { set.push("base_url = ?"); args.push(normalizeBaseUrl(body.baseUrl)); }
     if (body.apiKeySecretName !== undefined) { assertSecretName(body.apiKeySecretName); set.push("api_key_secret_name = ?"); args.push(body.apiKeySecretName); }
     if (body.clientId !== undefined) { set.push("client_id = ?"); args.push(body.clientId); }
+    if (body.deployEnvCode !== undefined) { set.push("deploy_env_code = ?"); args.push(envCodeOf(body.deployEnvCode)); }
     if (body.notes !== undefined) { set.push("notes = ?"); args.push(body.notes); }
     await withAudit({
       actor, entityType: "execution_target", entityId: params.id, action: "update", table: "execution_target",

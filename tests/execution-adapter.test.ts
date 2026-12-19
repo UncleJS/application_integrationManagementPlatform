@@ -22,6 +22,13 @@ const workflows: Record<string, any> = {
   wf2: { id: "wf2", name: "Invoice export", active: false, updatedAt: "2026-11-19T08:00:00.000Z" },
 };
 let executions: any[] = [];
+// Runs of wf1 within the last 7 days (relative to now, whole seconds like
+// n8n), so the 7-day counters of a link have exact expected values.
+const NOW_S = Math.floor(Date.now() / 1000) * 1000;
+const ago = (minutes: number, plusSeconds = 0): string => new Date(NOW_S - minutes * 60_000 + plusSeconds * 1000).toISOString();
+const RUN_101 = { startedAt: ago(180), stoppedAt: ago(180, 5) };
+const RUN_102 = { startedAt: ago(120), stoppedAt: ago(120, 2) };
+const RUN_103 = { startedAt: ago(60), stoppedAt: ago(60, 1) };
 let detailCalls = 0;
 let mockDown = false;
 
@@ -179,8 +186,8 @@ describe("adapter switched on", () => {
 
   test("linking checks the workflow, syncs and shows the last observed run", async () => {
     executions = [
-      { id: "101", workflowId: "wf1", status: "success", mode: "trigger", startedAt: "2026-11-21T09:00:00.000Z", stoppedAt: "2026-11-21T09:00:05.000Z" },
-      { id: "102", workflowId: "wf1", status: "error", mode: "trigger", startedAt: "2026-11-21T10:00:00.000Z", stoppedAt: "2026-11-21T10:00:02.000Z" },
+      { id: "101", workflowId: "wf1", status: "success", mode: "trigger", ...RUN_101 },
+      { id: "102", workflowId: "wf1", status: "error", mode: "trigger", ...RUN_102 },
     ];
     expect((await ed.call("POST", `/api/v1/flows/${P.flow.id}/implementations`, {
       environmentId: envDev.id, executionTargetId: target.id, externalWorkflowId: "wf1",
@@ -198,7 +205,9 @@ describe("adapter switched on", () => {
     });
     expect(impl.last_execution_error).toBe("HTTP Request: Billing answered 500");
     expect(impl.last_execution_url).toBe(`${BASE}/workflow/wf1/executions/102`);
-    expect(impl.success_count_7d + impl.error_count_7d).toBeGreaterThanOrEqual(0);
+    // Both fixture runs are within the last 7 days: one success (101), one error (102).
+    expect(impl.success_count_7d).toBe(1);
+    expect(impl.error_count_7d).toBe(1);
 
     // One active link per flow and environment.
     expect((await im.call("POST", `/api/v1/flows/${P.flow.id}/implementations`, {
@@ -214,7 +223,7 @@ describe("adapter switched on", () => {
 
   test("a successful observed run fills verified_working_at_UTC (audited)", async () => {
     const f = await viewer.get(`/api/v1/flows/${P.flow.id}`);
-    expect(f.verified_working_at_UTC).toBe("2026-11-21T09:00:05.000Z");
+    expect(f.verified_working_at_UTC).toBe(RUN_101.stoppedAt);
     const audit = await q(
       "SELECT action, actor_label FROM audit_entry WHERE entity_type = 'flow' AND entity_id = ? ORDER BY id DESC LIMIT 1",
       [P.flow.id],
@@ -224,7 +233,7 @@ describe("adapter switched on", () => {
 
   test("refresh picks up new runs and keeps fetched error messages", async () => {
     const callsBefore = detailCalls;
-    executions.unshift({ id: "103", workflowId: "wf1", status: "success", mode: "webhook", startedAt: "2026-11-22T07:00:00.000Z", stoppedAt: "2026-11-22T07:00:01.000Z" });
+    executions.unshift({ id: "103", workflowId: "wf1", status: "success", mode: "webhook", ...RUN_103 });
     expect((await viewer.call("POST", `/api/v1/flow-implementations/${impl.id}/refresh`, {})).status).toBe(403);
     const r = await ed.post(`/api/v1/flow-implementations/${impl.id}/refresh`, {});
     expect(r.sync.ok).toBe(true);
@@ -232,7 +241,9 @@ describe("adapter switched on", () => {
     expect(detailCalls).toBe(callsBefore); // 102's message is already stored
     const old = await q("SELECT error_summary FROM execution_observation WHERE external_execution_id = '102'");
     expect(old[0]?.error_summary).toBe("HTTP Request: Billing answered 500");
-    expect((await viewer.get(`/api/v1/flows/${P.flow.id}`)).verified_working_at_UTC).toBe("2026-11-22T07:00:01.000Z");
+    expect((await viewer.get(`/api/v1/flows/${P.flow.id}`)).verified_working_at_UTC).toBe(RUN_103.stoppedAt);
+    expect(r.success_count_7d).toBe(2);
+    expect(r.error_count_7d).toBe(1);
   });
 
   test("an unreachable engine is recorded on the link, not thrown", async () => {

@@ -21,6 +21,12 @@
 // 401 for a missing, unknown, revoked or expired token; 403 for a missing
 // scope; 404 for a project that does not exist, is archived or belongs to
 // another client than the token's (no existence leak); 409 while drift is off.
+//
+//   POST  /__test/reset-caches                 TEST ONLY: answers 404 unless the
+//                                               process runs with IMP_TEST_HOOKS=1;
+//                                               clears every in-memory cache and
+//                                               throttle registered in
+//                                               src/shared/testHooks.ts
 import { Elysia, t } from "elysia";
 import { db, type Row } from "../../db/client.ts";
 import { ConflictError, ForbiddenError, HttpError, NotFoundError, TooManyRequestsError, UnauthorizedError } from "../../shared/errors.ts";
@@ -31,12 +37,20 @@ import { hashToken, type TokenScope } from "./api-tokens.ts";
 import { deployFlow } from "../../deploy/run.ts";
 import { deployBody } from "./deploy.ts";
 import { sanitizeRequestId } from "../auth.ts";
+import { TEST_HOOKS_ENABLED, registerTestReset, runTestResets } from "../../shared/testHooks.ts";
 
 const tags = ["ci"];
 const CHECK_INTERVAL_MS = 30_000;
 const lastCheck = new Map<number, number>();
 const DEPLOY_INTERVAL_MS = 30_000;
 const lastDeploy = new Map<string, number>();
+
+/** Forget every throttle (tests only: ids restart when the test DB is reset). */
+export function resetCiThrottles(): void {
+  lastCheck.clear();
+  lastDeploy.clear();
+}
+registerTestReset(resetCiThrottles);
 
 async function authenticate(request: Request, scope: TokenScope): Promise<Row> {
   const h = request.headers.get("authorization") ?? "";
@@ -130,4 +144,11 @@ export const ciRoutes = new Elysia({ name: "ci" })
     params: t.Object({ stableId: t.String({ minLength: 1, maxLength: 32 }), flowStableId: t.String({ minLength: 1, maxLength: 32 }) }),
     body: deployBody,
     detail: { tags, summary: "Deploy the merged workflow of a flow to an environment (API token, scope deploy:write)" },
-  });
+  })
+  // Test-only hook (see the header). Lives here because the CI routes are
+  // mounted before the cookie authPlugin; without IMP_TEST_HOOKS=1 it is a 404
+  // like any unknown route.
+  .post("/__test/reset-caches", () => {
+    if (!TEST_HOOKS_ENABLED) throw new NotFoundError("not_found");
+    return { ok: true, resets: runTestResets() };
+  }, { detail: { hide: true } });

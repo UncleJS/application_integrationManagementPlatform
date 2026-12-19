@@ -35,9 +35,11 @@ import {
 import { N8nAdapter } from "../../adapters/n8n.ts";
 import { executionAdapterEnabled, syncImplementation } from "../../adapters/sync.ts";
 import { authPlugin, authorizeRow, requireAdmin, requireProjectManage, requireProjectRead } from "../auth.ts";
+import { manualThrottle } from "./drift.ts";
 import { idParams, literalUnion, numericParams, paginationQuery, pageClause, parsePagination, projectIdParams } from "../pagination.ts";
 
 const tags = ["execution"];
+const lastRefresh = new Map<number, number>();
 
 async function requireEnabled(): Promise<void> {
   if (!(await executionAdapterEnabled())) throw new ConflictError("execution_adapter_disabled");
@@ -346,9 +348,16 @@ export const executionRoutes = new Elysia({ name: "execution" })
     if (cur?.flow_archived_UTC != null || cur?.project_archived_UTC != null) {
       throw new ConflictError("the flow or its project is archived");
     }
-    const sync = await syncImplementation(params.id, actor);
+    // At most once per IMP_MANUAL_REFRESH_THROTTLE_MS per link (see drift.ts):
+    // a throttled refresh answers the stored state without calling the engine.
+    const slot = manualThrottle(lastRefresh, params.id);
+    if (!slot) {
+      return { ...(await loadImpl(params.id)), sync: { ok: false, throttled: true, message: "refreshed moments ago; try again in a few seconds" } };
+    }
+    let sync;
+    try { sync = await syncImplementation(params.id, actor); } catch (e) { slot(false); throw e; }
     return { ...(await loadImpl(params.id)), sync };
-  }, { params: idParams, detail: { tags, summary: "Re-read the workflow state and runs from the engine now (editor)" } })
+  }, { params: idParams, detail: { tags, summary: "Re-read the workflow state and runs from the engine now (editor; throttled per link)" } })
   .post("/flow-implementations/:id/archive", async ({ actor, params, requestId }) => {
     const projectId = await authorizeRow(actor, "flow_implementation", params.id, "write");
     await requireProjectManage(actor, projectId);

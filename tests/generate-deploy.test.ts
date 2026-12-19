@@ -9,7 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  adminClient, buildProject, clientFor, createClient, createUser, q, setupIntegrationFile, TestClient, USER_PASSWORD,
+  adminClient, buildProject, clientFor, createClient, createUser, exec, q, setupIntegrationFile, TestClient, USER_PASSWORD,
   type BuiltProject,
 } from "./helpers.ts";
 import { n8nDriftFacts } from "../src/adapters/driftFacts.ts";
@@ -56,6 +56,7 @@ const n8n = Bun.serve({
       if (!wf) return Response.json({ message: "not found" }, { status: 404 });
       if (m[2] === "activate" && activateFails) return Response.json({ message: "Workflow has issues: credentials missing" }, { status: 400 });
       if (m[2]) { wf.active = m[2] === "activate"; return Response.json(wf); }
+      if (req.method === "DELETE") { workflows.delete(wf.id); return Response.json(wf); }
       if (req.method === "PUT") {
         const body = await req.json() as any;
         Object.assign(wf, body, { versionId: `v-${wf.id}-${Date.now()}`, updatedAt: "2026-11-23T09:00:00.000Z" });
@@ -307,6 +308,56 @@ describe("deploy", () => {
     expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
     expect(calls.filter((c) => c.startsWith("PUT")).length).toBe(2);
     expect(workflows.size).toBe(2);
+  });
+
+  test("a design release keeps the generated sources the deploy reads (only IMP's own release paths are replaced)", async () => {
+    const src = `projects/${stable}/src/${flowStable}.json`;
+    expect(await show("main", src)).toContain("nodes");
+    const rel = await im.post(`/api/v1/projects/${P.projId}/releases`, {});
+    expect(rel.push).toMatchObject({ ok: true, status: "pushed" });
+    expect(await show("main", `projects/${stable}/release.json`)).toContain(`"project": "${stable}"`);
+    expect(await show("main", src)).toContain("nodes");
+    const r = await deploy({ environment: "DEV" });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: "ok", created: false });
+  });
+
+  test("a link to a workflow IMP did not deploy is never overwritten (409, nothing changed in n8n)", async () => {
+    const linked = (await viewer.get(`/api/v1/flows/${P.flow.id}/implementations`)).items[0];
+    await im.post(`/api/v1/flow-implementations/${linked.id}/archive`, {});
+    // A hand-made workflow in n8n, linked on the Implementation tab.
+    const hand = { id: "hand1", name: "Hand made", nodes: [], connections: {}, settings: {}, active: false, versionId: "v-hand1-1", updatedAt: "2026-11-23T08:00:00.000Z" };
+    workflows.set(hand.id, hand);
+    const own = await im.post(`/api/v1/flows/${P.flow.id}/implementations`, { environmentId: linked.environment_id, executionTargetId: devTarget.id, externalWorkflowId: hand.id });
+    calls.length = 0;
+    const r = await deploy({ environment: "DEV" });
+    expect(r.status).toBe(409);
+    expect(code(r)).toContain("linked_workflow_not_deployed");
+    expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+    expect(workflows.get(hand.id)).toEqual(hand);
+    // Back to the IMP-deployed workflow for the tests below.
+    await im.post(`/api/v1/flow-implementations/${own.id}/archive`, {});
+    workflows.delete(hand.id);
+    const back = await im.post(`/api/v1/flows/${P.flow.id}/implementations`, { environmentId: linked.environment_id, executionTargetId: devTarget.id, externalWorkflowId: linked.external_workflow_id });
+    expect(back.external_workflow_id).toBe(linked.external_workflow_id);
+    expect((await deploy({ environment: "DEV" })).body).toMatchObject({ status: "ok", created: false });
+  });
+
+  test("a link a deploy made stays deployable after that deploy stopped before recording success", async () => {
+    const linked = (await viewer.get(`/api/v1/flows/${P.flow.id}/implementations`)).items[0];
+    await im.post(`/api/v1/flow-implementations/${linked.id}/archive`, {});
+    const first = await deploy({ environment: "DEV" });
+    expect(first.body).toMatchObject({ status: "ok" });
+    const impl = (await q("SELECT id, linked_via, external_workflow_id FROM flow_implementation WHERE id = ?", [first.body.flowImplementationId]))[0]!;
+    expect(impl.linked_via).toBe("deploy");
+    // As if the process died after linking: no successful deployment recorded.
+    await exec("UPDATE workflow_deployment SET status = 'failed' WHERE workflow_id = ?", [impl.external_workflow_id]);
+    const again = await deploy({ environment: "DEV" });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ status: "ok", created: false, workflowId: impl.external_workflow_id });
+    // Links made on the Implementation tab stay 'manual'.
+    const hand = await q("SELECT linked_via FROM flow_implementation WHERE external_workflow_id = 'hand1'");
+    expect(hand.map((r) => r.linked_via)).toEqual(["manual"]);
   });
 
   test("TEST of a draft project is refused; approved, it needs a TEST target", async () => {

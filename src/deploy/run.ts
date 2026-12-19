@@ -27,7 +27,7 @@ import type { Actor } from "../repo/context.ts";
 import { withAudit } from "../repo/withAudit.ts";
 import { assertProjectWritable, projectLockState } from "../repo/scope.ts";
 import { AdapterError, adapterFor, type ExecutionAdapter, type WorkflowDefinition } from "../adapters/execution.ts";
-import { resolveGitTarget, serialized } from "../adapters/release.ts";
+import { LOCK_NS, resolveGitTarget, serializedLocked } from "../adapters/release.ts";
 import { GitError, readFromBranch } from "../adapters/git.ts";
 import { findSecretLikeValues } from "../adapters/workflowExport.ts";
 import { syncImplementation } from "../adapters/sync.ts";
@@ -91,8 +91,13 @@ export function parseWorkflowFile(text: string | null, label: string): WorkflowD
       }
     }
   }
+  // The whole node (parameters, notes, pinned values, …), not only its
+  // parameters; credential references were checked above.
   const secrets = [
-    ...w.nodes.flatMap((n: Obj) => findSecretLikeValues(n.parameters ?? {}, `${n.name}.parameters`)),
+    ...w.nodes.flatMap((n: Obj) => {
+      const { credentials: _credentials, ...rest } = n;
+      return findSecretLikeValues(rest, String(n.name));
+    }),
     ...(w.settings && typeof w.settings === "object" ? findSecretLikeValues(w.settings, "settings") : []),
   ];
   if (secrets.length > 0) {
@@ -143,7 +148,7 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
   ))[0];
   if (!env) throw new ValidationError(`environment ${envCode} is not defined in this project`, { field: "environment" });
 
-  return serialized(running, Number(flow.id), async () => {
+  return serializedLocked(running, LOCK_NS.deploy, Number(flow.id), async () => {
     const base = { projectId, flowId: Number(flow.id), environmentId: Number(env.id), via: req.via, requestId: req.requestId };
     const refuse = async (status: number, message: string, details: Obj, extra: Obj = {}): Promise<never> => {
       await recordAttempt(req.actor, { ...base, ...extra, status: "refused", message });
@@ -189,7 +194,7 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
 
     // ── Target ────────────────────────────────────────────────────────────
     const link = (await db.query(
-      `SELECT fi.id, fi.external_workflow_id, t.* , fi.id AS impl_id, t.id AS target_id
+      `SELECT fi.id, fi.external_workflow_id, t.* , fi.id AS impl_id, fi.linked_via, t.id AS target_id
          FROM flow_implementation fi JOIN execution_target t ON t.id = fi.execution_target_id
         WHERE fi.flow_id = ? AND fi.environment_id = ? AND fi.archived_at_UTC IS NULL`,
       [flow.id, env.id],
@@ -212,6 +217,23 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
       target = t;
     }
     const targetId = Number(target.target_id);
+    // Only a workflow IMP deployed for this flow is ever overwritten: a link
+    // to a hand-made workflow (linked on the Implementation tab) is refused
+    // before anything in n8n changes. IMP's own are a link a deploy made
+    // (even one that failed or stopped after linking), and a workflow a
+    // successful deploy of this flow recorded for this environment and target.
+    if (link) {
+      const owned = link.linked_via === "deploy" || (await db.query(
+        `SELECT 1 AS ok FROM workflow_deployment
+          WHERE flow_id = ? AND environment_id = ? AND execution_target_id = ? AND workflow_id = ? AND status = 'ok' LIMIT 1`,
+        [flow.id, env.id, targetId, String(link.external_workflow_id)],
+      ))[0];
+      if (!owned) {
+        return refuse(409, "linked_workflow_not_deployed", {
+          message: `the linked workflow ${String(link.external_workflow_id)} was not deployed by IMP, so it is not overwritten; unlink it on the Implementation tab to deploy a new workflow next to it`,
+        }, { ...at, targetId });
+      }
+    }
     let adapter: ExecutionAdapter;
     try { adapter = adapterFor(target as any); } catch (e) {
       return refuse(409, "no_deploy_target", { message: engineMessage(e) }, { ...at, targetId });
@@ -227,6 +249,7 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
     let activated = false;
     let activationError: string | null = null;
     let created = false;
+    let errorCreated = false;
     try {
       const prev = (await db.query(
         `SELECT status, flow_implementation_id, workflow_id, error_workflow_id FROM workflow_deployment
@@ -242,7 +265,7 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
         }
       };
       if (prev?.error_workflow_id) errorWorkflowId = (await reuse(String(prev.error_workflow_id), errWf))?.id ?? null;
-      errorWorkflowId ??= (await adapter.createWorkflow(errWf)).id;
+      if (!errorWorkflowId) { errorWorkflowId = (await adapter.createWorkflow(errWf)).id; errorCreated = true; }
       main.settings = { ...(main.settings ?? {}), errorWorkflow: errorWorkflowId };
       let wf;
       if (workflowId) {
@@ -262,7 +285,7 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
 
       if (implId == null) {
         const linked = wf;
-        const ins = await withAudit({
+        const ins = await withAudit<{ id: number }>({
           actor: req.actor, entityType: "flow_implementation", action: "create", table: "flow_implementation", projectId, requestId: req.requestId,
           run: async (conn) => {
             await assertProjectWritable(conn, projectId, { allowLocked: true });
@@ -273,13 +296,29 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
             return {
               id: await conn.insertReturningId(
                 `INSERT INTO flow_implementation (flow_id, environment_id, execution_target_id, external_workflow_id, external_url,
-                   workflow_name, workflow_active, workflow_updated_at_UTC, linked_UTC, linked_by, created_at_UTC, updated_at_UTC)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), ?, now(), now())`,
+                   workflow_name, workflow_active, workflow_updated_at_UTC, linked_UTC, linked_by, linked_via, created_at_UTC, updated_at_UTC)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), ?, 'deploy', now(), now())`,
                 [flow.id, env.id, targetId, linked.id, linked.url.slice(0, 1000), linked.name.slice(0, 255), linked.active,
                   linked.updatedAtUTC, req.actor.kind === "user" ? req.actor.userId : null],
               ),
             };
           },
+        }).catch(async (e) => {
+          // Another deploy linked a workflow meanwhile: remove what this
+          // attempt created, so no untracked copy stays in n8n (best effort).
+          if (e instanceof ConflictError) {
+            const drop = [...(created ? [linked.id] : []), ...(errorCreated && errorWorkflowId ? [errorWorkflowId] : [])];
+            for (const id of drop) {
+              try {
+                await adapter.deleteWorkflow(id);
+                if (id === workflowId) workflowId = null;
+                if (id === errorWorkflowId) errorWorkflowId = null;
+              } catch (de) {
+                log.warn("could not delete orphan workflow after a link conflict", { flowId: flow.id, workflowId: id, message: (de as Error)?.message });
+              }
+            }
+          }
+          throw e;
         });
         implId = ins.id;
       }
@@ -321,7 +360,7 @@ export async function deployFlow(req: DeployRequest): Promise<DeployResult> {
       if (e instanceof HttpError) throw e;
       throw new HttpError(502, "engine_unavailable", { message });
     }
-  });
+  }, () => new ConflictError("deploy_in_progress", { code: "deploy_in_progress", message: "another deploy of this flow is running; try again shortly" }));
 }
 
 const DEPLOY_SELECT = `

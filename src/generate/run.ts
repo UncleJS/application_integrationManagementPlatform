@@ -28,7 +28,7 @@ import { projectLockState } from "../repo/scope.ts";
 import { loadDesign } from "../api/export/load.ts";
 import { serializeDesign } from "../api/export/serialize.ts";
 import { runCompletenessCheck } from "../validate/completeness.ts";
-import { createRelease, gitTargetEnabled, projectPrefix, pushInBackground, resolveGitTarget, serialized } from "../adapters/release.ts";
+import { createRelease, gitTargetEnabled, LOCK_NS, projectPrefix, pushInBackground, resolveGitTarget, serializedLocked } from "../adapters/release.ts";
 import { executionAdapterEnabled } from "../adapters/sync.ts";
 import { GitError, publishBranch } from "../adapters/git.ts";
 import { openPullRequest, supportsPullRequests } from "../adapters/gitHost.ts";
@@ -140,7 +140,7 @@ export async function generateForFlow(opts: { actor: Actor; flowId: number; requ
   const target = await resolveGitTarget(db, Number(project.id));
   if (!target) throw new ConflictError("no Git target is configured for this project's client (ask a platform admin)", { code: "no_git_target" });
 
-  return serialized(running, Number(project.id), async () => {
+  return serializedLocked(running, LOCK_NS.generate, Number(project.id), async () => {
     const rel = await currentRelease(opts.actor, Number(project.id), opts.requestId);
     const runtime = await transformRuntime();
     const sk = generateSkeleton({ design: rel.design, flowStableId: String(flow.stable_id), releaseTag: rel.tag, runtime });
@@ -162,8 +162,10 @@ export async function generateForFlow(opts: { actor: Actor; flowId: number; requ
       },
     });
     return deliver(id, sk);
-  });
+  }, generateBusy);
 }
+
+const generateBusy = () => new ConflictError("generate_in_progress", { code: "generate_in_progress", message: "another generate of this project is running; try again shortly" });
 
 /** Push and open the PR of a pending or failed generation again. */
 export async function retryGeneration(id: number): Promise<GenerationResult> {
@@ -177,11 +179,11 @@ export async function retryGeneration(id: number): Promise<GenerationResult> {
   if (!projectLockState(project)) {
     throw new ConflictError("generate_requires_approval: approve or lock the project first", { code: "generate_requires_approval" });
   }
-  return serialized(running, Number(g.project_id), async () => {
+  return serializedLocked(running, LOCK_NS.generate, Number(g.project_id), async () => {
     const rel = await releaseDesign(Number(g.design_release_id));
     const sk = generateSkeleton({ design: rel.design, flowStableId: String(flow.stable_id), releaseTag: rel.tag, runtime: await transformRuntime() });
     return deliver(id, sk);
-  });
+  }, generateBusy);
 }
 
 async function record(id: number, f: { status: string; message: string | null; commitSha?: string | null; prNumber?: number | null; prUrl?: string | null }) {

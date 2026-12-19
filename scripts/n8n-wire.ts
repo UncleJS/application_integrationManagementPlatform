@@ -150,7 +150,7 @@ async function wireImp(enable: boolean): Promise<void> {
   const call = async (method: string, path: string, json?: unknown) => {
     const r = await fetch(`${api}${path}`, {
       method,
-      headers: { accept: "application/json", ...(json !== undefined ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) },
+      headers: { accept: "application/json", origin: new URL(api).origin, ...(json !== undefined ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}) },
       body: json !== undefined ? JSON.stringify(json) : undefined,
     });
     for (const c of r.headers.getSetCookie?.() ?? []) if (c.startsWith("imp_session=")) cookie = c.split(";")[0]!;

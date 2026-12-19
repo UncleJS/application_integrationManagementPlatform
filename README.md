@@ -42,13 +42,11 @@ Detailed documentation lives in [`docs/`](docs/README.md).
 
 ## Architecture in one paragraph
 
-Everything is **design data** stored in PostgreSQL 18: project, user and contact details, system, endpoint, connection, mapping, flow, firewall rule, credential location, RACI, requirements, risks, … The API (Elysia) and the web server (Vite) run as two processes inside the single `imp-dev` container; there is no execution engine or worker. Secrets are never stored: a credential location holds only the *name* of an environment variable that documents where a secret lives. Data is archive-only (`archived_at_UTC IS NULL` = active; the app never issues `DELETE` on configuration). Every UTC datetime column ends in `_UTC`. Access is role-based: projects are grouped into **clients**, and roles are granted to a user or a group on a client or a project (`role_assignment`); each project has one integration manager, and global admins bypass all of it (see [Access control](#access-control-clients-groups-and-roles)).
+Everything is **design data** stored in PostgreSQL 18: project, user and contact details, system, endpoint, connection, mapping, flow, firewall rule, credential location, RACI, requirements, risks, … A single Bun process (Elysia) inside the `imp-dev` container serves both the built web UI and the API, so the browser talks to one origin; there is no execution engine or worker. PostgreSQL (rather than MariaDB) was chosen because the design relies on `jsonb`, `timestamptz` and partial unique indexes (uniqueness among non-archived rows only, for archive-only data), and the optional n8n and Forgejo share the same PostgreSQL server. Secrets are never stored: a credential location holds only the *name* of an environment variable that documents where a secret lives. Data is archive-only (`archived_at_UTC IS NULL` = active; the app never issues `DELETE` on configuration). Every UTC datetime column ends in `_UTC`. Access is role-based: projects are grouped into **clients**, and roles are granted to a user or a group on a client or a project (`role_assignment`); each project has one integration manager, and global admins bypass all of it (see [Access control](#access-control-clients-groups-and-roles)).
 
 ```mermaid
 flowchart LR
-  Browser -->|":28600"| Vite["Vite (web)"]
-  Browser -->|":28601"| API["Elysia API"]
-  Vite -->|"/api proxy"| API
+  Browser -->|":28600 (UI + API)"| API["imp-dev: Bun process (built UI + Elysia API)"]
   API -->|"127.0.0.1:5432"| DB[("PostgreSQL 18")]
 ```
 
@@ -60,18 +58,18 @@ flowchart LR
 |---|---|---|---|
 | `imp-pod` (pod) | — | publishes `0.0.0.0:28600` (web, network-reachable) and `127.0.0.1:28601` (API, loopback) only | one pod, no host network |
 | `imp-postgres` | `localhost/imp-postgres:latest` (built from `db/Containerfile`, `FROM postgres:18.7`) | `5432`, pod-internal only, never published | named volume `imp-postgres-data`; server and app-role time zone UTC; first-init script `db/initdb/10-imp-role.sh` creates the app role and database; health check `pg_isready` |
-| `imp-dev` | `localhost/imp-dev:latest` | 28600, 28601 (via the pod) | waits for the DB, runs migrations and the bootstrap admin, then API + Vite; named volume `imp-workspace` at `/workspace-state` |
+| `imp-dev` | `localhost/imp-dev:latest` | 28600, 28601 (via the pod) | waits for the DB, runs migrations and the bootstrap admin, then one Bun process serving the built UI and the API on both ports; named volume `imp-workspace` at `/workspace-state` |
 
-The units live in [`quadlet/`](quadlet/) and carry the label `io.imp.project=imp`. No bind mounts: the source is `COPY`d into the image at build time (UBI 10.3 minimal + Bun 1.4.4, checksum-verified, running as the non-root user `bun`). There is no hot reload: after a code change run `./scripts/restart.sh --build` (or `./scripts/build.sh && ./scripts/restart.sh`).
+The units live in [`quadlet/`](quadlet/) and carry the label `io.imp.project=imp`. No bind mounts: the source is `COPY`d into the image at build time (UBI 10.3 minimal + Bun 1.4.4, checksum-verified, running as the non-root user `bun`). There is no hot reload and no Vite dev server in the container (the UI is built into the image): after any code or UI change run `./scripts/restart.sh --build` (or `./scripts/build.sh && ./scripts/restart.sh`).
 
 [↑ Back to TOC](#table-of-contents)
 
 ## Tech stack
 
 - **Runtime:** Bun 1.4.4
-- **API:** Elysia + OpenAPI (spec at `/openapi.json`, Swagger UI at `/docs`; both return 404 when `IMP_NODE_ENV=production`)
+- **API:** Elysia + OpenAPI (spec at `/openapi.json`, Swagger UI at `/docs`; both are served only when `IMP_API_DOCS=1`, default off in every environment)
 - **DB:** PostgreSQL 18 through Bun's built-in SQL client (`src/db/client.ts`; `?` placeholders are rewritten to `$n`, sessions run at UTC), with a single hand-written baseline migration `src/db/migrations/0001_initial.sql`. PostgreSQL folds `created_at_UTC` to lowercase on disk; the client maps `_utc` keys back to `_UTC`.
-- **Frontend:** React 18 + Vite + TypeScript + Tailwind; dark theme by default with a light toggle in the header (saved in `localStorage`)
+- **Frontend:** React 18 + TypeScript + Tailwind, built with Vite at image build time and served by the API process; dark theme by default with a light toggle in the header (saved in `localStorage`)
 - **Auth:** local email + password (argon2id via `Bun.password`), HttpOnly session cookie `imp_session` (12 h), global roles `admin | editor | viewer`, client roles `client_admin | editor | viewer` and project roles `integration_manager | editor | viewer`, granted to users or groups; temporary passwords force a change at first sign-in
 - **Containers:** rootless Podman + systemd user services via Quadlet
 
@@ -93,17 +91,26 @@ cp .env.postgres.example .env.postgres  # database secrets (imp-postgres only)
 ./scripts/logs.sh         # follow the imp-dev logs
 ```
 
-Each container gets only its own secrets. In `.env.postgres`, set `POSTGRES_PASSWORD` (the PostgreSQL superuser; only `imp-postgres` reads this file). Set `IMP_DB_PASSWORD` (the app role, created on the first start of an empty data volume; changing it later needs an `ALTER ROLE` or `./scripts/uninstall.sh --purge`) to the same value in both files; `install.sh` and `start.sh` refuse to run if `IMP_DB_NAME`, `IMP_DB_USER` or `IMP_DB_PASSWORD` differ. In `.env`, also set `IMP_SESSION_SECRET` and `IMP_BOOTSTRAP_ADMIN_PASSWORD` (at least 12 characters). Add every address people use to reach the web UI to `IMP_CORS_ORIGINS`, or logins from other machines get 403. Both env files stay out of git.
+Each container gets only its own secrets. In `.env.postgres`, set `POSTGRES_PASSWORD` (the PostgreSQL superuser; only `imp-postgres` reads this file). Set `IMP_DB_PASSWORD` (the app role, created on the first start of an empty data volume; changing it later needs an `ALTER ROLE` or `./scripts/uninstall.sh --purge`) to the same value in both files; `install.sh` and `start.sh` refuse to run if `IMP_DB_NAME`, `IMP_DB_USER` or `IMP_DB_PASSWORD` differ. In `.env`, also set `IMP_SESSION_SECRET` and `IMP_BOOTSTRAP_ADMIN_PASSWORD` (at least 12 characters). People can reach the web UI by any address of the host (for example `http://192.168.1.20:28600`): the browser talks to one origin, so nothing needs to be added to `IMP_CORS_ORIGINS` (that variable is only for other front ends calling cross-origin). Both env files stay out of git.
+
+Optional `.env` settings added with the single-origin serving model:
+
+- `IMP_API_DOCS=1` serves Swagger UI (`/docs`) and `/openapi.json`; default off in every environment, including production. `.env.example` sets it for development.
+- `IMP_WEB_DIST` overrides the path of the built web UI. `IMP_WEB_LISTEN` is internal: `scripts/dev-entrypoint.sh` sets it so the same process also serves the app on `IMP_WEB_PORT` (28600).
+- `IMP_OUTBOUND_BLOCK_PRIVATE=1` also blocks outbound calls to n8n and Git targets that resolve to loopback, RFC 1918 or IPv6 ULA addresses (link-local and cloud metadata addresses are always blocked). Leave it unset when using the bundled loopback n8n/Forgejo. Target base URLs must use https unless the host is loopback.
+- `IMP_TRUSTED_PROXY=1` trusts `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy you control; default off (the headers are ignored).
+- `IMP_LOGIN_MAX_ATTEMPTS_PER_IP` limits failed logins per IP across all emails within `IMP_LOGIN_WINDOW_MINUTES` (default 15); unset uses the built-in default. Attempts are stored in the `login_attempt` table, so limits survive restarts.
+- `IMP_MANUAL_REFRESH_THROTTLE_MS` is the minimum time between manual Refresh calls to n8n (default 30000).
 
 **Upgrading from a MariaDB install:** there is no data copy. Run `./scripts/uninstall.sh --purge`, then `./scripts/install.sh`, `./scripts/start.sh` and `./scripts/seed.sh` again (legacy MariaDB and stub units, containers and the `imp-mariadb-data` volume are removed by these scripts; the volume only with `--purge`).
 
-`./scripts/install.sh` renders the units from `quadlet/` (replacing `@REPO_DIR@`) into `~/.config/containers/systemd/` and runs `systemctl --user daemon-reload`. It does not start anything. When `imp-dev` starts it waits for PostgreSQL, applies migrations, creates the bootstrap admin, and launches the API and Vite.
+`./scripts/install.sh` renders the units from `quadlet/` (replacing `@REPO_DIR@`) into `~/.config/containers/systemd/` and runs `systemctl --user daemon-reload`. It does not start anything. When `imp-dev` starts it waits for PostgreSQL, applies migrations, creates the bootstrap admin, and launches one Bun process that serves the built UI and the API.
 
 Once it is up:
 
 - Web UI: <http://localhost:28600>
-- API: <http://localhost:28601>
-- API docs (Swagger UI, non-production only): <http://localhost:28601/docs>
+- API: <http://localhost:28601> (the same app is also served on 28600)
+- API docs (Swagger UI, only when `IMP_API_DOCS=1`, which `.env.example` sets for development): <http://localhost:28601/docs>
 - Login: the `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD` you set in `.env`
 
 [↑ Back to TOC](#table-of-contents)
@@ -163,7 +170,7 @@ See the [user guide](docs/user-guide.md) for a walkthrough.
 
 ### From the API
 
-OpenAPI spec at `/openapi.json` (non-production). Login via `POST /api/v1/auth/login` (sets the `imp_session` cookie); all other endpoints except `/health` expect the cookie. Unsafe methods from a browser must come from an origin listed in `IMP_CORS_ORIGINS`. Lists are paged with `limit` / `offset` (default 100, max 1000). `GET /api/v1/projects/:projectId/relationship-map` returns the project's relationship map as `{nodes, edges}` (any project member; non-members get 404). `GET /api/v1/projects/:projectId/export.pdf`, `export.json` and `export.yaml` return the design as a download (project members with the export permission). See [Completeness checks, mapping preview and export](#completeness-checks-mapping-preview-and-export). See the [API reference](docs/api-reference.md).
+OpenAPI spec at `/openapi.json` (only when `IMP_API_DOCS=1`). Login via `POST /api/v1/auth/login` (sets the `imp_session` cookie); all other endpoints except `/health` expect the cookie. Unsafe methods (POST/PUT/PATCH/DELETE) need an `Origin` (or `Referer`) that is the same origin as the request or listed in `IMP_CORS_ORIGINS`; scripts that use the session cookie must send an allowed `Origin` header, while Bearer-token requests are unaffected. Lists are paged with `limit` / `offset` (default 100, max 1000). `GET /api/v1/projects/:projectId/relationship-map` returns the project's relationship map as `{nodes, edges}` (any project member; non-members get 404). `GET /api/v1/projects/:projectId/export.pdf`, `export.json` and `export.yaml` return the design as a download (project members with the export permission). See [Completeness checks, mapping preview and export](#completeness-checks-mapping-preview-and-export). See the [API reference](docs/api-reference.md).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -199,6 +206,8 @@ ACME projects seeded before migration 0007 have no hostnames or IPs. Fill them i
 A user's effective project role is the highest of their direct and group grants on the project and on its client (client admin counts as integration manager). Projects the user cannot see answer 404, actions they may not take answer 403. Every user has a password (entered, or a generated random 50-character one shown once); a generated or reset password must be changed at first sign-in before any other request works (403 `password_change_required`). A user with login off cannot sign in at all (generic 401). The UI hides controls by role, but the server enforces every rule. See the [user guide](docs/user-guide.md#11-roles-and-permissions).
 
 An integration manager or a platform admin can **lock** a project against design edits (an admin lock can only be removed by an admin), and an approved project is locked until it is moved back to draft or in review. Access management keeps working while locked. See [Locking a project](docs/user-guide.md#131-locking-a-project).
+
+A project can only be approved by its integration manager or an admin. Granting a project role that includes the export permission requires the integration manager (or an admin).
 
 ```mermaid
 flowchart LR
@@ -312,7 +321,7 @@ CI deploys through IMP too: `POST /api/v1/ci/projects/<PROJECT>/flows/<FLOW>/dep
 - `src/api/server.ts`, `src/api/auth.ts`, `src/api/routes/*.ts` — Elysia routes, authorization, OpenAPI spec; `src/api/export/` — design export (PDF, JSON, YAML)
 - `src/validate/completeness.ts` — completeness checks
 - `src/mapping/` — `transform.ts` (pure field-rule transforms) and `load.ts` (mapping preview)
-- `src/web/` — React app (Vite + Tailwind, theme tokens in `styles.css` / `tailwind.config.ts`); `src/web/access.ts` holds the UI-side role helpers, `src/web/screens/admin/` the Users and Groups pages
+- `src/web/` — React app (Tailwind, built with Vite; theme tokens in `styles.css` / `tailwind.config.ts`); `src/web/access.ts` holds the UI-side role helpers, `src/web/screens/admin/` the Users and Groups pages
 - `tests/` — `bun:test` suite
 
 [↑ Back to TOC](#table-of-contents)
@@ -341,7 +350,7 @@ More in the [operations guide](docs/operations.md).
 
 - **Authorization:** non-members get 404 for a project's rows; viewers get 403 on writes; project archive/restore is admin-only. Exports need the export permission.
 - **Sessions & login:** session tokens are stored as SHA-256; the session is rotated at login; login failures are rate-limited per IP + email (`IMP_LOGIN_MAX_ATTEMPTS` per 15 minutes → 429); the bootstrap admin password has no default and must be at least 12 characters.
-- **Browser hardening:** CORS allow-list from `IMP_CORS_ORIGINS`; unsafe requests from other origins get 403 `origin_not_allowed`; `/docs` and `/openapi.json` are off in production.
+- **Browser hardening:** unsafe requests whose `Origin` (or `Referer`) is neither same-origin nor in `IMP_CORS_ORIGINS` get 403 `origin_not_allowed`; session-cookie requests with neither header get 403 `origin_required`; `/docs` and `/openapi.json` are served only when `IMP_API_DOCS=1`.
 - **Secrets:** credential env-var names are restricted to `IMP_SYS_*`.
 - **API:** consistent error shape `{error, details?}` (422 for validation), `limit`/`offset` paging with stable ordering, audit scoped by project, PATCH `null` clears a field.
 - **Database:** PostgreSQL 18 with a single baseline migration; UTC enforced on the server and the app role; foreign keys and indexes.
@@ -352,7 +361,7 @@ More in the [operations guide](docs/operations.md).
 
 ## Design decisions
 
-- The Vite dev server and the API run in the single `imp-dev` container during development (one fewer hop for iteration). A production split means separate API and web units in the same pod (see the [operations guide](docs/operations.md#production-split)).
+- One Bun process in the single `imp-dev` container serves the built UI and the API on the same origin (no Vite dev server, no proxy). A production split means separate API and web units in the same pod (see the [operations guide](docs/operations.md#production-split)).
 - IMP is a design platform, not an executor. Running integrations is left to whatever runs them; the optional n8n adapter only links and observes (Phase 1), the optional Git target only commits and tags design releases (Phase 2), the drift check only compares the two (Phase 3), and generate and deploy (Phase 4) delivers a reviewed workflow skeleton through Git and deploys it to n8n only through IMP; see [`docs/integration-adapters-design.md`](docs/integration-adapters-design.md).
 - The database is PostgreSQL 18 for everything. There is no data copy from older MariaDB installs: purge and re-seed.
 - The v1 secret handling is name-only: the DB records which environment variable documents a secret, never the value.

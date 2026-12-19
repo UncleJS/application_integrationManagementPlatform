@@ -60,7 +60,7 @@ graph TB
   subgraph host["Host (user session, rootless Podman)"]
     subgraph pod["imp-pod (Podman pod)"]
       pg["imp-postgres<br/>localhost/imp-postgres:latest (PostgreSQL 18)<br/>pod-internal :5432, UTC"]
-      dev["imp-dev<br/>localhost/imp-dev:latest<br/>API :28601 + Vite :28600"]
+      dev["imp-dev<br/>localhost/imp-dev:latest<br/>one Bun process<br/>built UI + API on :28600 and :28601"]
     end
     workspaceVol[("imp-workspace<br/>named volume")]
     pgVol[("imp-postgres-data<br/>named volume")]
@@ -75,10 +75,10 @@ graph TB
   pg -. EnvironmentFile .-> envFile
 ```
 
-The pod publishes two ports. The web UI is reachable from the network; the API stays on loopback (the web UI proxies `/api` and `/docs` to it):
+The pod publishes two ports, and both are served by the same Bun process (`src/api/server.ts`), which delivers the built web UI and the API. The browser talks to one origin; there is no Vite dev server and no proxy in the container:
 
-- `0.0.0.0:28600`: the Vite dev server (web UI). Every address people use must be listed in `IMP_CORS_ORIGINS`
-- `127.0.0.1:28601`: the API
+- `0.0.0.0:28600` (`IMP_WEB_PORT`): the app, reachable from the network. Any address people use (for example `http://192.168.1.20:28600`) is same-origin, so it needs no entry in `IMP_CORS_ORIGINS`
+- `127.0.0.1:28601` (`IMP_API_PORT`): the same app, loopback only
 
 PostgreSQL on 5432 stays **inside the pod** and is never published. `imp-dev` reaches it over `127.0.0.1:5432`.
 
@@ -92,7 +92,7 @@ The unit files live in `quadlet/` in the repo. `./scripts/install.sh` copies the
 |---|---|---|
 | `imp-pod.pod` | Pod | The pod. Publishes `0.0.0.0:28600` and `127.0.0.1:28601`, labelled `io.imp.project=imp` |
 | `imp-postgres.container` | Container | PostgreSQL 18 from `localhost/imp-postgres:latest` (the official image plus the first-init script in `db/`), started with `-c timezone=UTC -c log_timezone=UTC`. Data volume at `/var/lib/postgresql`. Health check: `pg_isready` |
-| `imp-dev.container` | Container | The application container (API and Vite) from `localhost/imp-dev:latest`. Starts after PostgreSQL |
+| `imp-dev.container` | Container | The application container (one Bun process serving the built UI and the API) from `localhost/imp-dev:latest`. Starts after PostgreSQL |
 | `imp-workspace.volume` | Volume | Named volume mounted at `/workspace-state` in `imp-dev` |
 | `imp-postgres-data.volume` | Volume | Named volume for the PostgreSQL data directory |
 
@@ -115,7 +115,7 @@ The image is built from `Containerfile`:
 - UBI 10 minimal base with a pinned Bun 1.4.4. The downloaded Bun is checked against its `SHASUMS256.txt`.
 - Runs as the non-root user `bun` (UID 10001).
 - Installs dependencies with `bun install --frozen-lockfile` against `bun.lock`.
-- Copies `src/`, `scripts/` and `tests/` into the image.
+- Copies `src/`, `scripts/` and `tests/` into the image and builds the web UI at image build time (`bun x vite build --config src/web/vite.config.ts`, output `src/web/dist`; `IMP_WEB_DIST` overrides the path).
 
 Before anything starts, `scripts/dev-entrypoint.sh`:
 
@@ -123,18 +123,22 @@ Before anything starts, `scripts/dev-entrypoint.sh`:
 2. Runs `scripts/migrate.ts`, which applies any pending SQL migrations from `src/db/migrations/`.
 3. Runs `scripts/bootstrap-admin.ts`. It's idempotent: it creates the admin user only if no user with that email exists.
 
-It then starts two long-running processes:
+It then starts one long-running process: the **Bun server** (`src/api/server.ts`), started with `IMP_WEB_LISTEN=1`. It listens on `IMP_API_PORT` (28601, published on `127.0.0.1` only) and, because of that flag, also on `IMP_WEB_PORT` (28600, published on `0.0.0.0`). Both ports serve the same app: the built web UI and the API.
 
-1. The **API server** (`bun run src/api/server.ts`) on port 28601.
-2. The **Vite dev server** (`bun x vite --config src/web/vite.config.ts --host 0.0.0.0 --port 28600`) for the web UI.
+Static serving rules:
 
-If either process exits, the entrypoint stops the other and exits non-zero, so systemd restarts the whole container as one unit. `SIGTERM` and `SIGINT` are forwarded to both.
+- Only `GET` and `HEAD`. `/assets/*` gets `Cache-Control: public, max-age=31536000, immutable`; `index.html` and other files get `no-cache`.
+- An unknown non-API path requested with `Accept: text/html` gets `index.html` (SPA fallback). An unknown `/api` path keeps the JSON `404`.
+- Paths with dot segments or dot files, NUL bytes or backslashes are refused.
+- HTML responses carry `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY` and the CSP `frame-ancestors 'none'; base-uri 'self'; object-src 'none'`.
+
+If the process exits, the entrypoint exits non-zero, so systemd restarts the container. `SIGTERM` and `SIGINT` are forwarded to it. The second API instance started by `scripts/test.sh` (port 28611) does not set `IMP_WEB_LISTEN`, so it binds only 28611 (and still serves the built UI there).
 
 [↑ Back to TOC](#table-of-contents)
 
 ### Production split
 
-A real deployment shouldn't run the Vite dev server. The usual split runs the API and a static build of the web UI as separate units from the same image, plus a one-shot migration unit that the API depends on. They share the same pod, `.env` and database. See [`operations.md`](./operations.md#production-split) for the concrete unit files.
+The dev container already serves the built UI and the API from one process. A production deployment may still split them: the API and a static copy of the web UI as separate units from the same image, plus a one-shot migration unit that the API depends on. They share the same pod, `.env` and database. See [`operations.md`](./operations.md#production-split) for the concrete unit files.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -144,11 +148,11 @@ Inside the application container, the code is split into layers:
 
 ```mermaid
 graph LR
-  subgraph web["Web (Vite + React + Tailwind)"]
+  subgraph web["Web (React + Tailwind, built with Vite)"]
     pages["Screens<br/>ProjectList, ProjectShell, ProjectOverview,<br/>EntityScreen, Flows, FlowDetail, Completeness,<br/>RelationshipMap, Raci, Audit, Admin, Login"]
     comps["Components<br/>EntityTable, EntityForm, DateTimeInput,<br/>Modal, Pager, ThemeToggle, Footer, ui"]
   end
-  subgraph api["API (Elysia + Swagger)"]
+  subgraph api["API (Elysia, optional Swagger)"]
     routes["Routes /api/v1/*<br/>24 modules in src/api/routes/"]
     authplugin["authPlugin<br/>imp_session cookie to Actor"]
     authz["auth.ts<br/>requireProjectRole, authorizeRow"]
@@ -185,7 +189,7 @@ graph LR
 
 ### Web
 
-`src/web/` is a Vite + React + TypeScript + Tailwind app.
+`src/web/` is a React + TypeScript + Tailwind app, built with Vite at image build time and served as static files by the API process. The Vite dev server config remains only as an optional local aid (it binds `127.0.0.1`, and its `fs.allow` is limited to `src/web`, `docs/user-guide.md` and `node_modules`). Links built from server data are rendered only when they are `http` or `https` (`src/web/safeHref.ts`).
 
 **Theme.** The design tokens are CSS variables in `src/web/styles.css`: `--bg`, `--surface`, `--elevated`, `--border`, `--fg`, `--accent`, `--accent-hover`, `--accent-fg`, `--success`, `--warning`, `--danger`, `--danger-hover`, `--archived`, `--backdrop`.
 - Dark is the default (`:root, [data-theme="dark"]`); light is `[data-theme="light"]`.
@@ -208,9 +212,10 @@ Timestamps arrive from the API in UTC. The UI shows them in the viewer's local t
 ```ts
 new Elysia()
   .use(cors({ origin: (req) => allowed(req.headers.get("origin")), credentials: true }))
-  .onRequest(/* production: 404 for /docs, /docs/*, /openapi.json */)
-  .onRequest(/* unsafe method + foreign Origin → 403 origin_not_allowed */)
+  .onRequest(/* unless IMP_API_DOCS=1: 404 for /docs, /docs/*, /openapi.json */)
+  .onRequest(/* unsafe method + foreign Origin → 403 origin_not_allowed; no Origin/Referer + session cookie → 403 origin_required */)
   .use(swagger({ path: "/docs", documentation: { tags: [...] } }))
+  .onRequest(/* GET/HEAD static files from the built UI, SPA fallback */)
   .onError(/* HttpError → status; VALIDATION → 422; PARSE → 400; NOT_FOUND → 404; else 500 */)
   .get("/health", () => ({ ok: true }))
   .get("/openapi.json", ...)
@@ -220,12 +225,12 @@ new Elysia()
     .use(projectRoutes)
     /* ...one .use() per route module... */
   )
-  .listen({ port: 28601, hostname: "0.0.0.0" });
+  .listen({ port: 28601 }); // plus IMP_WEB_PORT when IMP_WEB_LISTEN=1
 ```
 
-- **CORS** is an allow-list taken from `IMP_CORS_ORIGINS` (default `http://localhost:28600`). On top of it, a state-changing request whose `Origin` isn't on the list gets `403` before any route runs.
-- **Swagger UI and the OpenAPI JSON** are dev-only. With `IMP_NODE_ENV=production` they return `404`.
-- **Sessions.** The session cookie is `imp_session`: HttpOnly, `SameSite=Lax`, `Secure` in production or over HTTPS, 12-hour TTL. Login is rate-limited per IP + email (`IMP_LOGIN_MAX_ATTEMPTS`, default 10 per 15 minutes).
+- **CORS and Origin check.** `IMP_CORS_ORIGINS` is an allow-list for other front ends calling cross-origin. For `POST`, `PUT`, `PATCH` and `DELETE`, the `Origin` (or, if missing, the origin of `Referer`) must be on that list or equal the host the request was sent to (same-origin), otherwise `403 origin_not_allowed`. With neither header, a request carrying the `imp_session` cookie gets `403 origin_required` (even with an `Authorization` header); Bearer-token requests without the cookie are unaffected. The origin of `IMP_PUBLIC_API_BASE_URL` is always on the allow-list.
+- **Swagger UI and the OpenAPI JSON** are served only when `IMP_API_DOCS=1` (default off in every environment, including production); otherwise they return `404`.
+- **Sessions.** The session cookie is `imp_session`: HttpOnly, `SameSite=Lax`, `Secure` in production or over HTTPS, 12-hour TTL. Login is rate-limited per IP + email (`IMP_LOGIN_MAX_ATTEMPTS`, default 10 per 15 minutes) and per IP across all emails (`IMP_LOGIN_MAX_ATTEMPTS_PER_IP`); failures on one account from all IPs only add a delay (up to 3 s), so nobody can lock another user out; attempts are stored in the `login_attempt` table, so limits survive restarts.
 - **Errors.** Anything thrown that extends `HttpError` (`src/shared/errors.ts`) becomes `{ error, details? }` with that error's status. Anything else becomes a generic `500` and is logged on the server only.
 
 The complete contract is in [`api-reference.md`](./api-reference.md).
@@ -370,7 +375,7 @@ scripts/
   seed-acme.ts                         # POSTs the ACME sample through the REST API
 src/
   api/
-    server.ts                          # Elysia app, CORS, Origin check, Swagger, error mapping
+    server.ts                          # Elysia app, CORS, Origin check, Swagger, static UI, error mapping
     auth.ts                            # authPlugin, project-role checks
     crud.ts                            # generic CRUD, overlays, link/unlink
     pagination.ts                      # limit/offset parsing
@@ -394,7 +399,7 @@ src/
   shared/                              # enums.ts, errors.ts, log.ts, net.ts
   validate/
     completeness.ts                    # the completeness check
-  web/                                 # Vite + React app (screens/, components/, styles.css, main.tsx)
+  web/                                 # React app (built with Vite) (screens/, components/, styles.css, main.tsx)
 tests/                                 # bun:test suite (run with ./scripts/test.sh)
 ```
 

@@ -26,6 +26,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
   - [`app_user`](#app_user)
   - [`user_channel`](#user_channel)
   - [`app_session`](#app_session)
+  - [`login_attempt`](#login_attempt)
   - [`project_member`](#project_member)
   - [`client`](#client)
   - [`user_group`](#user_group)
@@ -95,7 +96,7 @@ The schema is defined only by the SQL migrations in `src/db/migrations/`. This d
 
 ## Schema source and migrations
 
-The schema starts from a **single baseline migration**, `0001_initial.sql`. It replaces the earlier MariaDB migration history (0001 to 0011) and holds the final design-data schema (48 tables) without any runtime tables. It runs as one multi-statement query inside a transaction.
+The schema starts from a **single baseline migration**, `0001_initial.sql`. It replaces the earlier MariaDB migration history (0001 to 0011) and holds the final design-data schema (47 tables) without any runtime tables. After `0006` there are 58 tables in all, plus `schema_migrations`, which the runner creates itself. It runs as one multi-statement query inside a transaction.
 
 | File | Adds |
 |---|---|
@@ -104,8 +105,18 @@ The schema starts from a **single baseline migration**, `0001_initial.sql`. It r
 | `0003_git_target.sql` | the optional Git target (Phase 2, version and snapshot): `platform_setting.git_target_enabled` and the tables `git_target`, `design_release` and `design_release_file`. The core design tables do not change shape |
 | `0004_drift_check.sql` | the optional drift check (Phase 3): the tables `flow_drift` and `api_token`. No new setting; the core design tables do not change shape |
 | `0005_generate_deploy.sql` | the optional generate and deploy (Phase 4): the tables `workflow_generation` and `workflow_deployment`, the columns `git_target.api_base_url` and `execution_target.deploy_env_code`, the token scope `deploy:write` and the drift source `deploy`. No new setting; the core design tables do not change shape |
+| `0006_login_attempts.sql` | the table `login_attempt`, which backs the login rate limit (see [`login_attempt`](#login_attempt)) |
+| `0007_schema_fixes.sql` | no new tables. `uk_pim_target` becomes a partial unique index over active rows (it was a plain constraint, so an archived link blocked re-linking); the missing foreign key `flow.verified_working_by` → `app_user` (`fk_flow_verified_working_by`, added `NOT VALID` and then validated) with its index; the indexes `idx_user_channel_user` and `idx_app_session_revoked` |
+| `0008_raci_type_spelling.sql` | no new tables. RACI rows stored under the alias `work_item_type = 'mapping'` are renamed to `data_mapping`, so the unique keys cover both spellings; an active alias row that would clash with an active canonical row is archived first |
+| `0009_flow_implementation_origin.sql` | `flow_implementation.linked_via` (`manual` or `deploy`, default `manual`): a link made by a deploy counts as IMP's own, so a deploy that failed or stopped after linking can be run again |
 
-`scripts/migrate.ts` creates `schema_migrations` itself if it is missing (there is no `CREATE TABLE schema_migrations` in `0001`), applies the files in name order, runs each file in a transaction and records it by name. It runs inside the `imp-dev` container:
+`scripts/migrate.ts` creates `schema_migrations` itself if it is missing (there is no `CREATE TABLE schema_migrations` in `0001`), applies the files in name order, runs each file in a transaction and records it by name together with the file's SHA-256 (`schema_migrations.checksum`). More about the runner:
+
+- **One runner at a time.** The whole run holds a PostgreSQL advisory lock (`pg_advisory_lock`) on one connection. A second runner started at the same time waits, then finds everything applied.
+- **Applied files never change.** If an applied file's checksum no longer matches, the run stops with exit code 1 before it applies anything. Rows recorded before the `checksum` column existed are filled in from the current file on the next run.
+- **Missing files** (a name in `schema_migrations` without a file) are reported as a warning and do not stop the run.
+
+It runs inside the `imp-dev` container:
 
 ```bash
 ./scripts/migrate.sh
@@ -200,7 +211,7 @@ CREATE UNIQUE INDEX uk_project_stable_id_active ON project (stable_id)
   WHERE archived_at_UTC IS NULL;
 ```
 
-Archived rows fall out of the index, so you can archive `PROJ-01` and create a new `PROJ-01`. Case-insensitive keys index `lower(col)`: project name, client code and name, `app_user` email, environment code, system-of-record entity, glossary term, project role option code and user group name. There are no generated `*_active` columns.
+Archived rows fall out of the index, so a key can be used again once its row is archived: archive the project named `Billing` and you can create a new project named `Billing`. Stable IDs are the exception in practice: `id_sequence` never hands out a number twice, so the new project gets `PROJ-02`, not `PROJ-01` again. Case-insensitive keys index `lower(col)`: project name, client code and name, `app_user` email, environment code, system-of-record entity, glossary term, project role option code and user group name. There are no generated `*_active` columns.
 
 A violation raises SQLSTATE `23505`, which `src/repo/withAudit.ts` turns into a 409 `uniqueness_violation`.
 
@@ -280,7 +291,7 @@ Contact channels of a user, several per user. `channel_type` comes from a fixed 
 | `is_primary` | boolean | at most one primary per user |
 | `created/updated/archived_at_UTC` | | standard |
 
-**Unique among active**: `(user_id, channel_type, lower(handle))` (`uk_user_channel_active`), and one primary per user (`uk_user_channel_primary`).
+**Unique among active**: `(user_id, channel_type, lower(handle))` (`uk_user_channel_active`), and one primary per user (`uk_user_channel_primary`). Index `idx_user_channel_user` on `user_id` (from `0007`).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -296,7 +307,23 @@ Server-side sessions. The cookie carries a random token; the table stores only *
 | `expires_at_UTC` | timestamptz NOT NULL | 12 hours after login |
 | `revoked_at_UTC` | timestamptz | set on logout |
 
-Indexes `idx_app_session_user` and `idx_app_session_expires`. This is the one table whose old rows the app deletes (hourly, in `src/auth/sessions.ts`).
+Indexes `idx_app_session_user`, `idx_app_session_expires` and, from `0007`, the partial index `idx_app_session_revoked` on `revoked_at_UTC` (only revoked rows). This is the one table whose old rows the app deletes (hourly, in `src/auth/sessions.ts`).
+
+[↑ Back to TOC](#table-of-contents)
+
+### `login_attempt`
+
+Added by `0006_login_attempts.sql`. One row per login attempt; the login route counts recent failures per email and per client IP to slow down password guessing. Like `app_session` it is operational data, not design data: it has no `archived_at_UTC`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | bigserial PK | |
+| `email_norm` | text | the email as typed, normalised (trimmed, lower case) |
+| `ip` | text | client address as seen by the API |
+| `attempted_at_UTC` | timestamptz | |
+| `succeeded` | boolean | |
+
+See `src/db/migrations/0006_login_attempts.sql` for its indexes.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -805,7 +832,7 @@ Recorded network facts per endpoint and environment: FQDN, resolved IPs, ports, 
 
 Network components between source and destination. `path_intermediary` rows belong to a project (component, role, host); `component` is one of `egress_proxy`, `api_gateway`, `load_balancer`, `vpn`, `ingress`, `nat`, `bastion`, `mesh`.
 
-`path_intermediary_target` links one to a `connection`, `endpoint` or `flow` (`target_type`, `target_id`). **Unique**: `(path_intermediary_id, target_type, target_id)`.
+`path_intermediary_target` links one to a `connection`, `endpoint` or `flow` (`target_type`, `target_id`). **Unique among active**: `(path_intermediary_id, target_type, target_id)` (`uk_pim_target`, a partial unique index since `0007`; before that it was a plain constraint that also counted archived links).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -923,7 +950,7 @@ One designed integration pipeline.
 | `expected_volume` | integer | |
 | `ordering_notes` | text | |
 | `end_to_end_path_json` | jsonb | stored ordered path |
-| `verified_working_at_UTC`, `verified_working_by` | timestamptz / FK | manual sign-off. With the execution adapter on, a sync sets `verified_working_at_UTC` to the finish time of the newest successful observed run (only when newer) and clears `verified_working_by`; audited as an `update` of the flow |
+| `verified_working_at_UTC`, `verified_working_by` | timestamptz / FK → app_user | manual sign-off. The foreign key (`fk_flow_verified_working_by`) and its index `idx_flow_verified_working_by` were added in `0007`. With the execution adapter on, a sync sets `verified_working_at_UTC` to the finish time of the newest successful observed run (only when newer) and clears `verified_working_by`; audited as an `update` of the flow |
 | `notes` | text | |
 
 **Unique among active**: `(project_id, stable_id)`.
@@ -1431,7 +1458,7 @@ Indexes: `idx_audit_entity (entity_type, entity_id, occurred_at_UTC)`, `idx_audi
 
 | Pattern | Tables |
 |---|---|
-| Archive-only (`archived_at_UTC`) | every table except `app_session`, `id_sequence`, `audit_entry`, `platform_setting`, `execution_observation`, `workflow_generation` and `workflow_deployment` |
+| Archive-only (`archived_at_UTC`) | every table except `app_session`, `login_attempt`, `id_sequence`, `audit_entry`, `platform_setting`, `execution_observation`, `workflow_generation` and `workflow_deployment` |
 | Stable ID (unique among active) | `project`, `system`, `connection`, `data_mapping`, `flow`, `firewall_rule`, `functional_req`, `non_functional_req`, `business_rule` |
 | Generated column | `endpoint.stable_id_dotted` |
 | Env overlay | `endpoint_env_overlay`, `connection_env_overlay`, `credential_location_env_overlay`, `firewall_rule_env_overlay` |

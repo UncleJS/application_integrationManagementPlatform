@@ -5,14 +5,15 @@
 // writers add existing users or create new ones (role "none", login off,
 // generated password never shown here). Contact details are edited by an
 // admin, or by the project's integration manager for users who have no
-// application access (role "none", login off). Removing a member keeps the
+// application access (role "none", login off) who are not on projects of
+// another client. Removing a member keeps the
 // links made earlier, but no new links can point at a former member.
 import { Elysia, t } from "elysia";
 import { db, type Queryable, type Row } from "../../db/client.ts";
 import type { Actor } from "../../repo/context.ts";
 import { auditSideEffect, withAudit } from "../../repo/withAudit.ts";
 import { assertProjectWritable } from "../../repo/scope.ts";
-import { effectiveProjectRank, projectRoleFromRank } from "../../repo/rbac.ts";
+import { effectiveProjectRank, projectRoleFromRank, userGrantsSql } from "../../repo/rbac.ts";
 import {
   CONTACT_COLS, activeMembershipId, addMember, createUser, findUserByEmail, normEmail, setChannels,
   withChannels, type ChannelInput,
@@ -69,13 +70,40 @@ async function mustLoadMember(q: Q, projectId: number, userId: number): Promise<
   return r;
 }
 
+// True when the user is an active member of, or holds a grant (direct or via
+// a group) on, a project or client outside this project's client. Projects
+// without a client count as their own island: any other project is outside.
+// The user directory is shared, so an integration manager of one client must
+// not rewrite the contact details of people other clients rely on.
+export async function usedOutsideProjectClient(q: Q, projectId: number, userId: number): Promise<boolean> {
+  const p = await q.query("SELECT client_id FROM project WHERE id = ?", [projectId]);
+  const clientId = p[0]?.client_id == null ? null : Number(p[0].client_id);
+  const otherProject = clientId == null ? "TRUE" : "p.client_id IS DISTINCT FROM ?";
+  const otherClient = clientId == null ? "TRUE" : "g.client_id <> ?";
+  const cid = clientId == null ? [] : [clientId];
+  const g = userGrantsSql(userId);
+  const rows = await q.query(
+    `SELECT (EXISTS (SELECT 1 FROM project_member m JOIN project p ON p.id = m.project_id
+                      WHERE m.user_id = ? AND m.archived_at_UTC IS NULL AND m.project_id <> ? AND ${otherProject})
+          OR EXISTS (SELECT 1 FROM (${g.sql}) g LEFT JOIN project p ON p.id = g.project_id
+                      WHERE (g.scope_type = 'project' AND g.project_id <> ? AND ${otherProject})
+                         OR (g.scope_type = 'client' AND ${otherClient}))) AS outside`,
+    [userId, projectId, ...cid, ...g.params, projectId, ...cid, ...cid],
+  );
+  return Boolean(rows[0]?.outside);
+}
+
 // Admins edit anyone. The project's integration manager edits users without
-// application access (role none, login off); everyone else gets 403.
-async function requireContactEdit(actor: Actor, projectId: number, user: Row): Promise<void> {
+// application access (role none, login off) who are not used by another
+// client; everyone else gets 403.
+async function requireContactEdit(actor: Actor, projectId: number, user: Row, q: Q = db): Promise<void> {
   if (isAdmin(actor)) return;
   await requireProjectManage(actor, projectId);
   if (user.role !== "none" || user.login_enabled) {
     throw new ForbiddenError("only an admin can edit a user who can sign in or has application access (Admin › Users)");
+  }
+  if (await usedOutsideProjectClient(q, projectId, Number(user.id))) {
+    throw new ForbiddenError("this person is also on projects of another client; only an admin can edit their contact details");
   }
 }
 
@@ -87,7 +115,10 @@ async function withEditable(actor: Actor, projectId: number, rows: Row[]): Promi
   const manager = admin || actor.kind === "system"
     ? true
     : projectRoleFromRank(await effectiveProjectRank(actor.userId, projectId)) === "integration_manager";
-  for (const r of rows) r.contact_editable = admin || (manager && r.role === "none" && !r.login_enabled);
+  for (const r of rows) {
+    r.contact_editable = admin || (manager && r.role === "none" && !r.login_enabled
+      && !(await usedOutsideProjectClient(db, projectId, Number(r.id))));
+  }
   return rows;
 }
 
@@ -229,7 +260,7 @@ export const projectPeopleRoutes = new Elysia({ name: "project-people" })
       actor, entityType: "app_user", entityId: id, action: "update", table: "app_user", projectId, requestId,
       run: async (conn) => {
         const cur = await mustLoadMember(conn, projectId, id);
-        await requireContactEdit(actor, projectId, cur);
+        await requireContactEdit(actor, projectId, cur, conn);
         // Non-admins edit only current members (not people already removed).
         if (!isAdmin(actor) && (await activeMembershipId(conn, projectId, id)) == null) {
           throw new ForbiddenError(`person #${id} is no longer on the project; only an admin can edit them`);

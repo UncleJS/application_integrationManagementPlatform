@@ -110,7 +110,12 @@ export const memberRoutes = new Elysia({ name: "members" })
     await assertMayTouchIm(actor, projectId, await loadGrant(db, id, projectId));
     await withAudit({
       actor, entityType: "role_assignment", entityId: id, action: "archive", table: "role_assignment", projectId, requestId,
-      run: async (conn) => setGrantArchived(conn, await loadGrant(conn, id, projectId), true),
+      run: async (conn) => {
+        // Re-checked against the row locked inside the transaction.
+        const row = await loadGrant(conn, id, projectId);
+        await assertMayTouchIm(actor, projectId, row);
+        await setGrantArchived(conn, row, true);
+      },
     });
     return (await loadMember(db, id, projectId))!;
   }, { params: memberParams, detail: { tags: ["members"], summary: "Remove (archive) a project member" } })
@@ -120,7 +125,12 @@ export const memberRoutes = new Elysia({ name: "members" })
     await assertMayTouchIm(actor, projectId, await loadGrant(db, id, projectId));
     await withAudit({
       actor, entityType: "role_assignment", entityId: id, action: "restore", table: "role_assignment", projectId, requestId,
-      run: async (conn) => setGrantArchived(conn, await loadGrant(conn, id, projectId), false),
+      run: async (conn) => {
+        // Re-checked against the row locked inside the transaction.
+        const row = await loadGrant(conn, id, projectId);
+        await assertMayTouchIm(actor, projectId, row);
+        await setGrantArchived(conn, row, false);
+      },
     });
     return (await loadMember(db, id, projectId))!;
   }, { params: memberParams, detail: { tags: ["members"], summary: "Restore a project member" } });

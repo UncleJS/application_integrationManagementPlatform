@@ -219,10 +219,21 @@ export async function addMember(
   if (!u[0]) throw new ValidationError("userId must reference an active user", { field: "userId", id: userId });
   const existing = await activeMembershipId(conn, projectId, userId, true);
   if (existing != null) return { id: existing, created: false };
-  const id = await conn.insertReturningId(
-    `INSERT INTO project_member (project_id, user_id, created_at_UTC, updated_at_UTC) VALUES (?, ?, now(), now())`,
+  // A concurrent add of the same user can commit between the check above and
+  // this insert; ON CONFLICT (the active-membership partial unique index)
+  // turns that into "already a member" instead of a 23505 / 409.
+  const ins = await conn.query(
+    `INSERT INTO project_member (project_id, user_id, created_at_UTC, updated_at_UTC) VALUES (?, ?, now(), now())
+     ON CONFLICT (project_id, user_id) WHERE archived_at_UTC IS NULL DO NOTHING
+     RETURNING id`,
     [projectId, userId],
   );
+  if (!ins[0]) {
+    const winner = await activeMembershipId(conn, projectId, userId);
+    if (winner == null) throw new ConflictError("membership changed concurrently; retry");
+    return { id: winner, created: false };
+  }
+  const id = Number(ins[0].id);
   if (audit) {
     await auditSideEffect(conn, {
       ...audit, entityType: "project_member", table: "project_member", entityId: id, action: "create", projectId,

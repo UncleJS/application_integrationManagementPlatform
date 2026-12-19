@@ -6,7 +6,7 @@ import type { Actor } from "../../repo/context.ts";
 import { withAudit } from "../../repo/withAudit.ts";
 import { addMember } from "../../repo/users.ts";
 import { assertProjectWritable } from "../../repo/scope.ts";
-import { managesAnything } from "../../repo/rbac.ts";
+import { effectiveProjectRoleSql, managesAnything } from "../../repo/rbac.ts";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../shared/errors.ts";
 import { CLIENT_ROLE, PRINCIPAL_TYPE, PROJECT_ROLE } from "../../shared/enums.ts";
 import {
@@ -232,7 +232,7 @@ const grantBody = (roles: readonly string[]) => t.Object({
 export const roleRoutes = new Elysia({ name: "roles" })
   .use(authPlugin())
   .get("/clients/:clientId/roles", async ({ params, query, actor }) => {
-    await requireClientRead(actor, params.clientId);
+    await requireClientAccessViewer(actor, params.clientId);
     const rows = await db.query(
       `${ROLE_SELECT} WHERE ra.scope_type = 'client' AND ra.client_id = ?
         ${query.includeArchived === "true" ? "" : "AND ra.archived_at_UTC IS NULL"}
@@ -301,8 +301,12 @@ export const roleRoutes = new Elysia({ name: "roles" })
       actor, entityType: "role_assignment", entityId: id, action: "update", table: "role_assignment",
       projectId: cur.project_id ?? null, requestId,
       run: async (conn) => {
+        // Re-authorised against the row as locked by withAudit (the grant may
+        // have changed since the early check above).
         const row = await loadAssignment(conn, id);
-        await updateGrantRole(conn, row!, body.role);
+        if (!row) throw new NotFoundError(`role assignment #${id} not found`);
+        await authorizeGrantChange(actor, row, body.role);
+        await updateGrantRole(conn, row, body.role);
       },
     });
     return (await loadAssignment(db, id))!;
@@ -319,7 +323,7 @@ export const roleRoutes = new Elysia({ name: "roles" })
     await withAudit({
       actor, entityType: "role_assignment", entityId: id, action: "archive", table: "role_assignment",
       projectId: cur.project_id ?? null, requestId,
-      run: async (conn) => setGrantArchived(conn, (await loadAssignment(conn, id))!, true),
+      run: async (conn) => setGrantArchived(conn, await reauthorized(conn, actor, id), true),
     });
     return (await loadAssignment(db, id))!;
   }, { params: roleIdParams, detail: { tags: ["roles"], summary: "Revoke (archive) a grant" } })
@@ -331,7 +335,7 @@ export const roleRoutes = new Elysia({ name: "roles" })
     await withAudit({
       actor, entityType: "role_assignment", entityId: id, action: "restore", table: "role_assignment",
       projectId: cur.project_id ?? null, requestId,
-      run: async (conn) => setGrantArchived(conn, (await loadAssignment(conn, id))!, false),
+      run: async (conn) => setGrantArchived(conn, await reauthorized(conn, actor, id), false),
     });
     return (await loadAssignment(db, id))!;
   }, { params: roleIdParams, detail: { tags: ["roles"], summary: "Restore an archived grant" } })
@@ -391,6 +395,34 @@ export const roleRoutes = new Elysia({ name: "roles" })
     query: t.Object({ q: t.Optional(t.String({ maxLength: 255 })), limit: t.Optional(t.String()), offset: t.Optional(t.String()) }),
     detail: { tags: ["roles"], summary: "Pick a group (admins, client admins, integration managers)" },
   });
+
+// The grant as read inside the write transaction (withAudit has locked it),
+// authorised again so a change between the early check and the write can't
+// slip through.
+async function reauthorized(conn: Q, actor: Actor, id: number): Promise<Row> {
+  const row = await loadAssignment(conn, id);
+  if (!row) throw new NotFoundError(`role assignment #${id} not found`);
+  await authorizeGrantChange(actor, row);
+  return row;
+}
+
+// Who may list a client's grants (who has access there): platform admin,
+// client_admin of the client, or the integration manager of one of its
+// projects. Invisible client -> 404, visible but none of these -> 403.
+async function requireClientAccessViewer(actor: Actor, clientId: number): Promise<void> {
+  const role = await requireClientRead(actor, clientId);
+  if (role === "client_admin") return;
+  if (actor.kind !== "user") throw new ForbiddenError();
+  const e = effectiveProjectRoleSql(actor.userId);
+  const rows = await db.query(
+    `SELECT 1 FROM project p JOIN (${e.sql}) e ON e.project_id = p.id
+      WHERE p.client_id = ? AND e.rnk >= 3 LIMIT 1`,
+    [...e.params, clientId],
+  );
+  if (!rows[0]) {
+    throw new ForbiddenError("listing a client's grants needs client_admin, or the integration manager role on one of its projects");
+  }
+}
 
 async function requireDirectoryAccess(actor: Actor): Promise<void> {
   if (isAdmin(actor)) return;

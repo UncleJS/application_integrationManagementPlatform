@@ -12,11 +12,16 @@
 //   transaction(fn)                  -> runs fn(tx) in BEGIN/COMMIT
 //
 // SQL text uses `?` placeholders. They are rewritten to PostgreSQL's $1..$n
-// just before the query runs, skipping string literals, quoted identifiers and
-// comments. An array parameter expands to a comma-separated list, so
-// `id IN (?)` with [[1, 2, 3]] works; an empty array becomes NULL (matches
-// nothing). jsonb values are therefore always passed as JSON *strings*
-// (JSON.stringify), never as JS arrays.
+// just before the query runs, skipping string literals ('…' and E'…' with
+// backslash escapes), dollar-quoted bodies ($$…$$, $tag$…$tag$), quoted
+// identifiers and comments. `??` is an escaped literal `?`, so the jsonb
+// operators are written `??`, `??|` and `??&`. An array parameter expands to a
+// comma-separated list, so `id IN (?)` with [[1, 2, 3]] works; an empty array
+// becomes NULL (`IN (NULL)` matches nothing). An empty array right after
+// `NOT IN (` throws instead, because `NOT IN (NULL)` is never true either and
+// would silently match nothing where the caller meant "everything". jsonb
+// values are therefore always passed as JSON *strings* (JSON.stringify), never
+// as JS arrays.
 //
 // PostgreSQL folds unquoted identifiers to lower case, so a column declared as
 // created_at_UTC is stored as created_at_utc. The only mixed-case identifiers
@@ -56,6 +61,26 @@ function isArrayParam(v: unknown): v is unknown[] {
   return Array.isArray(v);
 }
 
+const IDENT_CHAR = /[A-Za-z0-9_$]/;
+const DOLLAR_TAG = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
+const NOT_IN_OPEN = /\bNOT\s+IN\s*\(\s*$/i;
+
+/** Index just past the closing quote of a '…' literal starting at `start`. */
+function skipQuoted(sqlText: string, start: number, backslashEscapes: boolean): number {
+  const n = sqlText.length;
+  let j = start + 1;
+  while (j < n) {
+    const ch = sqlText[j];
+    if (backslashEscapes && ch === "\\") { j += 2; continue; }
+    if (ch === "'") {
+      if (sqlText[j + 1] === "'") { j += 2; continue; }
+      return j + 1;
+    }
+    j++;
+  }
+  return n;
+}
+
 /**
  * Rewrite `?` placeholders to $n and flatten array parameters.
  * Exported for unit tests.
@@ -69,19 +94,32 @@ export function toPg(sqlText: string, params: Params = []): { text: string; valu
   while (i < n) {
     const c = sqlText[i]!;
     const next = sqlText[i + 1];
+    const prev = i > 0 ? sqlText[i - 1]! : "";
     // '…' string literal ('' is an escaped quote)
     if (c === "'") {
-      let j = i + 1;
-      while (j < n) {
-        if (sqlText[j] === "'") {
-          if (sqlText[j + 1] === "'") { j += 2; continue; }
-          break;
-        }
-        j++;
-      }
-      out += sqlText.slice(i, j + 1);
-      i = j + 1;
+      const end = skipQuoted(sqlText, i, false);
+      out += sqlText.slice(i, end);
+      i = end;
       continue;
+    }
+    // E'…' escape string literal (\' and '' are escaped quotes)
+    if ((c === "E" || c === "e") && next === "'" && !IDENT_CHAR.test(prev)) {
+      const end = skipQuoted(sqlText, i + 1, true);
+      out += sqlText.slice(i, end);
+      i = end;
+      continue;
+    }
+    // $$…$$ / $tag$…$tag$ dollar-quoted body ($1 is not a tag: tags never start with a digit)
+    if (c === "$" && !IDENT_CHAR.test(prev)) {
+      const m = DOLLAR_TAG.exec(sqlText.slice(i, i + 66));
+      if (m) {
+        const tag = m[0];
+        const j = sqlText.indexOf(tag, i + tag.length);
+        const end = j === -1 ? n : j + tag.length;
+        out += sqlText.slice(i, end);
+        i = end;
+        continue;
+      }
     }
     // "…" quoted identifier
     if (c === '"') {
@@ -107,11 +145,20 @@ export function toPg(sqlText: string, params: Params = []): { text: string; valu
       i = end;
       continue;
     }
+    // ?? is an escaped literal ? (jsonb operators ?, ?| and ?&)
+    if (c === "?" && next === "?") {
+      out += "?";
+      i += 2;
+      continue;
+    }
     if (c === "?") {
       if (p >= params.length) throw new Error(`SQL has more placeholders than parameters (${params.length})`);
       const v = params[p++];
       if (isArrayParam(v)) {
         if (v.length === 0) {
+          if (NOT_IN_OPEN.test(out)) {
+            throw new Error("empty array bound to NOT IN (?): NOT IN (NULL) matches no row; handle the empty case in the caller");
+          }
           out += "NULL";
         } else {
           out += v.map((x) => { values.push(x === undefined ? null : x); return `$${values.length}`; }).join(", ");
@@ -134,7 +181,15 @@ export function toPg(sqlText: string, params: Params = []): { text: string; valu
 
 const UTC_SUFFIX = /_utc$/;
 
-/** Rename keys ending in `_utc` to `_UTC`. Exported for unit tests. */
+/**
+ * Rename keys ending in `_utc` to `_UTC`. Exported for unit tests.
+ *
+ * Top-level keys only, and the key set of the first row decides for every row
+ * (all rows of one result share their columns). Keys nested inside jsonb
+ * values or json_build_object()/to_jsonb() results are NOT renamed: build such
+ * objects with the `_UTC` key spelled in a string literal (e.g.
+ * json_build_object('created_at_UTC', …)) when the API needs it.
+ */
 export function fixKeys<T>(rows: readonly Row[]): T[] {
   if (rows.length === 0) return [];
   const keys = Object.keys(rows[0]!);
@@ -173,6 +228,9 @@ function wrap(h: Pick<BunSql, "unsafe">): Queryable {
   };
 }
 
+/** Connections in the pool. */
+export const POOL_MAX = 20;
+
 function connect(): BunSql {
   return new SQL({
     adapter: "postgres",
@@ -181,7 +239,7 @@ function connect(): BunSql {
     username: requiredEnv("IMP_DB_USER"),
     password: requiredEnv("IMP_DB_PASSWORD"),
     database: requiredEnv("IMP_DB_NAME"),
-    max: 20,
+    max: POOL_MAX,
     idleTimeout: 30,
     // Unnamed statements: parameters go over as untyped text and the server
     // casts them. With named prepared statements Bun encodes a JS string bound

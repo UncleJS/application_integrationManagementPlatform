@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
 import { type TSchema, t } from "elysia";
+import { ValidationError } from "../shared/errors.ts";
 
 // Build a t.Union of t.Literal for a readonly string-tuple enum. Lets the
 // route body schemas import from src/shared/enums.ts so backend validation
@@ -33,14 +34,24 @@ export const paginationQuery = t.Object({
 
 export interface PageParams { limit: number; offset: number }
 
+// A value that is not a whole number, or one beyond Number.MAX_SAFE_INTEGER
+// (which would reach SQL in exponent notation, e.g. 1e+21), is a 422. In-range
+// values keep the old clamping: limit to [1, max], offset to >= 0.
+function pageNumber(field: "limit" | "offset", raw: string | undefined, fallback: number): number {
+  if (raw == null || raw.trim() === "") return fallback;
+  const v = Number(raw);
+  if (!Number.isSafeInteger(v)) {
+    throw new ValidationError(`${field} must be a whole number`, { field, value: raw.slice(0, 40) });
+  }
+  return v;
+}
+
 export function parsePagination(
   q: { limit?: string; offset?: string } | undefined,
   defaults: { default: number; max: number } = { default: DEFAULT_LIMIT, max: MAX_LIMIT },
 ): PageParams {
-  const rawLimit = q?.limit != null ? Number(q.limit) : defaults.default;
-  const rawOffset = q?.offset != null ? Number(q.offset) : 0;
-  const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? Math.floor(rawLimit) : defaults.default, 1), defaults.max);
-  const offset = Math.max(Number.isFinite(rawOffset) ? Math.floor(rawOffset) : 0, 0);
+  const limit = Math.min(Math.max(pageNumber("limit", q?.limit, defaults.default), 1), defaults.max);
+  const offset = Math.max(pageNumber("offset", q?.offset, 0), 0);
   return { limit, offset };
 }
 

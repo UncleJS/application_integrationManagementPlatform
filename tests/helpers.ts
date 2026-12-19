@@ -66,7 +66,19 @@ export async function resetDb(): Promise<void> {
     );
     await tx.exec("INSERT INTO platform_setting (id) VALUES (1) ON CONFLICT DO NOTHING");
   });
+  await resetApiCaches();
   await createUser(ADMIN_EMAIL, "admin", ADMIN_PASSWORD);
+}
+
+// The test API lives for the whole run while ids restart at 1 after every
+// reset, so its in-memory caches and throttles (CI throttles, parsed release
+// cache, …) are cleared too. The route exists only with IMP_TEST_HOOKS=1
+// (set by scripts/test.sh).
+export async function resetApiCaches(): Promise<void> {
+  const r = await fetch(`${API_BASE}/api/v1/__test/reset-caches`, { method: "POST" });
+  if (!r.ok) {
+    throw new Error(`resetting the test API caches failed (${r.status}); start the test API with IMP_TEST_HOOKS=1 (./scripts/test.sh)`);
+  }
 }
 
 export async function createUser(
@@ -89,7 +101,10 @@ export class TestClient {
   constructor(public base = API_BASE) {}
 
   async call<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<CallResult<T>> {
-    const h: Record<string, string> = { ...headers };
+    // Browsers send Origin on unsafe requests; the API refuses cookie-
+    // authenticated writes without one. Pass `origin: ""` to omit it.
+    const h: Record<string, string> = { origin: ALLOWED_ORIGIN, ...headers };
+    if (h.origin === "") delete h.origin;
     if (body !== undefined) h["content-type"] = "application/json";
     if (this.cookie) h["cookie"] = this.cookie;
     const r = await fetch(`${this.base}${path}`, {

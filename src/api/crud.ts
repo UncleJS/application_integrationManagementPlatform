@@ -53,6 +53,14 @@ export interface CrudOptions {
   beforeCreate?: (params: {
     actor: Actor; conn: Queryable; parentId: number; body: Record<string, unknown>;
   }) => Promise<Record<string, unknown>>;
+  // Extra row-level authorisation, run inside the write transaction (after the
+  // row is locked) for create / update / archive / restore. `before` is the
+  // current row (null on create); `body` the request body (null on archive /
+  // restore). Throw ForbiddenError (403) to refuse.
+  authorize?: (args: {
+    actor: Actor; conn: Queryable; parentId: number; action: "create" | "update" | "archive" | "restore";
+    before: Row | null; body: Record<string, unknown> | null;
+  }) => Promise<void>;
   readSelect?: string;                 // raw SQL columns expression
   listFilter?: (parentId: number) => { sql: string; params: unknown[] };
   tags?: string[];
@@ -111,6 +119,19 @@ export function crudRoutes(o: CrudOptions) {
     }
   }
 
+  // The full row (SELECT *, so every mapped column is present) mapped back to
+  // body keys, for re-validating a row that is being restored.
+  async function rowAsBody(conn: Queryable, id: number, parentId: number): Promise<Record<string, unknown>> {
+    const rows = await conn.query(`SELECT * FROM ${TABLE} WHERE id = ? AND ${PARENT} = ?`, [id, parentId]);
+    const out: Record<string, unknown> = {};
+    const r = rows[0];
+    if (!r) return out;
+    for (const [bodyKey, col] of Object.entries(o.cols)) {
+      if (Object.prototype.hasOwnProperty.call(r, col)) out[bodyKey] = r[col];
+    }
+    return out;
+  }
+
   return new Elysia({ name: `crud:${o.entityType}:${path}` })
     .get(
       path,
@@ -153,6 +174,7 @@ export function crudRoutes(o: CrudOptions) {
           actor, entityType: o.entityType, action: "create", table: o.table, projectId: parentId, requestId,
           run: async (conn) => {
             await assertProjectWritable(conn, parentId);
+            await o.authorize?.({ actor, conn, parentId, action: "create", before: null, body });
             await checkFks(conn, body, parentId);
             const row = pickCols(body, o.cols);
             row[o.parentColumn] = parentId;
@@ -184,8 +206,13 @@ export function crudRoutes(o: CrudOptions) {
         return withAudit({
           actor, entityType: o.entityType, entityId: id, action: "update", table: o.table, projectId: parentId, requestId,
           run: async (conn) => {
-            if (!(await loadScoped(conn, id, parentId))) throw new NotFoundError(`${o.entityType} #${id} not found`);
+            const cur = await loadScoped(conn, id, parentId);
+            if (!cur) throw new NotFoundError(`${o.entityType} #${id} not found`);
+            if (cur.archived_at_UTC != null) {
+              throw new ConflictError(`${o.entityType} #${id} is archived; restore it first`);
+            }
             await assertProjectWritable(conn, parentId);
+            await o.authorize?.({ actor, conn, parentId, action: "update", before: cur, body });
             await checkFks(conn, body, parentId);
             const set = pickCols(body, o.cols);
             const cols = Object.keys(set);
@@ -216,6 +243,7 @@ export function crudRoutes(o: CrudOptions) {
             if (!cur) throw new NotFoundError(`${o.entityType} #${id} not found`);
             if (cur.archived_at_UTC != null) throw new ConflictError(`${o.entityType} #${id} is already archived`);
             await assertProjectWritable(conn, parentId);
+            await o.authorize?.({ actor, conn, parentId, action: "archive", before: cur, body: null });
             await conn.exec(
               `UPDATE ${TABLE} SET archived_at_UTC = now(), updated_at_UTC = now()
                 WHERE id = ? AND ${PARENT} = ? AND archived_at_UTC IS NULL`,
@@ -241,6 +269,12 @@ export function crudRoutes(o: CrudOptions) {
             if (!cur) throw new NotFoundError(`${o.entityType} #${id} not found`);
             if (cur.archived_at_UTC == null) throw new ConflictError(`${o.entityType} #${id} is not archived`);
             await assertProjectWritable(conn, parentId);
+            await o.authorize?.({ actor, conn, parentId, action: "restore", before: cur, body: null });
+            // A restored row must pass the same checks as a new one: no
+            // references to archived (or foreign) rows, valid values.
+            const asBody = await rowAsBody(conn, id, parentId);
+            await o.validate?.(asBody, false, { conn, parentId });
+            await checkFks(conn, asBody, parentId);
             await conn.exec(
               `UPDATE ${TABLE} SET archived_at_UTC = NULL, updated_at_UTC = now()
                 WHERE id = ? AND ${PARENT} = ? AND archived_at_UTC IS NOT NULL`,
@@ -295,6 +329,9 @@ export async function updateRow(
         [a.id, a.projectId],
       );
       if (!cur[0]) throw new NotFoundError(`${a.entityType} #${a.id} not found`);
+      if (cur[0].archived_at_UTC != null) {
+        throw new ConflictError(`${a.entityType} #${a.id} is archived; restore it first`);
+      }
       await assertProjectWritable(conn, a.projectId);
       if (a.beforeWrite) await a.beforeWrite(conn, cur[0]);
       const cols = Object.keys(a.set);
@@ -313,7 +350,13 @@ export async function updateRow(
 // Archive / restore with proper status codes: 404 missing, 409 when already in
 // the requested state (archived_at_UTC is never overwritten).
 export async function setArchived(
-  a: RowWriteArgs & { archive: boolean; hasUpdatedAt?: boolean },
+  a: RowWriteArgs & {
+    archive: boolean; hasUpdatedAt?: boolean;
+    // Rows this one points at (column -> table). A restore is refused (422)
+    // while any of them is archived, so a restored row never hangs off an
+    // archived parent. Restore the parent first.
+    parents?: Record<string, ScopedTable>;
+  },
 ): Promise<Row> {
   const action = a.archive ? "archive" : "restore";
   return withAudit({
@@ -329,6 +372,19 @@ export async function setArchived(
       if (a.archive && isArchived) throw new ConflictError(`${a.entityType} #${a.id} is already archived`);
       if (!a.archive && !isArchived) throw new ConflictError(`${a.entityType} #${a.id} is not archived`);
       await assertProjectWritable(conn, a.projectId);
+      if (!a.archive) {
+        for (const [col, parent] of Object.entries(a.parents ?? {})) {
+          // Lock the parent (active or not), so archiving it waits for this restore.
+          const r = await conn.query(
+            `SELECT p.id, p.archived_at_UTC FROM ${safeTable(a.table)} t JOIN ${safeTable(parent)} p ON p.id = t.${safeCol(col)}
+              WHERE t.id = ? FOR SHARE OF p`,
+            [a.id],
+          );
+          if (r[0] && r[0].archived_at_UTC != null) {
+            throw new ValidationError(`${parent} #${r[0].id} is archived; restore it first`, { field: col, id: Number(r[0].id) });
+          }
+        }
+      }
       const touch = a.hasUpdatedAt === false ? "" : ", updated_at_UTC = now()";
       await conn.exec(
         `UPDATE ${safeTable(a.table)} SET archived_at_UTC = ${a.archive ? "now()" : "NULL"}${touch}

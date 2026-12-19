@@ -127,7 +127,7 @@ export const endpointRoutes = new Elysia({ name: "endpoints" })
   .post("/endpoints/:id/restore", async ({ params, actor, requestId }) => {
     const id = params.id;
     const projectId = await authorizeRow(actor, "endpoint", id, "write");
-    return setArchived({ actor, requestId, table: "endpoint", entityType: "endpoint", id, projectId, archive: false });
+    return setArchived({ actor, requestId, table: "endpoint", entityType: "endpoint", id, projectId, archive: false, parents: { system_id: "system" } });
   }, { params: idParams, detail: { tags: ["endpoints"], summary: "Restore endpoint" } })
   .get("/endpoints/:id/overlays", async ({ params, query, actor }) => {
     await authorizeRow(actor, "endpoint", params.id, "read");

@@ -64,7 +64,7 @@ This document is for the engineer extending IMP — adding entities, transform o
 │   ├── install.sh build.sh start.sh stop.sh restart.sh uninstall.sh
 │   ├── test.sh logs.sh exec.sh migrate.sh seed.sh lock.sh
 │   ├── bootstrap-admin.ts              # idempotent first-admin creator
-│   ├── dev-entrypoint.sh               # in-container entrypoint (wait for DB, migrate, bootstrap, api, vite)
+│   ├── dev-entrypoint.sh               # in-container entrypoint (wait for DB, migrate, bootstrap, serve the built UI + API)
 │   ├── migrate.ts                      # tracked migration runner
 │   └── seed-acme.ts                    # POSTs ACME via REST
 ├── src/
@@ -77,7 +77,7 @@ This document is for the engineer extending IMP — adding entities, transform o
 │   ├── seed/                           # ImpClient (used by scripts/seed-acme.ts)
 │   ├── shared/                         # enums, errors, log
 │   ├── validate/                       # completeness.ts (design completeness checks)
-│   └── web/                            # React + Vite + Tailwind UI
+│   └── web/                            # React + Tailwind UI (built with Vite at image build time)
 ├── tests/
 │   ├── helpers.ts                      # login, project setup, *_test DB guard and reset
 │   ├── setup.ts                        # preload (DB-free; warns on a non-test DB name)
@@ -112,11 +112,13 @@ The host needs only `podman` (rootless, with Quadlet), a systemd user session, `
 
 ### The dev loop
 
-The source is `COPY`'d into the image at build time (no bind mounts), so there is **no hot reload**, including for frontend files. To iterate:
+The source is `COPY`'d into the image at build time (no bind mounts), so there is **no hot reload**, including for frontend files: the UI is built into the image and served by the same Bun process as the API (no Vite dev server, no proxy in the container). To iterate:
 
 1. Edit the file in your working copy.
 2. `./scripts/restart.sh --build` (or `./scripts/build.sh && ./scripts/restart.sh`) — rebuilds `localhost/imp-dev:latest` and restarts the units.
-3. The new code is running. The DB volume and the workspace volume are unchanged.
+3. Open <http://localhost:28600> (the UI and API are the same origin). The new code is running; the DB volume and the workspace volume are unchanged.
+
+Set `IMP_API_DOCS=1` in `.env` (it is on in `.env.example`) to get Swagger UI at `/docs` and the spec at `/openapi.json`; with it unset, both return 404 in every environment. The Vite dev server config in `src/web/vite.config.ts` remains only as an optional local aid (it binds `127.0.0.1`, and `fs.allow` is limited to `src/web`, `docs/user-guide.md` and `node_modules`).
 
 Rebuilds are quick because the dependency layer (`package.json`, `bunfig.toml`, `bun.lock` → `bun install --frozen-lockfile`) is cached and only the source `COPY` layers change.
 
@@ -132,6 +134,8 @@ Rebuilds are quick because the dependency layer (`package.json`, `bunfig.toml`, 
 
 - `tests/setup.ts` is the preload. It stays DB-free so pure unit tests run without a database; it only warns when `IMP_DB_NAME` is not a `*_test` database.
 - `tests/helpers.ts` provides login, project setup, and the reset helper, which refuses to run unless connected to a `*_test` database.
+- `tests/web-serving.test.ts` covers static serving of the built UI (cache headers, SPA fallback, path traversal refusal) and the CSRF Origin check (`origin_not_allowed`, `origin_required`).
+- `tests/safe-href.test.ts` covers the client URL allow-list (`src/web/safeHref.ts`): only `http`/`https` links from server data are rendered as links.
 - Unit tests cover the transform DSL, pagination and rendering; authorization tests cover project membership and roles.
 - Integration tests drive entire flows through REST and assert DB state: completeness checks, mapping preview, design export, RACI (a second Accountable is rejected with 409), atomic audit rows, and **genericness** — a brand-new project with 3 systems and a flow built only through REST. If that test fails, the platform is no longer generic.
 

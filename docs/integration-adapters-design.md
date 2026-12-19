@@ -235,16 +235,14 @@ Optional and host-neutral: plain Git over HTTPS or SSH, plus the host's API only
 
 One repository per client (proposal):
 
-```text
-<client>-integrations/
-├── projects/
-│   └── PROJ-01/
-│       ├── design/            # IMP design release (YAML/JSON), tagged PROJ-01-vN
-│       ├── docs/              # rendered Markdown
-│       ├── workflows/         # exported n8n workflows (FLOW-01.DEV.json, …)
-│       └── release.json       # manifest of the release
-└── .forgejo/workflows/        # optional CI: drift check, deploy (Phase 4)
-```
+- `<client>-integrations/`
+  - `projects/`
+    - `PROJ-01/`
+      - `design/`: IMP design release (YAML/JSON), tagged `PROJ-01-vN`
+      - `docs/`: rendered Markdown
+      - `workflows/`: exported n8n workflows (`FLOW-01.DEV.json`, …)
+      - `release.json`: manifest of the release
+  - `.forgejo/workflows/`: optional CI: drift check, deploy (Phase 4)
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -495,7 +493,7 @@ flowchart LR
 **What shipped:**
 
 - **Switch.** Platform setting `executionAdapterEnabled` (Admin › Settings, `PATCH /api/v1/settings`), off by default. While off nothing visible changes: the project and flow adapter routes answer `409 execution_adapter_disabled` and `GET /flows/:id/implementations` returns `{ "enabled": false, "items": [] }`. Platform admins may prepare execution targets while it is off.
-- **Execution targets** (Admin › **Execution targets**, platform admin): name, engine `n8n`, base URL (http or https, no credentials, query or fragment), the *name* of the API key secret (`IMP_SECRET_[A-Z0-9_]+`), an optional client restriction, notes, and **Test connection**. Archive and restore; create, update, archive and restore are audited.
+- **Execution targets** (Admin › **Execution targets**, platform admin): name, engine `n8n`, base URL (https, or http only when the host is loopback or a private IP literal; no credentials, query or fragment), the *name* of the API key secret (`IMP_SECRET_[A-Z0-9_]+`), an optional client restriction, notes, and **Test connection**. Archive and restore; create, update, archive and restore are audited. With `IMP_OUTBOUND_BLOCK_PRIVATE=1` outbound calls to n8n and Git targets also refuse loopback, RFC 1918 and IPv6 ULA addresses (link-local and cloud metadata addresses are always blocked); leave it unset when using the bundled loopback n8n/Forgejo. A generated workflow in n8n is overwritten only if IMP created it. Manual Refresh calls to n8n are throttled (`IMP_MANUAL_REFRESH_THROTTLE_MS`, default 30000).
 - **Flow implementation links.** At most one active link per flow and environment. Linking and unlinking need the integration manager role and are allowed on locked and approved projects (not on archived ones), because a link is implementation metadata, not design. Refresh needs editor or higher; reading needs viewer. Link and unlink are audited.
 - **Observed runs.** Each sync reads the workflow state and its new runs (100 per page, at most 5 pages, plus up to 10 cached runs still in progress), fetches the error message for up to 5 new failed runs, and keeps the newest 500 runs per link in `execution_observation` (a cache, not audited). A successful run sets `flow.verified_working_at_UTC`.
 - **Background sync** every `IMP_EXECUTION_SYNC_MINUTES` (default 15, `0` = off), skipped while the adapter is off.
@@ -595,7 +593,7 @@ flowchart LR
 - **Switch.** No new setting: generate and deploy are on when both `executionAdapterEnabled` and `gitTargetEnabled` are on (the same condition as the drift check). Otherwise the `GET` routes return `{ "enabled": false, "items": [] }` and the `POST` routes answer `409 deploy_disabled`.
 - **Generate** (`src/generate/`): `POST /flows/:id/generate` (integration manager), `GET /flows/:id/generations`, `POST /workflow-generations/:id/retry`. Gates: the project is approved or locked, the flow is complete (`409 flow_incomplete`) and a Git target exists. IMP uses the latest design release (and creates one when there is none, or when the design changed since), so a skeleton always traces back to a released baseline. It writes `projects/<PROJECT>/src/<FLOW>.json` (the inactive workflow), `<FLOW>.error.json` (its Error Trigger workflow) and `<FLOW>.md` (notes on what to finish) to the branch `imp/<PROJECT>-<FLOW>-g<id>`, and opens a pull request on Forgejo, GitHub or GitLab; a `generic` host gets the branch only. Node IDs are stable and keys are sorted, so a regenerated skeleton produces a small diff.
 - **Skeleton content.** A trigger from the flow (schedule, webhook or manual), an HTTP Request node per endpoint with the n8n retry settings from the error-handling policy, and a Code node that inlines the transform DSL runtime, so the workflow needs nothing from IMP at run time. `partial_failure` `continue` drops failed records, `halt` throws. n8n caps node retries at 5 tries and 5000 ms; a policy beyond that adds a warning (`generate.retry.capped`, `generate.retry.wait`, `generate.retry.backoff`) shown on the generation and in the notes file. Endpoint base URLs are placeholders, `__IMP_BASE_URL__[<endpoint>]__`, that IMP resolves per environment at deploy time.
-- **Deploy** (`src/deploy/`): `POST /flows/:id/deploy` with `{ environment, commitSha?, activate }` (integration manager), `GET /flows/:id/deployments` and `GET /projects/:projectId/deployments`. IMP reads the workflow files from the Git target's branch at a commit that is on that branch (the head by default), so only merged, reviewed files deploy and callers never send workflow JSON. Refusals: `422 source_unavailable` (commit not on the branch or files missing), `422 source_rejected` (a secret-looking value), `409 deploy_requires_approval` (any environment but DEV needs an approved or locked project), `409 no_deploy_target`, `502` when n8n is down. The error workflow is deployed first and set as the main workflow's error workflow; the main workflow is updated (`PUT`) when the flow is linked in that environment, otherwise created (`POST`) and linked. A sync and a drift check (`checked_via` `deploy`) follow. Every attempt, also a refused one, is a `workflow_deployment` row and is audited.
+- **Deploy** (`src/deploy/`): `POST /flows/:id/deploy` with `{ environment, commitSha?, activate }` (integration manager), `GET /flows/:id/deployments` and `GET /projects/:projectId/deployments`. IMP reads the workflow files from the Git target's branch at a commit that is on that branch (the head by default), so only merged, reviewed files deploy and callers never send workflow JSON. Refusals: `422 source_unavailable` (commit not on the branch or files missing), `422 source_rejected` (a secret-looking value), `409 deploy_requires_approval` (any environment but DEV needs an approved or locked project), `409 no_deploy_target`, `409 linked_workflow_not_deployed` (the link was made by hand and no earlier successful IMP deployment of this flow recorded that workflow for this environment and target, so it is never overwritten), `409 deploy_in_progress` / `409 generate_in_progress` (a database advisory lock per flow or project serializes runs, also across app instances; the second caller is refused, not queued), `502` when n8n is down. The error workflow is deployed first and set as the main workflow's error workflow; the main workflow is updated (`PUT`) when the flow is linked in that environment, otherwise created (`POST`) and linked. A sync and a drift check (`checked_via` `deploy`) follow. Every attempt, also a refused one, is a `workflow_deployment` row and is audited.
 - **First deploy target.** `execution_target.deploy_env_code` names the environment a target serves for the first deploy, when no link exists yet. At most one active target per client scope and environment.
 - **CI.** `POST /api/v1/ci/projects/:stableId/flows/:flowStableId/deploy` with a Bearer token of scope `deploy:write`. A client-restricted token sees only its client's projects (`404` otherwise), and a flow and environment deploy at most once every 30 seconds (`429`). The deploy is recorded as `deployed_via` `ci`, `deployed_by` `ci:<token name>`. A Forgejo Actions example is in [`operations.md`](./operations.md#deploy-from-ci).
 - **n8n key.** The key also needs the scopes `workflow:create`, `workflow:update`, `workflow:activate` and `workflow:deactivate`. Existing installs rotate it with `./scripts/n8n-admin.sh --rotate-key`.
@@ -639,7 +637,11 @@ All of this was done in Phase 0 (2026-11-22).
 - An n8n API key can create workflows that run code: restrict who may configure execution targets (platform admin) and who may link or deploy (integration manager), and audit every adapter action. Phase 1 does this: targets are platform-admin only, links need the integration manager role, and target and link changes are audited (cached observations are not). Phase 4 adds deploys, which need the integration manager role or a CI token with `deploy:write`, are audited, and refuse secret-looking values in the workflow.
 - Deployment beyond DEV requires an approved or locked project. Deploys read only merged files from Git; the n8n API keys never leave IMP.
 - Removing the engine removes IMP's outbound calls to customer systems, the inbound webhook endpoint and the SSRF surface around `safeFetch`.
-- Adapter calls go only to configured n8n and Git URLs.
+- Adapter calls go only to configured n8n and Git URLs, and every call passes the outbound checks in `src/shared/net.ts` (used by `n8n.ts`, `gitHost.ts` and `git.ts`):
+  - Transport, checked when a target is saved: `https`; plain `http` only to a loopback host. An n8n target may also use `http` to a private IP literal (RFC 1918, CGNAT, IPv6 ULA); Git targets may not.
+  - Address, checked before each request against every address the host resolves to: link-local (cloud metadata), unspecified, multicast and reserved addresses are always refused, also in IPv4-mapped, NAT64 and 6to4 form.
+  - `IMP_OUTBOUND_BLOCK_PRIVATE=1` also refuses loopback and private ranges (leave unset with the bundled loopback n8n/Forgejo).
+  - The name is resolved again by the HTTP client, so DNS rebinding between check and request is not covered.
 - API tokens for CI (Phases 3 and 4) are stored as SHA-256 only, are shown once, carry narrow scopes, may be restricted to one client and expire or are revoked; they only reach the `/api/v1/ci/...` routes. Drift findings keep host names and credential names, never parameter values or secrets.
 - PostgreSQL: per-service roles, no published port, no superuser for applications.
 

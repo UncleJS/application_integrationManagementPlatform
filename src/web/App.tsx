@@ -2,7 +2,7 @@
 // Copyright (C) 2026 UncleJS
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { api, errorMessage, isAbortError, statusOf } from "./api.ts";
+import { api, errorMessage, isAbortError, statusOf, useApiDocsAvailable } from "./api.ts";
 import { Button, ErrorBox, navItemCls } from "./components/ui.tsx";
 import { ThemeToggle } from "./components/ThemeToggle.tsx";
 import { Footer } from "./components/Footer.tsx";
@@ -23,7 +23,10 @@ export function App(): JSX.Element {
   meRef.current = me;
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  // A failed quiet refresh while a session is loaded: keep the app, show a notice.
+  const [refreshErr, setRefreshErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const docsAvailable = useApiDocsAvailable();
   const retry = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
@@ -32,13 +35,15 @@ export function App(): JSX.Element {
     if (!meRef.current) setLoading(true);
     setErr(null);
     api.get<Me>("/api/v1/auth/me", { signal: ac.signal })
-      .then((m) => { setMe(m); setErr(null); setLoading(false); })
+      .then((m) => { setMe(m); setErr(null); setRefreshErr(null); setLoading(false); })
       .catch((e) => {
         if (ac.signal.aborted || isAbortError(e)) return;
         setLoading(false);
         if (statusOf(e) === 401) {
           const next = encodeURIComponent(window.location.pathname + window.location.search);
           nav(`/login?next=${next}`, { replace: true });
+        } else if (meRef.current) {
+          setRefreshErr(errorMessage(e));
         } else {
           setErr(errorMessage(e));
         }
@@ -89,7 +94,7 @@ export function App(): JSX.Element {
                   <NavLink className={navCls} to="/documents/user-guide">Documents</NavLink>
                 </nav>
               )}
-              <a className="text-foreground underline" href="/docs" target="_blank" rel="noreferrer">API docs</a>
+              {docsAvailable && <a className="text-foreground underline" href="/docs" target="_blank" rel="noreferrer">API docs</a>}
               <Link to={PASSWORD_PATH} className="text-foreground" title="Change password">
                 {me.displayName || me.email} <span className="ml-1 rounded bg-elevated px-1.5 py-0.5 text-xs text-foreground">{me.role}</span>
               </Link>
@@ -97,6 +102,13 @@ export function App(): JSX.Element {
               <Button variant="ghost" onClick={logout}>Logout</Button>
             </div>
           </header>
+          {refreshErr && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-warning/60 bg-warning/25 px-4 py-2 text-sm text-foreground">
+              <span className="flex-1">Could not refresh your session ({refreshErr}). The page keeps working with the last known state.</span>
+              <Button variant="ghost" onClick={retry}>Retry</Button>
+              <Button variant="ghost" aria-label="Dismiss" onClick={() => setRefreshErr(null)}>Dismiss</Button>
+            </div>
+          )}
           <div className="flex-1 overflow-auto p-4" key={loc.pathname.split("/").slice(0, 3).join("/")}>
             <Outlet />
           </div>

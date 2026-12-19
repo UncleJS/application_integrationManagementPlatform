@@ -64,9 +64,12 @@ for u in "${STOP_UNITS[@]}" "${LEGACY_UNITS[@]}" "${VOLUME_UNITS[@]}"; do
 done
 
 # ── 2. Containers (app, build/intermediate, infra) and the pod ──────────────
-podman pod rm -f --ignore "${POD_NAME}" >/dev/null
+# The Quadlet pod/container services remove their objects asynchronously on
+# stop, so wait for the units to settle and tolerate objects vanishing mid-way.
+wait_units_inactive "${STOP_UNITS[@]}" "${POD_UNIT}" || true
+rm_gone pod "${POD_NAME}" || true
 for c in "${PROJECT_CONTAINERS[@]}" "${LEGACY_CONTAINERS[@]}"; do
-  podman rm -f --ignore "${c}" >/dev/null
+  rm_gone container "${c}" || true
 done
 # Anything else labelled for this repo or named imp-*, including buildah
 # build containers (--external) such as an interrupted lock.sh/build.

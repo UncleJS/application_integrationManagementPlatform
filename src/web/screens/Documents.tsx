@@ -17,6 +17,10 @@ function scrollToId(id: string): boolean {
   return true;
 }
 
+// Unique per page load: render ids must never repeat, even when two renders
+// start in the same millisecond (StrictMode runs effects twice).
+let mermaidSeq = 0;
+
 // Draw ```mermaid blocks as diagrams (Mermaid is loaded only when there is one).
 async function renderMermaidBlocks(root: HTMLElement): Promise<void> {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"));
@@ -24,11 +28,11 @@ async function renderMermaidBlocks(root: HTMLElement): Promise<void> {
   const mermaid = (await import("mermaid")).default;
   const theme = document.documentElement.getAttribute("data-theme") === "light" ? "default" : "dark";
   mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme });
-  for (const [i, code] of blocks.entries()) {
+  for (const code of blocks) {
     const pre = code.parentElement;
     if (!pre?.isConnected) continue;
     try {
-      const { svg } = await mermaid.render(`doc-mermaid-${i}-${Date.now()}`, code.textContent ?? "");
+      const { svg } = await mermaid.render(`doc-mermaid-${++mermaidSeq}`, code.textContent ?? "");
       const fig = document.createElement("div");
       fig.className = "doc-diagram";
       fig.innerHTML = svg;

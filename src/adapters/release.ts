@@ -24,8 +24,9 @@
 //   projects/<PROJECT>/design/design.json    same model as GET …/export.json
 //   projects/<PROJECT>/docs/design.md        rendered documentation
 //   projects/<PROJECT>/workflows/<FLOW>.<ENV>.json   with the execution adapter on
+//   (projects/<PROJECT>/src/ belongs to generate and is left alone; see RELEASE_OWNED_PATHS)
 import { createHash } from "node:crypto";
-import { db, type Queryable, type Row } from "../db/client.ts";
+import { db, POOL_MAX, type Queryable, type Row } from "../db/client.ts";
 import { ConflictError, NotFoundError } from "../shared/errors.ts";
 import { log } from "../shared/log.ts";
 import type { Actor } from "../repo/context.ts";
@@ -39,6 +40,12 @@ import { executionAdapterEnabled } from "./sync.ts";
 import { GitError, publishToGit } from "./git.ts";
 
 export const RELEASE_FORMAT_VERSION = 1;
+/**
+ * What a release owns under projects/<PROJECT>/: replaced on every push. The
+ * rest of the project directory (src/, written by generate and merged by
+ * review) is never touched by a release.
+ */
+export const RELEASE_OWNED_PATHS = ["release.json", "design", "docs", "workflows"] as const;
 export const RELEASE_TRIGGERS = ["approve", "lock", "manual"] as const;
 export type ReleaseTrigger = (typeof RELEASE_TRIGGERS)[number];
 const MAX_AUTO_ATTEMPTS = 10;
@@ -120,7 +127,7 @@ async function exportWorkflows(projectId: number, prefix: string): Promise<{ fil
     };
     try {
       if (l.target_archived_UTC != null) throw new AdapterError("the execution target is archived");
-      if (l.target_client_id != null && l.target_client_id !== l.project_client_id) {
+      if (l.target_client_id != null && Number(l.target_client_id) !== Number(l.project_client_id)) {
         throw new AdapterError("the execution target is restricted to another client");
       }
       const w = await adapterFor(l as any).exportWorkflow(entry.workflowId);
@@ -177,6 +184,47 @@ export function serialized<T>(m: Map<number, Promise<unknown>>, key: number, fn:
   m.set(key, tail);
   void tail.then(() => { if (m.get(key) === tail) m.delete(key); });
   return run;
+}
+
+/** Advisory lock namespaces (first key of pg_try_advisory_xact_lock(int, int)). */
+export const LOCK_NS = { generate: 0x494d5047, deploy: 0x494d5044 } as const; // "IMPG", "IMPD"
+
+/**
+ * Like serialized(), and also across app instances: fn runs while this
+ * process holds a transaction-level PostgreSQL advisory lock on (ns, key).
+ * When another instance holds it, `busy()` is thrown instead of waiting (a
+ * waiting lock would pin a pool connection). The transaction only carries
+ * the lock; fn does its own writes on other connections.
+ */
+export function serializedLocked<T>(
+  m: Map<number, Promise<unknown>>, ns: number, key: number, fn: () => Promise<T>, busy: () => Error,
+): Promise<T> {
+  return serialized(m, key, () => withLockSlot(() => db.transaction(async (tx) => {
+    const got = (await tx.query<{ ok: boolean }>("SELECT pg_try_advisory_xact_lock(?::int, ?::int) AS ok", [ns, key]))[0]?.ok;
+    if (got !== true) throw busy();
+    return fn();
+  })));
+}
+
+// Each running serializedLocked() call pins one pool connection (the lock's
+// transaction) for the whole operation, while fn needs others. Cap how many
+// run at once so they can never take the whole pool (max 20, src/db/client.ts):
+// further calls wait here, in memory, without holding a connection.
+// Clamped well below the pool size: each holder needs a second connection to
+// make progress, so a cap near the pool size could hang every request.
+const MAX_LOCK_HOLDERS = Math.min(Math.max(1, Number(process.env.IMP_MAX_CONCURRENT_JOBS ?? 4) || 4), POOL_MAX - 8);
+let lockHolders = 0;
+const lockWaiters: (() => void)[] = [];
+async function withLockSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (lockHolders >= MAX_LOCK_HOLDERS) await new Promise<void>((r) => lockWaiters.push(r));
+  else lockHolders++;
+  try {
+    return await fn();
+  } finally {
+    const next = lockWaiters.shift();
+    if (next) next(); // hand the slot over; lockHolders stays the same
+    else lockHolders--;
+  }
 }
 
 async function buildAndStore(
@@ -346,7 +394,7 @@ async function doPush(releaseId: number): Promise<PushResult> {
     const message = lines.join("\n");
     try {
       const res = await publishToGit(rel as any, {
-        prefix: String(rel.path_prefix), files, message, tag: String(rel.tag), tagMessage: `${message}\n\n${marker}`, marker,
+        prefix: String(rel.path_prefix), replace: RELEASE_OWNED_PATHS.map((p) => `${rel.path_prefix}/${p}`), files, message, tag: String(rel.tag), tagMessage: `${message}\n\n${marker}`, marker,
         updateBranch: !newer,
       });
       const msg = res.alreadyPushed ? `tag ${rel.tag} was already on the remote`

@@ -4,10 +4,11 @@ Description=IMP pod (Integration Management Platform)
 [Pod]
 PodName=imp-pod
 Label=io.imp.project=imp
-# Only the app's own ports are published. The web UI (28600) listens on all
-# interfaces so it is reachable from the network; it proxies /api and /docs
-# to the API, which stays on loopback. Add the LAN origin(s) to
-# IMP_CORS_ORIGINS in .env or logins from other machines get 403.
+# Only the app's own ports are published. One process (imp-dev) serves the
+# built web UI and the API on 28600, which listens on all interfaces so it is
+# reachable from the network; the UI calls the API on its own origin, so a
+# LAN address needs no IMP_CORS_ORIGINS entry. 28601 is the same API without
+# the network exposure (loopback only, for scripts and tools on this host).
 # PostgreSQL (5432) stays pod-internal.
 PublishPort=0.0.0.0:28600:28600
 PublishPort=127.0.0.1:28601:28601

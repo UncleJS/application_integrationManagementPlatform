@@ -37,8 +37,8 @@ Then:
 
 - Web UI — <http://localhost:28600>
 - API — <http://localhost:28601>
-- Swagger UI — <http://localhost:28601/docs> (disabled when `IMP_NODE_ENV=production`)
-- Spec JSON — <http://localhost:28601/openapi.json> (same)
+- Swagger UI — <http://localhost:28601/docs> (only when `IMP_API_DOCS=1`; off by default)
+- Spec JSON — <http://localhost:28601/openapi.json> (same flag)
 - Login — the `IMP_BOOTSTRAP_ADMIN_EMAIL` / `IMP_BOOTSTRAP_ADMIN_PASSWORD` you set in `.env` (the password must be at least 12 characters)
 
 After seeding, open the ACME Sync project, browse its tabs (**Systems**, **Mappings**, **Flows**, **RACI**, **Map**), open the **Completeness** tab to see what is still missing from the design, and use **Export** in the project bar to download the design as PDF, JSON or YAML.

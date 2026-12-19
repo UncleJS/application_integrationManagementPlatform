@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
 import { Elysia, t } from "elysia";
-import { crudRoutes } from "../crud.ts";
+import { type CrudOptions, crudRoutes } from "../crud.ts";
+import { projectRoleOf } from "../auth.ts";
 import { issueProjectScopedStableId } from "../../repo/ids.ts";
 import { isAllowedUserRole } from "../../repo/projectRoles.ts";
-import { ValidationError } from "../../shared/errors.ts";
+import { ForbiddenError, ValidationError } from "../../shared/errors.ts";
 import { literalUnion } from "../pagination.ts";
-import { ERROR_PARTIAL_FAILURE, ERROR_RETRY_BACKOFF } from "../../shared/enums.ts";
+import { ERROR_PARTIAL_FAILURE, ERROR_RETRY_BACKOFF, EXPORT_ROLES } from "../../shared/enums.ts";
 
 // Generic CRUD for entities that don't need special stable-id issuance.
 // Adding a new sub-entity to the platform is, by design, just a new entry here
@@ -35,6 +36,18 @@ async function validateProjectUserRole(
     throw new ValidationError("unknown_project_role", { field: "role", role });
   }
 }
+
+// Roles in EXPORT_ROLES grant design export (src/repo/rbac.ts canExportSql).
+// Granting, changing, archiving or restoring such a row is access management,
+// so it needs the project's integration manager (or a platform admin); a plain
+// editor could otherwise give themselves export rights.
+export const authorizeExportRoleChange: NonNullable<CrudOptions["authorize"]> = async ({ actor, parentId, before, body }) => {
+  const roles = [before?.role, body?.role].filter((r) => r != null).map(String);
+  if (!roles.some((r) => (EXPORT_ROLES as readonly string[]).includes(r))) return;
+  if ((await projectRoleOf(actor, parentId)) !== "integration_manager") {
+    throw new ForbiddenError("assigning a role that may export the design needs the integration manager role (or platform admin)");
+  }
+};
 
 const projectUserRoleBody = t.Object({
   userId: t.Integer({ minimum: 1 }),
@@ -121,6 +134,7 @@ export const entityRoutes = new Elysia({ name: "entities" })
     cols: { userId: "user_id", role: "role", notes: "notes" }, tags: ["people"],
     fkChecks: { userId: "member" },   // an active member of the project
     validate: validateProjectUserRole,
+    authorize: authorizeExportRoleChange,
   }))
   .use(crudRoutes({
     basePath: "/projects/:projectId/credential-locations", parentParam: "projectId", parentColumn: "project_id",

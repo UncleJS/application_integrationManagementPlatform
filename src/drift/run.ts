@@ -17,6 +17,7 @@
 // use AdapterError.publicMessage (no configuration details).
 import { db, type Row } from "../db/client.ts";
 import { log } from "../shared/log.ts";
+import { registerTestReset } from "../shared/testHooks.ts";
 import type { Actor } from "../repo/context.ts";
 import { AdapterError, adapterFor } from "../adapters/execution.ts";
 import { executionAdapterEnabled } from "../adapters/sync.ts";
@@ -47,9 +48,12 @@ export interface ReleaseBaseline {
   manifest: Record<string, any> | null;
 }
 
-// Release content never changes, so parsed files are cached by release id.
-const releaseCache = new Map<number, { design: Record<string, any> | null; manifest: Record<string, any> | null }>();
+// Release content never changes, so parsed files are cached. The key is the
+// release id AND its content hash: an id seen again with other content (a
+// restored or reset database restarting its identity) never returns stale data.
+const releaseCache = new Map<string, { design: Record<string, any> | null; manifest: Record<string, any> | null }>();
 const RELEASE_CACHE_MAX = 20;
+registerTestReset(() => releaseCache.clear());
 
 function parseJson(text: unknown): Record<string, any> | null {
   if (typeof text !== "string") return null;
@@ -61,7 +65,7 @@ function parseJson(text: unknown): Record<string, any> | null {
 
 export async function latestReleaseRow(projectId: number): Promise<Row | null> {
   const rows = await db.query(
-    `SELECT id, version, tag, path_prefix, released_UTC FROM design_release
+    `SELECT id, version, tag, path_prefix, content_sha256, released_UTC FROM design_release
       WHERE project_id = ? ORDER BY version DESC LIMIT 1`,
     [projectId],
   );
@@ -72,7 +76,8 @@ export async function latestRelease(projectId: number): Promise<ReleaseBaseline 
   const r = await latestReleaseRow(projectId);
   if (!r) return null;
   const id = Number(r.id);
-  let parsed = releaseCache.get(id);
+  const cacheKey = `${id}:${String(r.content_sha256)}`;
+  let parsed = releaseCache.get(cacheKey);
   if (!parsed) {
     const prefix = String(r.path_prefix);
     const files = await db.query<{ path: string; content: string }>(
@@ -82,7 +87,7 @@ export async function latestRelease(projectId: number): Promise<ReleaseBaseline 
     const byPath = new Map(files.map((f) => [f.path, f.content] as const));
     parsed = { design: parseJson(byPath.get(`${prefix}/design/design.json`)), manifest: parseJson(byPath.get(`${prefix}/release.json`)) };
     if (releaseCache.size >= RELEASE_CACHE_MAX) releaseCache.delete(releaseCache.keys().next().value!);
-    releaseCache.set(id, parsed);
+    releaseCache.set(cacheKey, parsed);
   }
   return {
     id, version: Number(r.version), tag: String(r.tag),

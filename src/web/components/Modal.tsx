@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 // Accessible modal rendered in a portal on document.body: role=dialog +
@@ -11,6 +11,15 @@ import { createPortal } from "react-dom";
 
 const FOCUSABLE_SEL =
   'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// Open modals, oldest first. Only the top-most one reacts to Escape and Tab,
+// so closing a nested dialog never closes the one underneath as well.
+// Ordered by nesting depth (from context), not by effect order: React runs a
+// child's effects before its parent's, so a parent and child opened in the
+// same commit would otherwise stack the wrong way round.
+const openStack: Array<{ depth: number }> = [];
+const isTopMost = (token: { depth: number }) => openStack[openStack.length - 1] === token;
+const ModalDepth = createContext(0);
 
 function focusableWithin(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SEL))
@@ -28,6 +37,7 @@ export function Modal({
   widthClass?: string;
 }) {
   const titleId = useId();
+  const depth = useContext(ModalDepth);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const portalRef = useRef<HTMLDivElement | null>(null);
   const [mounted, setMounted] = useState(0);
@@ -42,8 +52,13 @@ export function Modal({
     host.setAttribute("data-modal-root", "");
     document.body.appendChild(host);
     portalRef.current = host;
+    const token = { depth };
+    let at = openStack.length;
+    while (at > 0 && openStack[at - 1]!.depth > depth) at--;
+    openStack.splice(at, 0, token);
 
     function onKey(e: KeyboardEvent) {
+      if (!isTopMost(token)) return;
       if (e.key === "Escape") { e.stopPropagation(); onCloseRef.current(); return; }
       if (e.key !== "Tab") return;
       const root = dialogRef.current;
@@ -79,6 +94,8 @@ export function Modal({
 
     return () => {
       document.removeEventListener("keydown", onKey);
+      const idx = openStack.indexOf(token);
+      if (idx >= 0) openStack.splice(idx, 1);
       document.body.style.overflow = prevOverflow;
       for (const c of siblings) {
         c.removeAttribute("inert");
@@ -127,7 +144,9 @@ export function Modal({
             ><span aria-hidden="true">×</span></button>
           </div>
         )}
-        <div className="p-3 text-foreground">{children}</div>
+        <div className="p-3 text-foreground">
+          <ModalDepth.Provider value={depth + 1}>{children}</ModalDepth.Provider>
+        </div>
       </div>
     </div>,
     portalRef.current,

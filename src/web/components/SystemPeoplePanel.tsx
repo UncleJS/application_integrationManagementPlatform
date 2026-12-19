@@ -74,7 +74,7 @@ export function SystemPeoplePanel({ system, projectId }: { system: SystemRow; pr
   }, [load]);
 
   const sorted = useMemo(() => (links ?? []).slice().sort((a, b) =>
-    roleRank(a.responsibility) - roleRank(b.responsibility) || a.display_name.localeCompare(b.display_name)), [links]);
+    roleRank(a.responsibility) - roleRank(b.responsibility) || a.display_name.localeCompare(b.display_name, "en")), [links]);
 
   const summary = (
     <SummaryLinks title="People" emptyText="none yet"
@@ -131,7 +131,7 @@ function ManageBody({ systemId, projectId, links, loaded, onReload, canWrite }: 
     api.get<PersonRow[]>(withPage(`/api/v1/projects/${projectId}/people`, ALL, 0), { signal: ac.signal })
       .then((r) => {
         if (ac.signal.aborted) return;
-        setPeople(r.filter((p) => p.archived_at_UTC == null).sort((a, b) => a.display_name.localeCompare(b.display_name)));
+        setPeople(r.filter((p) => p.archived_at_UTC == null).sort((a, b) => a.display_name.localeCompare(b.display_name, "en")));
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();

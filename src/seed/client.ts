@@ -22,7 +22,9 @@ export class ImpClient {
   }
 
   async req<T = unknown>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
-    const headers: Record<string, string> = { ...extraHeaders };
+    // The API refuses cookie-authenticated writes without an Origin; the
+    // request's own origin is always accepted.
+    const headers: Record<string, string> = { origin: new URL(this.baseUrl).origin, ...extraHeaders };
     if (body != null) headers["content-type"] = "application/json";
     if (this.cookie) headers["cookie"] = this.cookie;
     const r = await fetch(`${this.baseUrl}${path}`, {

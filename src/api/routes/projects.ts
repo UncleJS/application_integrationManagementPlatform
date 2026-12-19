@@ -125,11 +125,17 @@ async function clientRank(actor: Actor, clientId: number): Promise<number> {
 
 // Moving a project between clients: platform admin, or client_admin on each
 // client involved. Moving out of / into "Unassigned" additionally needs the
-// project's integration manager role on the unassigned side.
-async function assertMayMoveProject(actor: Actor, projectId: number, target: number | null): Promise<void> {
+// project's integration manager role on the unassigned side. `from` is the
+// project's current client_id (read inside the write transaction by the caller,
+// or loaded here for an early check).
+async function assertMayMoveProject(
+  actor: Actor, projectId: number, target: number | null, from?: number | null,
+): Promise<void> {
   if (isAdmin(actor) || actor.kind === "system") return;
-  const rows = await db.query("SELECT client_id FROM project WHERE id = ?", [projectId]);
-  const from = rows[0]?.client_id == null ? null : Number(rows[0].client_id);
+  if (from === undefined) {
+    const rows = await db.query("SELECT client_id FROM project WHERE id = ?", [projectId]);
+    from = rows[0]?.client_id == null ? null : Number(rows[0].client_id);
+  }
   if (from === target) return;
   for (const side of [from, target]) {
     const ok = side == null
@@ -221,6 +227,8 @@ export const projectRoutes = new Elysia({ name: "projects" })
     const id = params.projectId;
     await requireProjectWrite(actor, id);
     const b = body as ProjectPatchBody;
+    // Early check for a clearer error; repeated inside the transaction against
+    // the locked row.
     if (b.clientId !== undefined) await assertMayMoveProject(actor, id, b.clientId);
     let becameApproved = false;
     await withAudit({
@@ -229,6 +237,9 @@ export const projectRoutes = new Elysia({ name: "projects" })
         const cur = await loadProject(conn, id);
         if (!cur) throw new NotFoundError(`project #${id} not found`);
         if (cur.archived_at_UTC != null) throw new ConflictError("project is archived");
+        if (b.clientId !== undefined) {
+          await assertMayMoveProject(actor, id, b.clientId, cur.client_id == null ? null : Number(cur.client_id));
+        }
         const lock = projectLockState(cur);
         if (lock === "admin" || lock === "integration_manager") throw new ConflictError(lockedMessage(lock), { lockState: lock });
         if (lock === "approved") {
@@ -251,6 +262,11 @@ export const projectRoutes = new Elysia({ name: "projects" })
           set.client_id = b.clientId;
         }
         if (set.status === "approved" && cur.status !== "approved") {
+          // Approving locks the design and may release it: the integration
+          // manager's decision (or a platform admin's), like moving it back out.
+          if ((await projectRoleOf(actor, id)) !== "integration_manager") {
+            throw new ForbiddenError("approving a project needs the integration manager role (or platform admin)");
+          }
           await assertAccountableExists(conn, "project", id);
           becameApproved = true;
         }

@@ -90,16 +90,33 @@ export async function transformRuntime(): Promise<string> {
   return runtimeCache;
 }
 
+const CRON_NAMES = new Set(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+  "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]);
+
+/**
+ * A plain cron expression: 5 fields (or 6 with seconds) of digits, `*`, `,`,
+ * `-`, `/` and month/day names (JAN, MON). Anything else, notably an n8n
+ * expression (`={{ … }}`), is refused, because the value is copied into a
+ * generated workflow.
+ */
+export function isCronExpression(v: string): boolean {
+  const fields = v.trim().split(/\s+/);
+  if (fields.length < 5 || fields.length > 6) return false;
+  return fields.every((f) => /^[0-9A-Za-z*,\/-]{1,64}$/.test(f)
+    && (f.match(/[A-Za-z]+/g) ?? []).every((w) => CRON_NAMES.has(w.toUpperCase())));
+}
+
 function httpMethod(op: unknown, fallback: string): string {
   const m = s(op).trim().toUpperCase();
   return ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(m) ? m : fallback;
 }
 
-function joinUrl(endpointRef: string, path: unknown): string {
+/** The node URL; `absolute` is true when the resource is a full URL (no per-environment base URL). */
+function joinUrl(endpointRef: string, path: unknown): { url: string; absolute: boolean } {
   const p = s(path).trim();
-  if (!p) return baseUrlToken(endpointRef);
-  if (/^https?:\/\//i.test(p)) return p; // a full URL documented as the resource
-  return `${baseUrlToken(endpointRef)}${p.startsWith("/") ? "" : "/"}${p}`;
+  if (!p) return { url: baseUrlToken(endpointRef), absolute: false };
+  if (/^https?:\/\//i.test(p)) return { url: p, absolute: true }; // a full URL documented as the resource
+  return { url: `${baseUrlToken(endpointRef)}${p.startsWith("/") ? "" : "/"}${p}`, absolute: false };
 }
 
 /** n8n credential type for a documented auth method (generic HTTP auth). */
@@ -119,9 +136,11 @@ function credentialType(auth: string): string | null {
  */
 export function resolveBaseUrls(workflow: Obj, design: Obj, envCode: string): string[] {
   const base = new Map<string, string>();
+  // Environment codes are compared case-insensitively (deploy upper-cases the request's code).
+  const env = envCode.trim().toUpperCase();
   for (const sys of arr(design.systems)) {
     for (const ep of arr(sys.endpoints)) {
-      const o = arr(ep.env_overrides).find((x) => s(x.environment) === envCode && s(x.base_url));
+      const o = arr(ep.env_overrides).find((x) => s(x.environment).toUpperCase() === env && s(x.base_url));
       const b = s(o ? o.base_url : sys.base_url).trim().replace(/\/+$/, "");
       if (b && /^https?:\/\//i.test(b)) base.set(s(ep.stable_id_dotted), b);
     }
@@ -233,7 +252,11 @@ export function generateSkeleton(input: SkeletonInput): Skeleton {
       return addNode(role, `${title} (${mech}: replace)`, "n8n-nodes-base.noOp", 1, {}, x, y, { notes: `IMP endpoint ${epRef}, mechanism ${mech}` });
     }
     const method = httpMethod(ep.operation, fallbackMethod);
-    const params: Obj = { method, url: joinUrl(epRef, ep.path_or_resource), options: {} };
+    const target = joinUrl(epRef, ep.path_or_resource);
+    if (target.absolute) {
+      warn("generate.url.absolute", `Endpoint ${epRef} documents a full URL as its path, so node "${title}" calls the same address in every environment; document a relative path and the system's base URL instead if it differs per environment.`);
+    }
+    const params: Obj = { method, url: target.url, options: {} };
     if (withBody && method !== "GET" && method !== "HEAD" && method !== "DELETE") {
       params.sendBody = true;
       params.specifyBody = "json";
@@ -256,10 +279,12 @@ export function generateSkeleton(input: SkeletonInput): Skeleton {
 
   // Trigger
   const trig = s(flow.trigger_type);
-  const cron = s(flow.trigger_cron).trim();
+  const rawCron = s(flow.trigger_cron).trim().replace(/\s+/g, " ");
+  const cron = rawCron && isCronExpression(rawCron) ? rawCron : "";
   let trigger: string;
   if (trig === "schedule" || trig === "poll") {
-    if (!cron) warn("generate.trigger.cron", `The flow has no cron; the Schedule Trigger runs daily until one is set.`);
+    if (rawCron && !cron) warn("generate.trigger.cron", `The flow's cron is not a plain cron expression and was left out; the Schedule Trigger runs daily until one is set.`);
+    else if (!cron) warn("generate.trigger.cron", `The flow has no cron; the Schedule Trigger runs daily until one is set.`);
     trigger = addNode("trigger", trig === "poll" ? "Poll schedule" : "Schedule", "n8n-nodes-base.scheduleTrigger", 1.2,
       { rule: { interval: [cron ? { field: "cronExpression", expression: cron } : { field: "days" }] } }, 0, 0);
   } else if (trig === "webhook") {

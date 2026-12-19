@@ -9,6 +9,7 @@ import { api, errorMessage, isAbortError } from "../api.ts";
 import { Button, Card, CardBody, Empty, ErrorBox, Loading, Notice, Pill, type PillTone } from "./ui.tsx";
 import { formatUTCToLocal } from "./DateTimeInput.tsx";
 import { useProjectRole } from "../access.ts";
+import { safeHref } from "../safeHref.ts";
 
 export type DriftItemStatus = "in_sync" | "drift" | "error" | "no_release" | "unchecked";
 interface Finding { severity: "error" | "warning" | "info"; rule: string; message: string; entityRef: string | null; nodeName: string | null }
@@ -115,8 +116,8 @@ export function DriftReport({ base, projectId, showFlow }: {
                     <span className="tabnum">{i.error_count} error(s), {i.warning_count} warning(s), {i.info_count} note(s)</span>
                   </div>
                   <div className="text-sm text-foreground break-all">
-                    Workflow {i.workflow_url
-                      ? <a className="underline" href={i.workflow_url} target="_blank" rel="noreferrer">{i.workflow_name ?? i.workflow_id}</a>
+                    Workflow {safeHref(i.workflow_url)
+                      ? <a className="underline" href={safeHref(i.workflow_url)} target="_blank" rel="noreferrer">{i.workflow_name ?? i.workflow_id}</a>
                       : (i.workflow_name ?? i.workflow_id)}
                     {i.checked_at_UTC && (
                       <> · checked {formatUTCToLocal(i.checked_at_UTC)}{i.checked_via ? ` (${VIA_LABEL[i.checked_via] ?? i.checked_via}` : ""}

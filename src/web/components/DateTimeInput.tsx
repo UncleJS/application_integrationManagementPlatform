@@ -159,14 +159,36 @@ export function utcISOToLocalParts(iso: string | null | undefined): DateTimeValu
 
 // Inverse of formatUTCToLocal: local `yyyy-MM-dd` + `HH:mm:ss` → UTC ISO
 // (`2026-11-08T14:05:09Z`). Returns null for empty or invalid input.
-export function localToUTCISO(date: string, time: string): string | null {
+type LocalParse = { ok: true; iso: string } | { ok: false; reason: "format" | "range" | "dst_gap" };
+
+function parseLocal(date: string, time: string): LocalParse {
   const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.trim());
-  if (!dm) return null;
   const tm = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec((time || "00:00:00").trim());
-  if (!tm) return null;
+  if (!dm || !tm) return { ok: false, reason: "format" };
   const [Y, M, D] = [Number(dm[1]), Number(dm[2]), Number(dm[3])];
   const [h, m, s] = [Number(tm[1]), Number(tm[2]), Number(tm[3] ?? 0)];
+  if (M < 1 || M > 12 || D < 1 || D > 31 || h > 23 || m > 59 || s > 59) return { ok: false, reason: "range" };
   const d = new Date(Y, M - 1, D, h, m, s);
-  if (d.getFullYear() !== Y || d.getMonth() !== M - 1 || d.getDate() !== D || d.getHours() !== h) return null;
-  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  // The date part rolled over (e.g. 2026-02-30): not a real calendar day.
+  if (d.getFullYear() !== Y || d.getMonth() !== M - 1 || d.getDate() !== D) return { ok: false, reason: "range" };
+  // Valid fields but the clock reads differently: the time falls in the hour
+  // skipped when the clocks go forward, so it never happens locally.
+  if (d.getHours() !== h || d.getMinutes() !== m) return { ok: false, reason: "dst_gap" };
+  return { ok: true, iso: d.toISOString().replace(/\.\d{3}Z$/, "Z") };
+}
+
+export function localToUTCISO(date: string, time: string): string | null {
+  const r = parseLocal(date, time);
+  return r.ok ? r.iso : null;
+}
+
+/** Why localToUTCISO rejected a value, worded for the user; null when it is valid. */
+export function localDateTimeError(date: string, time: string): string | null {
+  const r = parseLocal(date, time);
+  if (r.ok) return null;
+  const shown = `${date.trim()} ${(time || "00:00:00").trim()}`;
+  if (r.reason === "dst_gap") {
+    return `${shown} does not exist in your local time zone (the clocks skip it when daylight saving time starts). Pick a time outside that gap.`;
+  }
+  return "must be a valid yyyy-MM-dd HH:mm:ss date/time";
 }

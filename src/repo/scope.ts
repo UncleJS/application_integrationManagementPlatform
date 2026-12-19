@@ -150,11 +150,20 @@ export function lockedMessage(state: Exclude<ProjectLockState, null>): string {
 // Writes into an archived project (or under an archived parent such as a
 // system) are rejected with 409. So are design edits in a locked or approved
 // project, unless `allowLocked` (access management, e.g. project roles).
+//
+// FOR SHARE: callers run this inside their write transaction, so the project
+// row stays share-locked until that transaction ends. A concurrent archive,
+// lock or approve (UPDATE project) waits for the write to commit, and a write
+// started after such an UPDATE sees its result, so no write slips into a
+// project that was locked or archived in the meantime. Outside a transaction
+// (a few pre-checks pass the pool) the lock lasts for the statement only.
+// Callers must not UPDATE the project row later in the same transaction after
+// this check (two such writers would deadlock upgrading their share locks).
 export async function assertProjectWritable(
   conn: Queryable, projectId: number, opts: { allowLocked?: boolean } = {},
 ): Promise<void> {
   const rows = await conn.query(
-    "SELECT archived_at_UTC, status, lock_level FROM project WHERE id = ?",
+    "SELECT archived_at_UTC, status, lock_level FROM project WHERE id = ? FOR SHARE",
     [projectId],
   );
   const r = rows[0];

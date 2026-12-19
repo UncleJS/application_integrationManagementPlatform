@@ -38,6 +38,7 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
   - [Where the values live](#where-the-values-live)
   - [Rotating a secret](#rotating-a-secret)
   - [Production hardening](#production-hardening)
+  - [Outbound safety](#outbound-safety)
 - [Bootstrap admin](#bootstrap-admin)
 - [Execution adapter (n8n)](#execution-adapter-n8n)
   - [Switching it on](#switching-it-on)
@@ -70,6 +71,7 @@ Operating rule: **local-only**. No public tunnels, no hosted deploys, and no ima
 - [Common operational tasks](#common-operational-tasks)
   - [Reset the database (drop + re-migrate)](#reset-the-database-drop--re-migrate)
   - [Upgrade from a MariaDB install](#upgrade-from-a-mariadb-install)
+  - [Upgrade an existing install](#upgrade-an-existing-install)
   - [Apply a new migration](#apply-a-new-migration)
   - [Re-bootstrap the admin](#re-bootstrap-the-admin)
   - [Look at the audit log](#look-at-the-audit-log)
@@ -93,7 +95,7 @@ No Node, no Bun, no Python, no extra runtimes on the host. Everything in IMP liv
 
 The short path from a fresh checkout to a running IMP with sample data, on a host that meets the [prerequisites](#prerequisites). Each script is described in [Lifecycle scripts reference](#lifecycle-scripts-reference).
 
-1. Copy `.env.example` to `.env` and `.env.postgres.example` to `.env.postgres` in the repo. In `.env`, set at least `IMP_BOOTSTRAP_ADMIN_EMAIL`, `IMP_BOOTSTRAP_ADMIN_PASSWORD` and `IMP_SESSION_SECRET`, and list every address people use to reach the web UI in `IMP_CORS_ORIGINS`. In `.env.postgres`, set `POSTGRES_PASSWORD`. Set `IMP_DB_PASSWORD` to the same value in both files.
+1. Copy `.env.example` to `.env` and `.env.postgres.example` to `.env.postgres` in the repo. In `.env`, set at least `IMP_BOOTSTRAP_ADMIN_EMAIL`, `IMP_BOOTSTRAP_ADMIN_PASSWORD` and `IMP_SESSION_SECRET`. Any address of the host (for example `http://192.168.1.20:28600`) works without further settings, because the browser talks to one origin. In `.env.postgres`, set `POSTGRES_PASSWORD`. Set `IMP_DB_PASSWORD` to the same value in both files.
 2. Install and start:
 
    ```bash
@@ -101,7 +103,7 @@ The short path from a fresh checkout to a running IMP with sample data, on a hos
    ./scripts/start.sh
    ```
 
-   `start.sh` prints the URLs. By default the web UI is at `http://localhost:28600` and the API (with its interactive docs at `/docs`) at `http://localhost:28601`. On the first start of an empty data volume PostgreSQL creates the app role and database; then `imp-dev` runs the migrations and creates the admin user from the two `.env` values.
+   `start.sh` prints the URLs. By default the web UI is at `http://localhost:28600` and the API at `http://localhost:28601` (both ports serve the same app). The interactive docs at `/docs` are printed only when `IMP_API_DOCS=1` (set in `.env.example`; default off). On the first start of an empty data volume PostgreSQL creates the app role and database; then `imp-dev` runs the migrations and creates the admin user from the two `.env` values.
 3. Optionally load the sample project:
 
    ```bash
@@ -160,8 +162,8 @@ Turning n8n or Forgejo on or off changes the pod's published ports, which only t
 
 After start, the pod publishes only:
 
-- `127.0.0.1:28601` — API (loopback only)
-- `0.0.0.0:28600` — Vite dev server (web UI), reachable from the network; it proxies `/api` and `/docs` to the API. List each address in `IMP_CORS_ORIGINS`
+- `127.0.0.1:28601` — the app (loopback only)
+- `0.0.0.0:28600` — the same app (built web UI and API), reachable from the network. Any host address is same-origin and needs no `IMP_CORS_ORIGINS` entry
 
 - `127.0.0.1:28604` — n8n editor and public API, only when the optional n8n is installed (loopback only)
 - `127.0.0.1:28605` — Forgejo web UI, API and HTTP Git, only when the optional Forgejo is installed (loopback only)
@@ -274,13 +276,13 @@ At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network l
 
 ## Dev loop
 
-The source is `COPY`'d into the image at build time (no bind mounts), so there is no hot reload. After editing code:
+The source is `COPY`'d into the image at build time (no bind mounts), so there is no hot reload, and the web UI is built into the image (no Vite dev server runs in the container). After editing any source or UI file:
 
 ```sh
 ./scripts/restart.sh --build          # or: ./scripts/build.sh && ./scripts/restart.sh
 ```
 
-When `imp-dev` starts, `scripts/dev-entrypoint.sh` waits until PostgreSQL answers a query, applies migrations, runs the bootstrap admin, and then runs the API and Vite (port 28600) side by side. It forwards SIGTERM/SIGINT to the children; if any child exits, it stops the others and exits non-zero so systemd (`Restart=on-failure`) restarts the container.
+When `imp-dev` starts, `scripts/dev-entrypoint.sh` waits until PostgreSQL answers a query, applies migrations, runs the bootstrap admin, and then runs one Bun process (`src/api/server.ts`) with `IMP_WEB_LISTEN=1`, which serves the built UI and the API on both `IMP_API_PORT` (28601) and `IMP_WEB_PORT` (28600). It forwards SIGTERM/SIGINT to it; if it exits, the entrypoint exits non-zero so systemd (`Restart=on-failure`) restarts the container.
 
 PostgreSQL keeps its data in the `imp-postgres-data` volume across restarts.
 
@@ -363,10 +365,11 @@ The app never sees `POSTGRES_PASSWORD`, and the database container never sees th
 |---|---|
 | Database (app, `.env`) | `IMP_DB_HOST=127.0.0.1`, `IMP_DB_PORT=5432`, `IMP_DB_NAME=imp`, `IMP_DB_USER=imp`, `IMP_DB_PASSWORD`, `IMP_TEST_DB_NAME=imp_test` |
 | PostgreSQL container (`.env.postgres`) | `POSTGRES_PASSWORD` (superuser), plus `IMP_DB_NAME`, `IMP_DB_USER` and `IMP_DB_PASSWORD`, which must match `.env`. The app role `IMP_DB_USER` and database `IMP_DB_NAME` are created from the `IMP_DB_*` values on the first start of an empty volume only; changing `IMP_DB_PASSWORD` later needs `ALTER ROLE` or a purge. |
-| App | `IMP_API_PORT`, `IMP_WEB_PORT`, `IMP_SESSION_SECRET`, `IMP_LOG_LEVEL`, `IMP_NODE_ENV`, `IMP_PUBLIC_API_BASE_URL`, `IMP_CORS_ORIGINS=http://localhost:28600` |
-| Security | `IMP_LOGIN_MAX_ATTEMPTS=10` (failures per IP + email per 15 minutes) |
+| App | `IMP_API_PORT`, `IMP_WEB_PORT`, `IMP_SESSION_SECRET`, `IMP_LOG_LEVEL`, `IMP_NODE_ENV`, `IMP_PUBLIC_API_BASE_URL`, `IMP_CORS_ORIGINS=http://localhost:28600` (only for other front ends calling cross-origin; same-origin and LAN addresses need no entry) |
+| Serving and docs | `IMP_API_DOCS=1` serves Swagger UI (`/docs`) and `/openapi.json`; default off in every environment, including production (`.env.example` sets it for development). `IMP_WEB_PORT` (default 28600) is the web UI port. `IMP_WEB_DIST` overrides the path of the built web UI (default `src/web/dist`). `IMP_WEB_LISTEN` is internal: `scripts/dev-entrypoint.sh` sets it to 1 so the process also listens on `IMP_WEB_PORT`; do not set it yourself (default off, so a second instance such as the test API does not bind `IMP_WEB_PORT`). `IMP_TEST_HOOKS=1` enables the test-only route `POST /api/v1/ci/__test/reset-caches` (clears in-memory caches and throttles); `scripts/test.sh` sets it for the test API only, never set it in a real install (default off: the route answers 404) |
+| Security | `IMP_LOGIN_MAX_ATTEMPTS=10` (failures per IP + email per window). `IMP_LOGIN_MAX_ATTEMPTS_PER_IP` (failed logins per IP across all emails within the window; default 5 x `IMP_LOGIN_MAX_ATTEMPTS`, so 50). `IMP_LOGIN_WINDOW_MINUTES` (rate-limit window in minutes; default 15). The three limits take whole numbers above 0; anything else falls back to the default. Attempts are stored in the `login_attempt` table, so limits survive restarts and are shared. `IMP_TRUSTED_PROXY=1` trusts `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy you control (default off: the headers are ignored). `IMP_OUTBOUND_BLOCK_PRIVATE=1` makes outbound calls to n8n and Git targets also refuse loopback, RFC 1918 and IPv6 ULA addresses (link-local and cloud metadata addresses are always blocked); leave it unset when using the bundled loopback n8n/Forgejo (see [Outbound safety](#outbound-safety)) |
 | Bootstrap admin | `IMP_BOOTSTRAP_ADMIN_EMAIL=admin@example.com`, `IMP_BOOTSTRAP_ADMIN_PASSWORD` (at least 12 characters) |
-| Execution adapter (app, `.env`, optional) | `IMP_SECRET_<NAME>` (one per execution target, e.g. `IMP_SECRET_N8N_DEV`: the n8n API key), `IMP_EXECUTION_SYNC_MINUTES=15` (`0` = no background sync), `IMP_ADAPTER_TIMEOUT_MS=10000` |
+| Execution adapter (app, `.env`, optional) | `IMP_SECRET_<NAME>` (one per execution target, e.g. `IMP_SECRET_N8N_DEV`: the n8n API key), `IMP_EXECUTION_SYNC_MINUTES=15` (`0` = no background sync), `IMP_ADAPTER_TIMEOUT_MS=10000`, `IMP_MANUAL_REFRESH_THROTTLE_MS=30000` (minimum time between manual Refresh calls to n8n), `IMP_MAX_CONCURRENT_JOBS=4` (generate and deploy runs at once per app instance; each holds one database connection for its lock, capped at 12 so it stays well below the pool size of 20; further runs wait in memory) |
 | n8n container (`.env.n8n`, optional) | `N8N_ENCRYPTION_KEY` (32+ random characters, keep it stable), `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_PASSWORD`, and for `n8n-admin.sh` `IMP_N8N_OWNER_EMAIL` (default `owner@imp.local`), `IMP_N8N_OWNER_PASSWORD` (8-64 characters, one digit, one capital), `IMP_N8N_OWNER_FIRST_NAME` (`IMP`), `IMP_N8N_OWNER_LAST_NAME` (`Owner`); missing owner values are generated and appended by the script. Database and role must differ from `IMP_DB_NAME` / `IMP_DB_USER` |
 | Forgejo container (`.env.forgejo`, optional) | `FORGEJO__database__NAME=forgejo`, `FORGEJO__database__USER=forgejo`, `FORGEJO__database__PASSWD`, `FORGEJO__security__SECRET_KEY` and `FORGEJO__security__INTERNAL_TOKEN` (32+ random characters each; keep `SECRET_KEY` stable), and for `forgejo-admin.sh` `FORGEJO_ADMIN_USER=imp-admin` (not `admin`, which Forgejo reserves), `FORGEJO_ADMIN_PASSWORD`, `FORGEJO_ADMIN_EMAIL`. Database and role must differ from the IMP and n8n ones. `FORGEJO__SECTION__KEY` variables are written into Forgejo's `app.ini` on every start |
 | Git target token (app, `.env`, optional) | `IMP_SECRET_<NAME>`, e.g. `IMP_SECRET_FORGEJO_DEV`: a Forgejo access token for IMP's Git target (see [Using it as a Git target from IMP](#using-it-as-a-git-target-from-imp)) |
@@ -390,10 +393,25 @@ To rotate a Forgejo access token, generate a new one (see [Admin account and acc
 
 ### Production hardening
 
-- Set `IMP_NODE_ENV=production`: the session cookie becomes `Secure`, and `/docs` and `/openapi.json` return 404.
-- Set `IMP_CORS_ORIGINS` to every real web origin (the web port is published on all interfaces); unsafe requests from other origins get 403 `origin_not_allowed`.
+- Set `IMP_NODE_ENV=production`: the session cookie becomes `Secure`. Leave `IMP_API_DOCS` unset so `/docs` and `/openapi.json` return 404 (they are off by default in every environment).
+- Unsafe requests (POST/PUT/PATCH/DELETE) must carry an `Origin` (or `Referer`) that is same-origin or listed in `IMP_CORS_ORIGINS`, otherwise 403 `origin_not_allowed`; session-cookie requests with neither header get 403 `origin_required`. `IMP_CORS_ORIGINS` is only needed for other front ends calling cross-origin; LAN addresses of the web port need no entry. Scripts that use the session cookie must send an allowed `Origin` header; Bearer-token requests without the cookie are unaffected. The origin of `IMP_PUBLIC_API_BASE_URL` is always allowed (set it to the public URL behind a reverse proxy).
+- Behind a reverse proxy you control, set `IMP_TRUSTED_PROXY=1`; otherwise `X-Forwarded-*` headers are ignored. IMP takes the client address from the rightmost `X-Forwarded-For` entry (the one the proxy appended), so the proxy must append the peer address (nginx `$proxy_add_x_forwarded_for`, Caddy and Traefik do by default) and there must be exactly one proxy hop in front of IMP. With more hops (a CDN in front of the proxy), every user would share one address and so one per-address limit; with the app port also reachable directly, the header could be forged. Users behind one NAT address also share the per-address limit (`IMP_LOGIN_MAX_ATTEMPTS_PER_IP`).
+- Base URLs of n8n and Git targets must use https unless the host is loopback. Consider `IMP_OUTBOUND_BLOCK_PRIVATE=1` when no bundled loopback n8n/Forgejo is used. Details: [Outbound safety](#outbound-safety).
+- A workflow generated into n8n is overwritten only if IMP created it. A project can only be approved by its integration manager or an admin, and granting a project role that includes the export permission requires the integration manager (or an admin).
 - IMP makes no outbound calls to the systems it documents. The only outbound calls are the optional execution adapter's, and only to the base URLs of configured execution targets (n8n's `/api/v1`), with a timeout, a 5 MB response cap and no redirects followed. If you restrict egress, allow just those hosts.
 - Put a production n8n behind https and set its `N8N_SECURE_COOKIE=true`; the bundled unit uses plain http on loopback for dev only.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Outbound safety
+
+Every call IMP makes to an n8n or a Git host (`src/shared/net.ts`, used by `src/adapters/n8n.ts`, `gitHost.ts` and `git.ts`) is checked twice.
+
+- **When you save a target (transport rule, `422` otherwise):** the base or remote URL must use `https`. Plain `http` is accepted only for a loopback host (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`). An **n8n execution target** may also use `http` to a private IP literal (RFC 1918, carrier-grade NAT or IPv6 ULA), for an n8n on the same LAN or container network; a Git target or Git host API may not.
+- **Before every request:** the host name is resolved (all addresses) and the call is refused when any address is link-local (including the cloud metadata address `169.254.169.254`), unspecified, multicast or reserved. This also covers such addresses written as IPv4-mapped, NAT64 or 6to4 IPv6 and as decimal, octal or hex IPv4. It is always on and cannot be switched off.
+- **`IMP_OUTBOUND_BLOCK_PRIVATE=1`** additionally refuses loopback, RFC 1918, carrier-grade NAT and IPv6 ULA addresses. Use it when every target is a public host. Leave it unset (the default) when you use the bundled loopback n8n or Forgejo.
+
+The address check runs before the request and the HTTP client resolves the name again, so a DNS answer that changes in between (rebinding) is not covered; restrict egress at the network level as well.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -442,7 +460,7 @@ An execution target is one n8n instance. For the bundled n8n, `./scripts/n8n-adm
    ```
 
 3. Apply it with `./scripts/restart.sh` (the app reads `.env` only on start).
-4. In **Admin › Execution targets**, press **New target**: a name, the base URL (`http` or `https`, without `/api`, user name, query or fragment), the variable name (`IMP_SECRET_N8N_DEV`) and optionally a client to restrict it to. **Test connection** checks the URL and the key; the target shows **key set** once the variable is present.
+4. In **Admin › Execution targets**, press **New target**: a name, the base URL (`https`, or `http` only when the host is loopback; without `/api`, user name, query or fragment), the variable name (`IMP_SECRET_N8N_DEV`) and optionally a client to restrict it to. **Test connection** checks the URL and the key; the target shows **key set** once the variable is present.
 
 The database holds only the variable name; the key value never reaches the database, the API, the UI or the audit log. Treat an n8n API key as powerful: it can create workflows that run code, which is why only platform admins manage targets and only integration managers link workflows.
 
@@ -769,7 +787,7 @@ A user is one row shared by every project they are on (`project_member`), so red
 
 ## Production split
 
-The dev container runs the API and Vite in one container. For production, split them into separate Quadlet units in the same pod, all built from one production image, next to `imp-postgres`.
+The dev container runs one Bun process that serves the built UI and the API. If you prefer, split them for production into separate Quadlet units in the same pod, all built from one production image, next to `imp-postgres`.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -791,10 +809,10 @@ Exec=bun run src/api/server.ts
 
 Build the static SPA at image build time with `RUN bun run build:web` (output in `src/web/dist`), then either:
 
-- serve it with `vite preview` from the same image, or
+- serve it with a small static server from the same image, or
 - copy the `dist/` tree into a small static web server image at build time and serve it from a separate container in the pod (no bind mounts).
 
-Either way the web server must proxy `/api/` to `localhost:28601`, as the Vite dev server does today.
+Either way the web server must proxy `/api/` to `localhost:28601`. This split is optional: the API process can serve the built UI itself.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -819,7 +837,7 @@ Tag it as `localhost/imp:<git-sha>`, update the Quadlet `Image=` lines, and add 
 
 ### Reverse proxy (optional)
 
-In the dev setup the pod publishes the web UI (28600) on all interfaces and the API (28601) on 127.0.0.1 only. For a production-style setup, publish only the proxy: run an edge proxy container (for example Caddy) in the same pod that publishes 443 with TLS termination, and set `IMP_CORS_ORIGINS` and `IMP_PUBLIC_API_BASE_URL` to the public origin. Containers in the pod share a network namespace, so `localhost:28601` keeps working between them.
+In the dev setup the pod publishes the web UI (28600) on all interfaces and the API (28601) on 127.0.0.1 only. For a production-style setup, publish only the proxy: run an edge proxy container (for example Caddy) in the same pod that publishes 443 with TLS termination, set `IMP_TRUSTED_PROXY=1` and `IMP_PUBLIC_API_BASE_URL` to the public origin, and make the proxy pass the original `Host` so requests stay same-origin (`IMP_CORS_ORIGINS` is only for other front ends calling cross-origin). Containers in the pod share a network namespace, so `localhost:28601` keeps working between them.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -861,6 +879,22 @@ There is no data copy from the old MariaDB schema; the new baseline is a fresh s
 ./scripts/start.sh
 ./scripts/seed.sh                                  # optional sample data
 ```
+
+[↑ Back to TOC](#table-of-contents)
+
+### Upgrade an existing install
+
+Migrations `0006_login_attempts.sql`, `0007_schema_fixes.sql`, `0008_raci_type_spelling.sql` and `0009_flow_implementation_origin.sql` apply automatically when `imp-dev` starts; run `./scripts/restart.sh --build` after pulling the new code.
+
+The first-init script `db/initdb/10-imp-role.sh` now also revokes `CONNECT` and `TEMPORARY` on the app database from `PUBLIC`, so other roles on the server (the optional n8n and Forgejo ones) cannot open it. PostgreSQL runs initdb scripts only on an empty data volume, so an existing install applies the same statements once by hand (replace `imp` with your `IMP_DB_NAME` and `IMP_DB_USER` if you changed them):
+
+```sh
+podman exec imp-postgres psql -U postgres -v ON_ERROR_STOP=1 \
+  -c 'REVOKE CONNECT, TEMPORARY ON DATABASE imp FROM PUBLIC' \
+  -c 'GRANT CONNECT, TEMPORARY ON DATABASE imp TO imp'
+```
+
+The statements are safe to run again.
 
 [↑ Back to TOC](#table-of-contents)
 

@@ -9,6 +9,7 @@
 // listExecutions. Phase 2 adds exportWorkflow (for Git releases). Later
 // phases add describeForDrift and createDraft.
 import { ValidationError } from "../shared/errors.ts";
+import { assertTransport } from "../shared/net.ts";
 import { N8nAdapter } from "./n8n.ts";
 
 export * from "./types.ts";
@@ -19,13 +20,16 @@ import { AdapterError, type ExecutionAdapter } from "./types.ts";
 export const SECRET_NAME = /^IMP_SECRET_[A-Z0-9_]{1,100}$/;
 
 /**
- * Normalise an engine base URL: http(s) only, no user:password, query or
- * fragment, no trailing slash. Throws a 422 for anything else.
+ * Normalise an engine base URL: https, or plain http only to a loopback host or
+ * a private (RFC 1918 / ULA) IP literal, because every call carries the API
+ * key. No user:password, query or fragment, no trailing slash. Throws a 422
+ * for anything else.
  */
 export function normalizeBaseUrl(raw: string, field = "baseUrl"): string {
   let u: URL;
   try { u = new URL(raw.trim()); } catch { throw new ValidationError(`${field} must be an absolute http(s) URL`, { field }); }
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new ValidationError(`${field} must use http or https`, { field });
+  assertTransport(u, field, { allowPrivateHttp: true });
   if (u.username || u.password) throw new ValidationError(`${field} must not contain a user name or password`, { field });
   if (u.search || u.hash) throw new ValidationError(`${field} must not contain a query or fragment`, { field });
   return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;

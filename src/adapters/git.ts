@@ -27,6 +27,7 @@ import { mkdtemp, mkdir, rm, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { ValidationError } from "../shared/errors.ts";
+import { assertOutboundAllowed, assertTransport, OutboundBlockedError } from "../shared/net.ts";
 import { readSecret } from "./execution.ts";
 
 export const HOST_KINDS = ["forgejo", "github", "gitlab", "generic"] as const;
@@ -49,10 +50,7 @@ export function normalizeRemoteUrl(raw: string, field = "remoteUrl"): string {
   let u: URL;
   try { u = new URL(raw.trim()); } catch { throw new ValidationError(`${field} must be an absolute https URL`, { field }); }
   if (u.protocol === "file:" && allowFileRemotes()) return u.href.replace(/\/+$/, "");
-  if (u.protocol !== "http:" && u.protocol !== "https:") throw new ValidationError(`${field} must use https`, { field });
-  if (u.protocol === "http:" && !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) {
-    throw new ValidationError(`${field} must use https (http only for 127.0.0.1 or localhost)`, { field });
-  }
+  assertTransport(u, field);
   if (u.username || u.password) throw new ValidationError(`${field} must not contain a user name or password; use username and tokenSecretName`, { field });
   if (u.search || u.hash) throw new ValidationError(`${field} must not contain a query or fragment`, { field });
   if (u.pathname.replace(/\/+$/, "") === "") throw new ValidationError(`${field} must name a repository path`, { field });
@@ -118,6 +116,16 @@ function scrub(msg: string, secrets: string[]): string {
 }
 
 async function openSession(t: GitTargetConfig): Promise<Session> {
+  // Same outbound address rule as the n8n and Git host API calls (file://
+  // remotes, allowed only in tests, have no address).
+  if (/^https?:/i.test(t.remote_url)) {
+    try {
+      await assertOutboundAllowed(t.remote_url);
+    } catch (e) {
+      if (e instanceof OutboundBlockedError) throw new GitError(`the Git remote address is not allowed: ${e.message}`);
+      throw e;
+    }
+  }
   const dir = await mkdtemp(join(tmpdir(), "imp-git-"));
   const home = join(dir, "home");
   await mkdir(home);
@@ -217,8 +225,15 @@ export async function testGitTarget(t: GitTargetConfig): Promise<{ ok: boolean; 
 }
 
 export interface PublishRequest {
-  /** Directory owned by this project, replaced as a whole (e.g. projects/PROJ-01). */
+  /** The project's directory (e.g. projects/PROJ-01); every path below must be inside it. */
   prefix: string;
+  /**
+   * Files and directories inside prefix that this publish owns: they are
+   * removed before the new files are added, so a file a release no longer has
+   * disappears. Everything else under prefix (e.g. generated workflows in
+   * projects/PROJ-01/src/) is kept.
+   */
+  replace: string[];
   /** Files relative to the repository root; every path must be inside prefix. */
   files: { path: string; content: string }[];
   message: string;
@@ -251,7 +266,7 @@ export function assertTagName(tag: string): void {
 
 /**
  * Commit the files on top of the remote branch (creating it when missing),
- * replacing everything under prefix, tag the commit and push branch and tag
+ * replacing the req.replace paths (other files are kept), tag the commit and push branch and tag
  * atomically. When the tag already exists on the remote and its message
  * contains req.marker, the release was pushed before (a retry after a lost
  * answer): its commit is returned and nothing is pushed. Returns the commit SHA.
@@ -262,6 +277,7 @@ export async function publishToGit(t: GitTargetConfig, req: PublishRequest): Pro
     throw new GitError(`invalid path prefix ${JSON.stringify(req.prefix)}`);
   }
   for (const f of req.files) safeRelPath(f.path, req.prefix);
+  for (const p of req.replace) safeRelPath(p, req.prefix);
   const s = await openSession(t);
   try {
     const repo = join(s.dir, "repo");
@@ -290,7 +306,7 @@ export async function publishToGit(t: GitTargetConfig, req: PublishRequest): Pro
       parent = (await git(s, ["rev-parse", "FETCH_HEAD^{commit}"])).trim();
       // Index only, no checkout: nothing from the remote touches the disk.
       await git(s, ["read-tree", parent]);
-      await git(s, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", req.prefix]);
+      if (req.replace.length) await git(s, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ...req.replace]);
     }
 
     // Blobs come from files in our own fresh directory, never from a path
@@ -391,6 +407,9 @@ export async function publishBranch(t: GitTargetConfig, req: BranchPublishReques
 }
 
 const MAX_READ_BYTES = 5 * 1024 * 1024;
+// Commits fetched first when a deploy names a commit (most deploys name a
+// recent one); older commits trigger a full fetch of the branch history.
+const READ_DEPTH = 50;
 
 /**
  * Read files as they are at a commit that is on the target branch (merged,
@@ -414,13 +433,25 @@ export async function readFromBranch(t: GitTargetConfig, commitSha: string | nul
     if (!(await git(s, ["ls-remote", "--heads", "origin", `refs/heads/${t.branch}`], repo)).trim()) {
       throw new GitError(`branch ${t.branch} does not exist on the remote`);
     }
-    await git(s, ["fetch", "-q", "--no-tags", "origin", `+refs/heads/${t.branch}:refs/remotes/origin/${t.branch}`], repo);
+    // Shallow first: the head alone, or the last READ_DEPTH commits when a
+    // given commit must be found on the branch. Only when it is not among
+    // them is the rest of the branch history fetched.
+    const refspec = `+refs/heads/${t.branch}:refs/remotes/origin/${t.branch}`;
+    await git(s, ["fetch", "-q", "--no-tags", "--depth", commitSha === null ? "1" : String(READ_DEPTH), "origin", refspec], repo);
     const head = (await git(s, ["rev-parse", `refs/remotes/origin/${t.branch}^{commit}`], repo)).trim();
     const sha = commitSha ?? head;
-    try {
-      await git(s, ["merge-base", "--is-ancestor", sha, head], repo);
-    } catch {
-      throw new GitError(`commit ${sha.slice(0, 12)} is not on branch ${t.branch} (only merged commits can be deployed)`);
+    if (sha !== head) {
+      const have = async () => {
+        try { await git(s, ["cat-file", "-e", `${sha}^{commit}`], repo); return true; } catch { return false; }
+      };
+      if (!(await have()) && (await git(s, ["rev-parse", "--is-shallow-repository"], repo)).trim() === "true") {
+        await git(s, ["fetch", "-q", "--no-tags", "--unshallow", "origin", refspec], repo);
+      }
+      try {
+        await git(s, ["merge-base", "--is-ancestor", sha, head], repo);
+      } catch {
+        throw new GitError(`commit ${sha.slice(0, 12)} is not on branch ${t.branch} (only merged commits can be deployed)`);
+      }
     }
     const files: Record<string, string | null> = {};
     for (const p of paths) {

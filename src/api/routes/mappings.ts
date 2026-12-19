@@ -121,7 +121,8 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
   .post("/mappings/:id/restore", async ({ params, actor, requestId }) => {
     const id = params.id;
     const projectId = await authorizeRow(actor, "data_mapping", id, "write");
-    return setArchived({ actor, requestId, table: "data_mapping", entityType: "data_mapping", id, projectId, archive: false });
+    return setArchived({ actor, requestId, table: "data_mapping", entityType: "data_mapping", id, projectId, archive: false,
+      parents: { source_endpoint_id: "endpoint", target_endpoint_id: "endpoint" } });
   }, { params: idParams, detail: { tags: ["mappings"], summary: "Restore mapping" } })
   .post("/mappings/:id/preview", async ({ params, body, actor }) => {
     await authorizeRow(actor, "data_mapping", params.id, "read");
@@ -192,5 +193,5 @@ export const mappingRoutes = new Elysia({ name: "mappings" })
   .post("/field-rules/:id/restore", async ({ params, actor, requestId }) => {
     const id = params.id;
     const projectId = await authorizeRow(actor, "field_rule", id, "write");
-    return setArchived({ actor, requestId, table: "field_rule", entityType: "field_rule", id, projectId, archive: false, scopeSql: FIELD_RULE_SCOPE });
+    return setArchived({ actor, requestId, table: "field_rule", entityType: "field_rule", id, projectId, archive: false, scopeSql: FIELD_RULE_SCOPE, parents: { mapping_id: "data_mapping" } });
   }, { params: idParams, detail: { tags: ["field-rules"], summary: "Restore field rule" } });

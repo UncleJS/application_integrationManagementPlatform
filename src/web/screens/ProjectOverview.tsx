@@ -16,6 +16,7 @@ import { PeopleRolesTab, ProjectRolesTab } from "./ProjectAccess.tsx";
 import { EntityScreen } from "./EntityScreen.tsx";
 import { entityScreens } from "../entitySchemas.ts";
 import { OVERVIEW_ENTITY_TABS } from "../overviewTabs.ts";
+import { useProjectShell } from "./ProjectShell.tsx";
 
 interface ProjectRow {
   id: number;
@@ -56,6 +57,7 @@ export function ProjectOverview(): JSX.Element {
   const [editing, setEditing] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const { editFields } = useProjectFields(setFormErr, me);
+  const shell = useProjectShell();
 
   useEffect(() => {
     const ac = new AbortController();
@@ -119,7 +121,8 @@ export function ProjectOverview(): JSX.Element {
   const reloadProject = useCallback(async () => {
     const p = await api.get<ProjectRow>(`/api/v1/projects/${projectId}`);
     setProject(p);
-  }, [projectId]);
+    shell?.onProjectUpdated(p);
+  }, [projectId, shell]);
 
   if (err) return <ErrorBox>{err}</ErrorBox>;
   if (!project) return <Loading />;
@@ -146,9 +149,17 @@ export function ProjectOverview(): JSX.Element {
                   initial={rowToFormValues(project, editFields)}
                   submitLabel="Save changes"
                   onSubmit={async (vals) => {
+                    // A failed save throws into the form, which shows it.
                     await api.patch(`/api/v1/projects/${project.id}`, withClientId(vals) as any);
+                    // Reload before closing so the form never closes over stale data.
+                    try {
+                      await reloadProject();
+                    } catch (e) {
+                      setFormErr(`Saved, but the project could not be reloaded: ${errorMessage(e)}`);
+                      return;
+                    }
+                    setFormErr(null);
                     setEditing(false);
-                    await reloadProject();
                   }}
                 />
               </CardBody>

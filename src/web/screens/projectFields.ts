@@ -36,7 +36,7 @@ export function useClientOptions(onError: (msg: string) => void): ClientOpt[] {
   useEffect(() => {
     const ac = new AbortController();
     api.get<ClientOpt[]>("/api/v1/clients?limit=1000&offset=0", { signal: ac.signal })
-      .then((r) => { if (!ac.signal.aborted) setClients(r.filter((c) => c.archived_at_UTC == null).sort((a, b) => a.name.localeCompare(b.name))); })
+      .then((r) => { if (!ac.signal.aborted) setClients(r.filter((c) => c.archived_at_UTC == null).sort((a, b) => a.name.localeCompare(b.name, "en"))); })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) onError(errorMessage(e)); });
     return () => ac.abort();
   }, [onError]);

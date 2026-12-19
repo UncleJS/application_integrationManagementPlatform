@@ -14,7 +14,8 @@
 #   5. stops that API instance (also on failure/Ctrl-C).
 #
 # The test API runs with a low IMP_LOGIN_MAX_ATTEMPTS so the rate-limit test
-# is quick.
+# is quick, and with IMP_TEST_HOOKS=1 so every test file starts with empty
+# in-memory caches (ids restart at 1 after each database reset).
 #
 # Usage: ./scripts/test.sh [bun test args...]
 #   e.g. ./scripts/test.sh tests/rbac.test.ts
@@ -76,6 +77,11 @@ TEST_ENV=(
   -e "IMP_GIT_ALLOW_FILE_REMOTES=1"
   -e "IMP_SECRET_GIT_TEST=imp-test-git-token"
   -e "IMP_GIT_RETRY_MINUTES=0"
+  # Test-only reset of in-memory caches and throttles: resetDb() (tests/
+  # helpers.ts) calls POST /api/v1/__test/reset-caches, which only exists
+  # with this flag. No throttle on manual refresh / drift check.
+  -e "IMP_TEST_HOOKS=1"
+  -e "IMP_MANUAL_REFRESH_THROTTLE_MS=0"
 )
 stop_pidfile() {
   podman exec "${CTR_DEV}" sh -c "[ -f $1 ] && kill \$(cat $1) 2>/dev/null; rm -f $1" >/dev/null 2>&1 || true

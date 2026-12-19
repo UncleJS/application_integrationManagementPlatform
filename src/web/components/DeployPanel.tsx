@@ -9,6 +9,7 @@ import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Input, Loading, Notice, Pill, Select, type PillTone } from "./ui.tsx";
 import { formatUTCToLocal } from "./DateTimeInput.tsx";
 import { useProjectLock, useProjectRole } from "../access.ts";
+import { safeHref } from "../safeHref.ts";
 
 export interface GenerationRow {
   id: number; release_tag: string; branch: string; base_branch: string; path: string; commit_sha: string | null;
@@ -109,7 +110,7 @@ export function DeployPanel({ flowId, projectId }: { flowId: number; projectId: 
                       <td className="pr-3"><code className="break-all">{g.branch}</code></td>
                       <td className="pr-3"><Pill tone={GEN_TONE[g.status] ?? "neutral"}>{g.status}</Pill></td>
                       <td className="pr-3">
-                        {g.pr_url ? <a className="underline" href={g.pr_url} target="_blank" rel="noopener noreferrer">#{g.pr_number}</a> : g.pr_number ? `#${g.pr_number}` : "—"}
+                        {safeHref(g.pr_url) ? <a className="underline" href={safeHref(g.pr_url)} target="_blank" rel="noopener noreferrer">#{g.pr_number}</a> : g.pr_number ? `#${g.pr_number}` : "—"}
                       </td>
                       <td className="break-words">
                         {g.message ?? ""}

@@ -2,10 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 UncleJS
 # Dev entrypoint (runs inside imp-dev): wait until PostgreSQL answers a real query,
-# run migrations, bootstrap the admin user, then run api + web.
+# run migrations, bootstrap the admin user, then run the server (API + built UI).
 # SIGTERM/SIGINT are forwarded to the children; if any child exits, the others
 # are stopped and the container exits non-zero so systemd restarts it.
 set -euo pipefail
+
+case "${1:-}" in
+  -h|--help)
+    echo "Usage: dev-entrypoint.sh"
+    echo "Container entrypoint of imp-dev (not for the host): waits for PostgreSQL,"
+    echo "runs migrations, bootstraps the admin, then serves the API and the built UI."
+    exit 0 ;;
+esac
 
 cd /workspace
 
@@ -65,10 +73,12 @@ bun run scripts/migrate.ts
 log "bootstrapping admin user (if needed)"
 bun run scripts/bootstrap-admin.ts
 
-log "starting api + web"
-bun run src/api/server.ts &
-pids+=($!)
-bun x vite --config src/web/vite.config.ts --host 0.0.0.0 --port "${IMP_WEB_PORT:-28600}" &
+# One process serves the API on IMP_API_PORT and the built web UI
+# (src/web/dist, made at image build time) plus the API on IMP_WEB_PORT.
+# IMP_WEB_LISTEN=1 is set only here, so a second instance in this container
+# (the test API of scripts/test.sh) binds just its own API port.
+log "starting api + web (built UI)"
+IMP_WEB_LISTEN=1 bun run src/api/server.ts &
 pids+=($!)
 
 status=0

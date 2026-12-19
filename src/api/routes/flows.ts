@@ -10,6 +10,7 @@ import { authPlugin, authorizeRow, requireProjectRead, requireProjectWrite } fro
 import { linkRow, loadRow, patchSchema, pickCols, setArchived, unlinkRow, updateRow } from "../crud.ts";
 import { idParams, literalUnion, numericParams, paginationQuery, parsePagination, pageClause, projectIdParams } from "../pagination.ts";
 import { FLOW_DIRECTION, FLOW_TRIGGER_TYPE } from "../../shared/enums.ts";
+import { isCronExpression } from "../../generate/n8nSkeleton.ts";
 
 const flowBody = t.Object({
   name: t.String({ minLength: 1, maxLength: 255 }),
@@ -41,6 +42,18 @@ function assertDistinctEndpoints(a: unknown, b: unknown): void {
   if (a != null && b != null && Number(a) === Number(b)) {
     throw new ValidationError("endpointAId and endpointBId must be different endpoints", { field: "endpointBId" });
   }
+}
+
+// trigger_cron is copied into generated n8n workflows: only a plain cron
+// expression (5 or 6 fields), stored with single spaces. "" or null clears it.
+function normalizeCron(v: string | null | undefined): string | null | undefined {
+  if (v == null) return v;
+  const c = v.trim().replace(/\s+/g, " ");
+  if (c === "") return null;
+  if (!isCronExpression(c)) {
+    throw new ValidationError("triggerCron must be a cron expression of 5 or 6 fields (digits, * , - / and names such as MON or JAN)", { field: "triggerCron" });
+  }
+  return c;
 }
 
 // operation_types is a comma-separated text column (it was a MariaDB SET, which
@@ -80,6 +93,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
     const projectId = params.projectId;
     await requireProjectWrite(actor, projectId);
     const b = body as FlowBody;
+    const triggerCron = normalizeCron(b.triggerCron);
     return withAudit({
       actor, entityType: "flow", action: "create", table: "flow", projectId, requestId,
       run: async (conn) => {
@@ -93,7 +107,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
           `INSERT INTO flow (project_id, stable_id, name, endpoint_a_id, endpoint_b_id, direction, trigger_type, trigger_cron, trigger_endpoint_id, operation_types, delete_propagation, expected_volume, ordering_notes, notes, created_at_UTC, updated_at_UTC)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())`,
           [projectId, stableId, b.name, b.endpointAId ?? null, b.endpointBId ?? null, b.direction ?? "a_to_b", b.triggerType,
-            b.triggerCron ?? null, b.triggerEndpointId ?? null,
+            triggerCron ?? null, b.triggerEndpointId ?? null,
             b.operationTypes != null ? normalizeOperationTypes(b.operationTypes) : "upsert", b.deletePropagation ?? "none",
             b.expectedVolume ?? null, b.orderingNotes ?? null, b.notes ?? null],
         );
@@ -111,6 +125,7 @@ export const flowRoutes = new Elysia({ name: "flows" })
     if (set.operation_types === null) set.operation_types = "upsert";
     else if (typeof set.operation_types === "string") set.operation_types = normalizeOperationTypes(set.operation_types);
     if (set.delete_propagation === null) set.delete_propagation = "none";
+    if ("trigger_cron" in set) set.trigger_cron = normalizeCron(set.trigger_cron as string | null) ?? null;
     return updateRow({
       actor, requestId, table: "flow", entityType: "flow", id, projectId, set,
       beforeWrite: async (conn, cur) => {
@@ -133,7 +148,8 @@ export const flowRoutes = new Elysia({ name: "flows" })
   .post("/flows/:id/restore", async ({ params, actor, requestId }) => {
     const id = params.id;
     const projectId = await authorizeRow(actor, "flow", id, "write");
-    return setArchived({ actor, requestId, table: "flow", entityType: "flow", id, projectId, archive: false });
+    return setArchived({ actor, requestId, table: "flow", entityType: "flow", id, projectId, archive: false,
+      parents: { trigger_endpoint_id: "endpoint", endpoint_a_id: "endpoint", endpoint_b_id: "endpoint" } });
   }, { params: idParams, detail: { tags: ["flows"], summary: "Restore flow" } })
   // ── link tables ─────────────────────────────────────────────────────────
   .get("/flows/:id/connections", async ({ params, query, actor }) => {

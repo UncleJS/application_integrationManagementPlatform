@@ -88,6 +88,8 @@ export interface ExecutionAdapter {
   /** Replace a workflow's definition (name, nodes, connections, settings). */
   updateWorkflow(id: string, def: WorkflowDefinition): Promise<WorkflowSummary>;
   setWorkflowActive(id: string, active: boolean): Promise<void>;
+  /** Delete a workflow IMP itself created in this deploy attempt (orphan clean-up only). */
+  deleteWorkflow(id: string): Promise<void>;
   /** Link to a workflow in the engine's own UI. */
   workflowUrl(id: string): string;
   executionUrl(workflowId: string, executionId: string): string;

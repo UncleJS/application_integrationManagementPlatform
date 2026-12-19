@@ -8,12 +8,17 @@
 // response size cap and no redirects. Error messages never hold the token or
 // a raw response body.
 import { ValidationError } from "../shared/errors.ts";
+import { assertOutboundAllowed, assertTransport, OutboundBlockedError } from "../shared/net.ts";
 import { readSecret } from "./execution.ts";
 import { GitError } from "./git.ts";
 
 const RAW_TIMEOUT = Number(process.env.IMP_GIT_HOST_TIMEOUT_MS ?? 15_000);
 const TIMEOUT_MS = Number.isFinite(RAW_TIMEOUT) && RAW_TIMEOUT > 0 ? RAW_TIMEOUT : 15_000;
 const MAX_BYTES = 5 * 1024 * 1024;
+// Open pull requests read when looking for an existing one (Forgejo/Gitea).
+// Forgejo caps limit at its MAX_RESPONSE_ITEMS (50 by default).
+const FORGEJO_PAGE_SIZE = 50;
+const FORGEJO_MAX_PAGES = 20;
 
 export interface GitHostTarget {
   host_kind: string;
@@ -33,9 +38,7 @@ export function normalizeApiBaseUrl(raw: string, field = "apiBaseUrl"): string {
   let u: URL;
   try { u = new URL(raw.trim()); } catch { throw new ValidationError(`${field} must be an absolute https URL`, { field }); }
   if (u.protocol !== "https:" && u.protocol !== "http:") throw new ValidationError(`${field} must use https`, { field });
-  if (u.protocol === "http:" && !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) {
-    throw new ValidationError(`${field} must use https (http only for 127.0.0.1 or localhost)`, { field });
-  }
+  assertTransport(u, field);
   if (u.username || u.password) throw new ValidationError(`${field} must not contain a user name or password`, { field });
   if (u.search || u.hash) throw new ValidationError(`${field} must not contain a query or fragment`, { field });
   return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
@@ -81,6 +84,12 @@ async function call(t: GitHostTarget, method: "GET" | "POST", path: string, body
   const headers: Record<string, string> = { accept: "application/json", ...authHeaders(t.host_kind, token) };
   if (t.host_kind === "github") headers["x-github-api-version"] = "2022-11-28";
   if (body !== undefined) headers["content-type"] = "application/json";
+  try {
+    await assertOutboundAllowed(url);
+  } catch (e) {
+    if (e instanceof OutboundBlockedError) throw new GitError(`the Git host API address is not allowed: ${e.message}`);
+    throw e;
+  }
   let r: Response;
   try {
     r = await fetch(url, {
@@ -141,10 +150,18 @@ async function findOpen(t: GitHostTarget, repo: string, head: string, base: stri
     const owner = repo.split("/")[0]!;
     res = await call(t, "GET", `/repos/${enc}/pulls?state=open&head=${encodeURIComponent(`${owner}:${head}`)}`);
   } else {
-    // Forgejo/Gitea: the PR for base ← head directly, else the first page of open PRs.
+    // Forgejo/Gitea: the PR for base ← head directly, else page through the
+    // open PRs (no head filter on older versions), at most FORGEJO_MAX_PAGES.
     const direct = await call(t, "GET", `/repos/${enc}/pulls/${encodeURIComponent(base)}/${encodeURIComponent(head)}`);
     if (direct.status === 200 && direct.json && direct.json.state === "open" && direct.json.head?.ref === head) return prOf(kind, direct.json, true);
-    res = await call(t, "GET", `/repos/${enc}/pulls?state=open&limit=50`);
+    for (let page = 1; page <= FORGEJO_MAX_PAGES; page++) {
+      const r = await call(t, "GET", `/repos/${enc}/pulls?state=open&limit=${FORGEJO_PAGE_SIZE}&page=${page}`);
+      if (r.status !== 200 || !Array.isArray(r.json)) return null;
+      const hit = r.json.find((p: any) => p?.head?.ref === head);
+      if (hit) return prOf(kind, hit, true);
+      if (r.json.length < FORGEJO_PAGE_SIZE) return null;
+    }
+    return null;
   }
   if (res.status !== 200 || !Array.isArray(res.json)) return null;
   const hit = res.json.find((p: any) => (kind === "gitlab" ? p?.source_branch : p?.head?.ref) === head);

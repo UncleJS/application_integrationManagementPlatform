@@ -275,10 +275,20 @@ describe("releases", () => {
     // Two commits on main, newest is v2.
     expect((await gitIn(repoDefault.dir, "rev-list", "--count", "main")).trim()).toBe("2");
 
+    // The decision is the target's: releaseOnLock is off.
+    expect((await admin.get<any[]>("/api/v1/admin/git-targets")).find((t: any) => t.id === target.id)?.release_on_lock).toBe(false);
     await im.post(`/api/v1/projects/${P.projId}/lock`, { reason: "freeze" });
-    await Bun.sleep(1000);
-    const after = await viewer.get(`/api/v1/projects/${P.projId}/releases`);
-    expect(after.items.length).toBe(2);
+    // The lock route starts the auto release after it answers and exposes no
+    // idle signal, so a "nothing happened" check needs a bounded window. Poll
+    // it and fail as soon as a release shows up (no fixed sleep). A release
+    // that came later still would shift the version the next test expects (3).
+    const until = Date.now() + 1000;
+    for (;;) {
+      const after = await viewer.get(`/api/v1/projects/${P.projId}/releases`);
+      expect(after.items.length).toBe(2);
+      if (Date.now() > until) break;
+      await Bun.sleep(100);
+    }
     await im.post(`/api/v1/projects/${P.projId}/unlock`, {});
     await im.patch(`/api/v1/projects/${P.projId}`, { status: "draft" });
   });

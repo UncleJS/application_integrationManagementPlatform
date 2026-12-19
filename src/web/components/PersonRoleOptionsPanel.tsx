@@ -139,7 +139,7 @@ export function PersonRoleOptionsPanel({ scope, scopeId, canEdit, title = "Peopl
   }
 
   const visible = (rows ?? []).filter((r) => showArchived || r.archived_at_UTC == null)
-    .sort((a, b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label));
+    .sort((a, b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label, "en"));
   const ownWord = scope === "client" ? "this client" : "this project";
 
   return (

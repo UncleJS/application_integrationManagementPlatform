@@ -9,12 +9,12 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Podman](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io)
 
-The IMP API is an OpenAPI 3.x contract served by Elysia (`src/api/server.ts`). Outside production, the live spec is the most precise reference:
+The IMP API is an OpenAPI 3.x contract served by Elysia (`src/api/server.ts`). When `IMP_API_DOCS=1`, the live spec is the most precise reference:
 
 - **Swagger UI**: `http://127.0.0.1:28601/docs`
 - **Spec JSON**: `http://127.0.0.1:28601/openapi.json`
 
-Both return `404` when `IMP_NODE_ENV=production`. This document covers the conventions, the security model, and the endpoints grouped by OpenAPI tag. For exact payload fields, use the Swagger UI.
+Both are served only when `IMP_API_DOCS=1` (default off in every environment, including production; `.env.example` sets it for development) and return `404` otherwise. The same app, UI included, is also served on port 28600. This document covers the conventions, the security model, and the endpoints grouped by OpenAPI tag. For exact payload fields, use the Swagger UI.
 
 ## Table of Contents
 
@@ -70,7 +70,7 @@ Both return `404` when `IMP_NODE_ENV=production`. This document covers the conve
 
 ### Base path
 
-All routes sit under `/api/v1`, except `/health` (returns `{"ok":true}`), `/docs` and `/openapi.json`. A future v2 would be mounted next to it as `/api/v2`; v1 would not change.
+All routes sit under `/api/v1`, except `/health` (returns `{"ok":true}`), and `/docs` and `/openapi.json` (only when `IMP_API_DOCS=1`). A future v2 would be mounted next to it as `/api/v2`; v1 would not change.
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -82,13 +82,13 @@ Sessions are cookie based. A successful `POST /api/v1/auth/login` sets:
 Set-Cookie: imp_session=<random token>; Path=/; HttpOnly; SameSite=Lax[; Secure]; Expires=<now + 12 h>
 ```
 
-- `Secure` is set when `IMP_NODE_ENV=production` or the request arrived over HTTPS (directly or via `X-Forwarded-Proto: https`).
+- `Secure` is set when `IMP_NODE_ENV=production` or the request arrived over HTTPS (directly, or via `X-Forwarded-Proto: https` when `IMP_TRUSTED_PROXY=1`).
 - The database never stores the token. `app_session.id` holds `sha256(token)`, along with `expires_at_UTC` (12 hours after login) and a nullable `revoked_at_UTC`.
 - Login revokes any session cookie the client presented, so a planted session ID can't be reused (session-fixation protection).
 - Logout sets `revoked_at_UTC`. Once an hour the API deletes sessions that expired or were revoked more than 7 days earlier.
 - A missing, unknown, expired or revoked cookie gets `401 {"error":"unauthorized"}`.
 
-**Login rate limit.** Failed logins are counted per client IP + email. After `IMP_LOGIN_MAX_ATTEMPTS` failures (default 10) within 15 minutes, further attempts get `429` until the window passes. A successful login clears the counter. Unknown emails are still checked against a dummy argon2 hash, so the response time doesn't reveal which accounts exist. Body limits: `email` at most 255 characters (email format), `password` 1–256 characters.
+**Login rate limit.** Failed logins are counted per client IP + email. After `IMP_LOGIN_MAX_ATTEMPTS` failures (default 10) within the window (`IMP_LOGIN_WINDOW_MINUTES`, default 15 minutes), further attempts from that IP for that email get `429` until the window passes; an IP is also refused after `IMP_LOGIN_MAX_ATTEMPTS_PER_IP` failures across all emails. A refused attempt is not counted, so retrying doesn't extend the block. Failures on one account from all IPs together never lock it; past `IMP_LOGIN_MAX_ATTEMPTS` they only slow each further login on that account down (250 ms per extra failure, at most 3 s). A successful login clears the counter. Unknown emails are still checked against a dummy argon2 hash, so the response time doesn't reveal which accounts exist. Body limits: `email` at most 255 characters (email format), `password` 1–256 characters.
 
 Every route after login goes through `authPlugin()` (`src/api/auth.ts`). It loads the actor from the cookie and attaches it to the request. Only the login/logout/me routes and the [`ci`](#ci) routes (API token, no cookie) are mounted before it. A bearer token is never accepted on the cookie routes, and a cookie is never accepted on the `ci` routes.
 
@@ -146,11 +146,11 @@ Every error is JSON with this shape:
 |---|---|---|
 | `400` | Body isn't parseable | `invalid_body`, `bad_request`, specific message |
 | `401` | No valid session; wrong credentials | `unauthorized`, `invalid credentials` |
-| `403` | Role not enough; unsafe method with a foreign `Origin` | `forbidden`, `project role 'viewer' is not permitted here`, `origin_not_allowed` |
+| `403` | Role not enough; unsafe method with a foreign `Origin`, or with the session cookie and no `Origin`/`Referer` | `forbidden`, `project role 'viewer' is not permitted here`, `origin_not_allowed`, `origin_required` |
 | `404` | Missing row, unknown route, or a project the caller isn't a member of | `not_found`, `<table> #<id> not found` |
-| `409` | Unique-key clash among active rows (e.g. a second Accountable); already archived or not archived; writing into an archived project or parent; a design edit in a locked or approved project; locking a locked project or unlocking an unlocked one | `uniqueness_violation`, `project is archived`, `project is locked by an admin`, specific message |
+| `409` | Unique-key clash among active rows (e.g. a second Accountable); already archived or not archived; writing into an archived project or parent; a design edit in a locked or approved project; locking a locked project or unlocking an unlocked one; a `PATCH` on an archived row ("is archived; restore it first"); a deploy or generate that is already running; a deploy of a linked workflow IMP did not deploy | `uniqueness_violation`, `project is archived`, `project is locked by an admin`, `deploy_in_progress`, `generate_in_progress`, `linked_workflow_not_deployed`, specific message |
 | `413` | Request body over the limit | `payload_too_large` |
-| `422` | Schema validation failed (wrong type, missing field, non-numeric path id), or a business rule rejected the value | `validation_failed` (with `details: [{path, message}]`), specific message |
+| `422` | Schema validation failed (wrong type, missing field, non-numeric path id), or a business rule rejected the value; `limit` or `offset` that is not a whole number; restoring a row whose values or references no longer pass validation | `validation_failed` (with `details: [{path, message}]`), specific message |
 | `429` | Too many failed logins | `too many login attempts; try again later` |
 | `502` | The optional execution adapter could not reach the engine (n8n), or the engine refused the API key or answered unexpectedly | `engine_unavailable` (with `details.message`) |
 | `500` | Unhandled error. Only logged on the server; no internals are returned | `internal_server_error` |
@@ -163,7 +163,8 @@ Errors are thrown as `HttpError` subclasses from `src/shared/errors.ts`. Raw SQL
 
 Every list endpoint accepts `?limit=<n>&offset=<n>`.
 
-- `limit` defaults to **100** and is clamped to **1–1000**; `offset` defaults to 0.
+- `limit` defaults to **100** and is clamped to **1–1000**; `offset` defaults to 0 and is clamped to 0 or more.
+- A `limit` or `offset` that is not a whole number (for example `abc`, `1.5`, or a value beyond 2^53-1) returns `422` with `limit must be a whole number` / `offset must be a whole number`. An empty value uses the default.
 - The response is a plain JSON array. There is no envelope and no total count. To get the next page, request `offset + limit`; a page shorter than `limit` is the last one.
 - Ordering is always stable. Most lists use `ORDER BY <timestamp> DESC, id DESC` (for example `created_at_UTC`, `started_at_UTC`, `occurred_at_UTC`). Ordered children use `ordinal ASC, id ASC`: environments, field rules, and flow connections/mappings.
 
@@ -185,7 +186,7 @@ Every list endpoint accepts `?limit=<n>&offset=<n>`.
 
 The API has no `DELETE` verb.
 
-- Remove a row with `POST …/:id/archive` and bring it back with `POST …/:id/restore`. Archiving an already-archived row, or restoring an active one, returns `409`.
+- Remove a row with `POST …/:id/archive` and bring it back with `POST …/:id/restore`. Archiving an already-archived row, or restoring an active one, returns `409`. A `PATCH` on an archived row also returns `409` (`<entity> #<id> is archived; restore it first`). A restore runs the same validation and foreign-key checks as a create: a row that references archived or foreign rows, or whose values no longer pass, returns `422` and stays archived.
 - Writes into an archived project or under an archived parent return `409`.
 - Lists return active and archived rows together, and clients filter on `archived_at_UTC`. The exception is `members`, which hides archived rows unless you pass `?archived=true`, and the overlay and people lists of endpoints and connections (`/endpoints/:id/overlays`, `/connections/:id/overlays`, `/connections/:id/people`), which return only active rows.
 - Link rows (flow↔connection, flow↔mapping, firewall rule↔connection/flow) are unlinked through `…/archive` routes. Archived links stay as history; linking the same pair again creates a new link row.
@@ -235,8 +236,10 @@ Numbers are zero-padded to at least two digits and grow past 99 (`FR-100`).
 
 ### CORS and Origin checks
 
-- CORS is an allow-list. Only the exact origins in `IMP_CORS_ORIGINS` (comma-separated, default `http://localhost:28600`) get CORS headers, and credentials are allowed for them.
-- `POST`, `PUT`, `PATCH` and `DELETE` requests that carry an `Origin` header not on that list are refused with `403 {"error":"origin_not_allowed"}` before the route runs. Requests without an `Origin` header, such as `curl` or server-to-server calls, aren't affected.
+- The server serves the web UI and the API on the same origin, so the browser needs no CORS for it. `IMP_CORS_ORIGINS` (comma-separated, default `http://localhost:28600`) is only for other front ends calling cross-origin: those exact origins get CORS headers, and credentials are allowed for them.
+- For `POST`, `PUT`, `PATCH` and `DELETE`, the `Origin` header (or, if `Origin` is missing, the origin of `Referer`) must be listed in `IMP_CORS_ORIGINS` or equal the host the request was sent to (same-origin). Otherwise the request is refused with `403 {"error":"origin_not_allowed"}` before the route runs. A LAN address such as `http://192.168.1.20:28600` is same-origin and needs no entry.
+- If there is neither `Origin` nor `Referer`, and the request carries the `imp_session` cookie, it is refused with `403 {"error":"origin_required"}` (also when it carries an `Authorization` header as well). Bearer-token requests without a session cookie (CI and API tokens) are unaffected, as are other requests without a session cookie. The origin of `IMP_PUBLIC_API_BASE_URL` is always allowed, so a reverse proxy that rewrites `Host` keeps working when that variable is set to the public URL. Scripts that use the session cookie must send an allowed `Origin` header.
+- A project can only be approved by its integration manager or an admin. Granting a project role that includes the export permission requires the integration manager (or an admin).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -299,7 +302,7 @@ The tables below write that as "generic CRUD".
 | `GET` | `/projects` | Session | Projects visible to the caller, archived ones included. Each row carries `lock_state` and `locked_by_name` (see [Project locks](#project-locks)) |
 | `GET` | `/projects/:projectId` | Read | One project |
 | `POST` | `/projects` | Global `admin`/`editor` | Create the project. Issues `PROJ-NN`, seeds DEV/TEST/STG/PROD plus a default `error_handling_policy`, and makes the creator a project editor |
-| `PATCH` | `/projects/:projectId` | Editor | Update. Moving to `approved` requires an Accountable in RACI (`422`). A new project can't be created as `approved`. `409` while locked; on an approved project only a `status`-only move back to `draft`/`in_review` by the integration manager or an admin is accepted (see [Project locks](#project-locks)) |
+| `PATCH` | `/projects/:projectId` | Editor | Update. Moving to `approved` requires the project's integration manager or a global `admin` (`403` otherwise) and an Accountable in RACI (`422`). A new project can't be created as `approved`. `409` while locked; on an approved project only a `status`-only move back to `draft`/`in_review` by the integration manager or an admin is accepted (see [Project locks](#project-locks)) |
 | `POST` | `/projects/:projectId/lock` | Integration manager or global `admin` | Body `{ "reason"?: "…" }` (at most 500 characters, optional). Sets an `integration_manager` lock, or an `admin` lock when the caller is an admin. An admin may raise an `integration_manager` lock to `admin`; any other lock on an already locked project returns `409`. `409` on an archived project. Audited as `lock` |
 | `POST` | `/projects/:projectId/unlock` | Integration manager or global `admin` | Remove the manual lock. `409` if the project has no manual lock; `403` if it is an `admin` lock and the caller isn't an admin. An approved project stays locked until its status changes. Audited as `unlock` |
 | `POST` | `/projects/:projectId/archive`, `/restore` | Global `admin` | Archive or restore |
@@ -381,7 +384,7 @@ A `channels` entry is `{type, handle, primary?}`, where `type` is one of `slack`
 | `PATCH` | `/projects/:projectId/people/:id` | Editor, plus integration manager or admin | Edit contact details and channels. Admins may edit anyone; the project's integration manager only users with role `none` and login off (otherwise `403`) |
 | `POST` | `/projects/:projectId/people/:id/archive`, `/restore` | Editor | Remove a user from the People list, or add a former member back. Existing role, RACI, system and connection links stay as history |
 | `GET` | `/projects/:projectId/people/:id/links` | Read | Everything the user is linked to on the project: project roles, systems, connections, RACI |
-| — | `/projects/:projectId/project-people` | Generic CRUD | A user's roles on the project, `{userId, role, notes?}`, one row per role. `role` must be a code in the project's People roles list (see below), or the `POST`/`PATCH` returns `422` `unknown_project_role`. Rows whose role was archived later, or legacy values, still read back |
+| — | `/projects/:projectId/project-people` | Generic CRUD | A user's roles on the project, `{userId, role, notes?}`, one row per role. `role` must be a code in the project's People roles list (see below), or the `POST`/`PATCH` returns `422` `unknown_project_role`. Assigning, changing or removing a role that may export the design (`product_owner`, `project_manager`, `integration_developer`) needs the project's integration manager or a global `admin` (`403` otherwise) Rows whose role was archived later, or legacy values, still read back |
 | `GET` | `/clients/:clientId/project-role-options` | Client read | The client's own People roles options, active and archived |
 | `POST` | `/clients/:clientId/project-role-options` | Global `admin` or `client_admin` | Body `{code, label, sortOrder?}`. Adds a People roles option for every project of the client |
 | `PATCH` | `/clients/:clientId/project-role-options/:optionId` | Global `admin` or `client_admin` | Body `{label?, sortOrder?}`. The `code` can't change |
@@ -663,7 +666,7 @@ While it is off, the project and flow routes below return `409 {"error":"executi
 | `GET` | `/flows/:id/implementations` | Read | `{enabled, items}`: the flow's active links, one per environment, each with the workflow state (`workflow_name`, `workflow_active`, `workflow_updated_at_UTC`, `external_url`), the last observed run (`last_execution_*`, `last_execution_url`), `success_count_7d`, `error_count_7d`, the last sync result (`last_sync_at_UTC`, `last_sync_ok`, `last_sync_message`) and `observed_in` (`"n8n"`) |
 | `POST` | `/flows/:id/implementations` | Integration manager | Body `{environmentId, executionTargetId, externalWorkflowId}`. Checks the workflow exists in the engine (`422 workflow_not_found` if not), stores the link and syncs it once. Returns the link plus `sync` (see Refresh). `409` if the flow already has an active link in that environment, or the project or flow is archived. Allowed on locked and approved projects. Audited as `create` of `flow_implementation` |
 | `GET` | `/flow-implementations/:id/executions[?limit&offset]` | Read | Cached observed runs, newest first: `external_execution_id`, `status` (`success`, `error`, `running`, `waiting`, `canceled`, `unknown`), `mode`, `started_at_UTC`, `finished_at_UTC`, `error_summary`, `observed_at_UTC`, `url` |
-| `POST` | `/flow-implementations/:id/refresh` | Editor | Re-read the workflow and its runs from the engine now. Returns the link plus `sync: {ok, message, observed, verifiedWorkingAtUTC}`. A failed sync isn't an HTTP error: it returns `ok: false` and is stored in `last_sync_*`. `409` on an unlinked (archived) link or when the flow or its project is archived. Allowed on a locked project |
+| `POST` | `/flow-implementations/:id/refresh` | Editor | Re-read the workflow and its runs from the engine now. Returns the link plus `sync: {ok, message, observed, verifiedWorkingAtUTC}`. A failed sync isn't an HTTP error: it returns `ok: false` and is stored in `last_sync_*`. A call inside the throttle window (`IMP_MANUAL_REFRESH_THROTTLE_MS`) does not call the engine: it returns the stored link with `sync: {ok: false, throttled: true, message}`. `409` on an unlinked (archived) link or when the flow or its project is archived. Allowed on a locked project |
 | `POST` | `/flow-implementations/:id/archive` | Integration manager | Unlink. Nothing changes in the engine. Allowed on locked and approved projects. Audited as `archive` of `flow_implementation` |
 
 Engine calls made while serving a request (workflow list, link) return `502 engine_unavailable` with a safe message when n8n can't be reached, refuses the key or answers unexpectedly, or when the target's `IMP_SECRET_…` variable isn't set. Each call times out after `IMP_ADAPTER_TIMEOUT_MS` (default 10000), reads at most 5 MB and follows no redirects.
@@ -707,9 +710,9 @@ The drift check (Phase 3 of [`integration-adapters-design.md`](./integration-ada
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | `GET` | `/flows/:id/drift` | Read | Stored results for the flow's active links |
-| `POST` | `/flows/:id/drift/check` | Editor | Check the flow's links now. `409` on an archived project or flow |
+| `POST` | `/flows/:id/drift/check` | Editor | Check the flow's links now. `409` on an archived project or flow. Inside the throttle window the stored result comes back with `throttled: true` and `checked: 0` |
 | `GET` | `/projects/:projectId/drift` | Read | Project report: every active link of the project |
-| `POST` | `/projects/:projectId/drift/check` | Editor | Check every link of the project now (at most 200, one run per project at a time). `409` on an archived project |
+| `POST` | `/projects/:projectId/drift/check` | Editor | Check every link of the project now (at most 200, one run per project at a time). `409` on an archived project. Inside the throttle window the stored report comes back with `throttled: true` and `checked: 0` |
 
 The answer is `{enabled, release, status, counts, items}`, and the `POST` routes add `checked` (number of links checked):
 
@@ -744,13 +747,13 @@ Generate and deploy (Phase 4 of [`integration-adapters-design.md`](./integration
 | `GET` | `/flows/:id/deployments` | Read | `{enabled, items}`: deployments of the flow, newest first |
 | `GET` | `/projects/:projectId/deployments` | Read | `{enabled, items}`: deployments of every flow of the project (at most 200) |
 
-**Generate.** Gates: the project is approved or locked (`409 generate_requires_approval`), the flow has no error-level completeness finding (`409 flow_incomplete`), the flow and project are active and a Git target exists for the project's client. The design comes from the latest release when it still equals the current design; otherwise a release is created first. IMP pushes the branch `imp/<PROJECT>-<FLOW>-g<id>` from the target branch with `projects/<PROJECT>/src/<FLOW>.json`, `<FLOW>.error.json` and `<FLOW>.md`, then opens a pull request on `forgejo`, `github` and `gitlab` hosts (a `generic` host gets the branch only). The API of the host is derived from the https remote URL, or taken from the target's `apiBaseUrl`. Node IDs are stable and keys sorted. Creating a generation is audited as `create` of `workflow_generation`; push and pull request state is technical state. Retries stop at n8n's limits (5 tries, 5000 ms) and add a warning when the error-handling policy asks for more.
+**Generate.** Gates: the project is approved or locked (`409 generate_requires_approval`), the flow has no error-level completeness finding (`409 flow_incomplete`), the flow and project are active and a Git target exists for the project's client. The design comes from the latest release when it still equals the current design; otherwise a release is created first. IMP pushes the branch `imp/<PROJECT>-<FLOW>-g<id>` from the target branch with `projects/<PROJECT>/src/<FLOW>.json`, `<FLOW>.error.json` and `<FLOW>.md`, then opens a pull request on `forgejo`, `github` and `gitlab` hosts (a `generic` host gets the branch only). The API of the host is derived from the https remote URL, or taken from the target's `apiBaseUrl`. Node IDs are stable and keys sorted. Creating a generation is audited as `create` of `workflow_generation`; push and pull request state is technical state. Retries stop at n8n's limits (5 tries, 5000 ms) and add a warning when the error-handling policy asks for more. Generating or retrying while another generate of the same project is running (also in another app instance) returns `409 generate_in_progress`; try again shortly.
 
 **Deploy.** IMP reads the workflow files from the Git target's branch at a commit that is on that branch, so only merged files deploy and the body never carries workflow JSON. Placeholders `__IMP_BASE_URL__[<endpoint>]__` are replaced by the environment's base URL from the latest release. The error workflow is deployed first and set as the main workflow's error workflow; the main workflow is updated (`PUT`) when the flow is linked in that environment, otherwise created (`POST`) and linked. A sync and a drift check (`checked_via` `deploy`) follow. Every attempt, also a refused one, is a `workflow_deployment` row (`status` `ok`, `failed` or `refused`) and is audited as `create`.
 
 Deployment rows carry `id`, `flow_id`, flow and environment names, `commit_sha`, `source_path`, `workflow_id`, `error_workflow_id`, `activated`, `status`, `message`, `deployed_via` (`ui`, `ci`), `deployed_by_name` (the token name for `ci`) and `deployed_at_UTC`.
 
-Errors: `409 deploy_disabled`; `409 deploy_requires_approval` (any environment but DEV needs an approved or locked project); `409 no_deploy_target` (no active link for that environment and no execution target with that **Deploy environment**); `422 source_unavailable` (the commit is not on the branch, or the files are missing); `409 linked_workflow_missing` (the linked workflow was deleted in n8n: unlink it on the Implementation tab, then deploy again); `422 source_rejected` (a secret-looking value in the workflow, including a quoted literal inside an expression in a sensitive field); `502` when n8n is unreachable or refuses the call. Every attempt that reached n8n is recorded with the workflow ids it created, and the main workflow is linked before it is activated, so a retry after a failure reuses those workflows instead of creating copies. A CI deploy that is refused (`4xx`) can be retried at once; after a `502` the 30 s throttle applies. The n8n API key of the target needs the scopes `workflow:create`, `workflow:update`, `workflow:activate` and `workflow:deactivate` ([`operations.md`](./operations.md#switching-it-on-and-the-n8n-key)).
+Errors: `409 deploy_disabled`; `409 deploy_requires_approval` (any environment but DEV needs an approved or locked project); `409 no_deploy_target` (no active link for that environment and no execution target with that **Deploy environment**); `422 source_unavailable` (the commit is not on the branch, or the files are missing); `409 linked_workflow_missing` (the linked workflow was deleted in n8n: unlink it on the Implementation tab, then deploy again); `409 linked_workflow_not_deployed` (the flow is linked to a workflow in that environment, but IMP does not own that workflow: the link was made by hand and no earlier `ok` deployment of this flow recorded that workflow for this environment and target, so a hand-made workflow is never overwritten: unlink it on the Implementation tab to deploy a new one next to it); `409 deploy_in_progress` (another deploy of this flow is running, also in another app instance; try again shortly); `422 source_rejected` (a secret-looking value in the workflow, including a quoted literal inside an expression in a sensitive field); `502` when n8n is unreachable or refuses the call. Every attempt that reached n8n is recorded with the workflow ids it created, and the main workflow is linked before it is activated, so a retry after a failure reuses those workflows instead of creating copies. A CI deploy that is refused (`4xx`) can be retried at once; after a `502` the 30 s throttle applies. The n8n API key of the target needs the scopes `workflow:create`, `workflow:update`, `workflow:activate` and `workflow:deactivate` ([`operations.md`](./operations.md#switching-it-on-and-the-n8n-key)).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -779,13 +782,13 @@ Almost every route has a screen in the web UI. These routes intentionally have n
 | `GET` / `POST` / `PATCH /projects/:projectId/members`, `POST …/members/:id/archive`, `…/restore` | Legacy. Superseded by `/projects/:projectId/roles` and the **Project roles** tab on the project Overview; kept for API compatibility |
 | `GET` / `POST /ci/projects/:stableId/drift…` | For CI pipelines with an API token; the same report is on Project › **Drift** |
 | `POST /ci/projects/:stableId/flows/:flowStableId/deploy` | For CI pipelines with a `deploy:write` token; the same deploy is on Flow › **Deploy** |
-| `GET /health`, `GET /openapi.json` | Machine use: health checks and the OpenAPI spec for tools |
+| `GET /health`, `GET /openapi.json` (only with `IMP_API_DOCS=1`) | Machine use: health checks and the OpenAPI spec for tools |
 
 [↑ Back to TOC](#table-of-contents)
 
 ## API examples with `curl`
 
-These run against the published API port on the host. `curl` sends no `Origin` header, so the Origin check doesn't apply. `jq` is optional.
+These run against the published API port on the host. `curl` sends no `Origin` header, which is fine for Bearer-token requests; with the session cookie, add an allowed header such as `-H 'Origin: http://127.0.0.1:28601'` on unsafe methods (the login request has no cookie yet, so it works without one). `jq` is optional.
 
 ### Log in and keep the cookie
 

@@ -8,18 +8,28 @@ import { LICENSE_LINE } from "./render.ts";
 
 const EMPTY = "—";
 
-/** One table cell: no line breaks, pipes escaped, empty shown as an em dash. */
-export function mdCell(c: Cell): string {
-  if (c == null || c === "") return EMPTY;
-  return c.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+/** HTML-significant characters as entities, so design text never becomes markup. */
+function escHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Paragraph text: Markdown control characters at a line start are escaped. */
+/** One table cell: no line breaks, pipes and HTML escaped, empty shown as an em dash. */
+export function mdCell(c: Cell): string {
+  if (c == null || c === "") return EMPTY;
+  return escHtml(c).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+}
+
+/** Paragraph text: HTML escaped, Markdown control characters at a line start escaped. */
 function mdText(s: string): string {
   return s
     .split(/\r?\n/)
-    .map((l) => l.replace(/^(\s*)([#>+\-*]|\d+\.)(\s)/, "$1\\$2$3").replace(/</g, "&lt;"))
+    .map((l) => escHtml(l).replace(/^(\s*)([#+\-*]|\d+\.)(\s)/, "$1\\$2$3"))
     .join("  \n");
+}
+
+/** Heading text: one line, HTML escaped. */
+function mdHeading(s: string): string {
+  return escHtml(s.replace(/\r?\n/g, " "));
 }
 
 function table(columns: string[], rows: Cell[][]): string {
@@ -31,7 +41,7 @@ function table(columns: string[], rows: Cell[][]): string {
 
 function block(b: Block): string {
   switch (b.kind) {
-    case "heading": return `${"#".repeat(b.level + 1)} ${b.text.replace(/\r?\n/g, " ")}`;
+    case "heading": return `${"#".repeat(b.level + 1)} ${mdHeading(b.text)}`;
     case "paragraph": return mdText(b.text);
     case "fields": return table(["Field", "Value"], b.rows.map((r) => [r.label, r.value]));
     case "table": return table(b.columns, b.rows);
@@ -39,7 +49,7 @@ function block(b: Block): string {
 }
 
 export function renderMarkdown(model: DocModel): string {
-  const out: string[] = [`# ${model.title}`];
+  const out: string[] = [`# ${mdHeading(model.title)}`];
   for (const line of model.subtitle) out.push(mdText(line));
   for (const b of model.blocks) out.push(block(b));
   out.push("---", LICENSE_LINE.replace("AGPL-3.0-or-later", "[AGPL-3.0-or-later](https://www.gnu.org/licenses/agpl-3.0.txt)"));

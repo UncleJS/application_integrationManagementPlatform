@@ -7,8 +7,17 @@
 # Creates the app role IMP_DB_USER (no superuser, no CREATEDB/CREATEROLE) with
 # IMP_DB_PASSWORD, the database IMP_DB_NAME owned by that role, sets the role's
 # session time zone to UTC, and hands it schema public of that database while
-# PUBLIC loses CREATE on it. Values are passed as psql variables, so they are
-# quoted by psql (:"ident" / :'literal'), never interpolated into SQL text.
+# PUBLIC loses CREATE on it. PUBLIC also loses CONNECT and TEMPORARY on the
+# database (only the app role keeps them), so other roles on this server (the
+# optional n8n and Forgejo ones) cannot open it, also before their ensure
+# scripts first run. Values are passed as psql variables, so they are quoted
+# by psql (:"ident" / :'literal'), never interpolated into SQL text.
+#
+# Runs only on first init. An existing install applies the database grants
+# once by hand (with the configured database and role names):
+#   podman exec imp-postgres psql -U postgres -v ON_ERROR_STOP=1 \
+#     -c 'REVOKE CONNECT, TEMPORARY ON DATABASE imp FROM PUBLIC' \
+#     -c 'GRANT CONNECT, TEMPORARY ON DATABASE imp TO imp'
 #
 # Changing IMP_DB_PASSWORD later needs an ALTER ROLE or a fresh volume
 # (./scripts/uninstall.sh --purge).
@@ -28,6 +37,8 @@ psql_su --dbname postgres <<'SQL'
 CREATE ROLE :"user" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'pw';
 ALTER ROLE :"user" SET timezone = 'UTC';
 CREATE DATABASE :"dbname" OWNER :"user";
+REVOKE CONNECT, TEMPORARY ON DATABASE :"dbname" FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE :"dbname" TO :"user";
 SQL
 
 # Schema public of the app database: owned by the app role, no CREATE for PUBLIC.

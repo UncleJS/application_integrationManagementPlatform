@@ -11,6 +11,7 @@ import {
 } from "./types.ts";
 import { sanitizeN8nWorkflow } from "./workflowExport.ts";
 import { n8nDriftFacts } from "./driftFacts.ts";
+import { assertOutboundAllowed, OutboundBlockedError } from "../shared/net.ts";
 
 const RAW_TIMEOUT = Number(process.env.IMP_ADAPTER_TIMEOUT_MS ?? 10_000);
 const TIMEOUT_MS = Number.isFinite(RAW_TIMEOUT) && RAW_TIMEOUT > 0 ? RAW_TIMEOUT : 10_000;
@@ -64,7 +65,7 @@ export class N8nAdapter implements ExecutionAdapter {
   }
 
   private async request(
-    method: "GET" | "POST" | "PUT",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     opts: { params?: Record<string, string | number | boolean | undefined>; json?: unknown } = {},
   ): Promise<Json> {
@@ -72,6 +73,14 @@ export class N8nAdapter implements ExecutionAdapter {
     for (const [k, v] of Object.entries(opts.params ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { "X-N8N-API-KEY": this.apiKey, accept: "application/json" };
     if (opts.json !== undefined) headers["content-type"] = "application/json";
+    try {
+      await assertOutboundAllowed(url);
+    } catch (e) {
+      if (e instanceof OutboundBlockedError) {
+        throw new AdapterError(`the n8n address is not allowed: ${e.message}`, undefined, "the execution target address is not allowed (ask a platform admin)");
+      }
+      throw e;
+    }
     let r: Response;
     try {
       r = await fetch(url, {
@@ -217,6 +226,10 @@ export class N8nAdapter implements ExecutionAdapter {
 
   async setWorkflowActive(id: string, active: boolean): Promise<void> {
     await this.request("POST", `/workflows/${encodeURIComponent(id)}/${active ? "activate" : "deactivate"}`);
+  }
+
+  async deleteWorkflow(id: string): Promise<void> {
+    await this.request("DELETE", `/workflows/${encodeURIComponent(id)}`);
   }
 
   private toExecution(e: Json): ExecutionSummary {

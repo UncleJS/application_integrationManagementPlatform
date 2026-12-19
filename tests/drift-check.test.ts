@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import {
-  adminClient, buildProject, clientFor, createClient, createUser, q, setupIntegrationFile, TestClient, USER_PASSWORD,
-  type BuiltProject,
+  adminClient, buildProject, clientFor, createClient, createUser, q, resetApiCaches, setupIntegrationFile, TestClient,
+  USER_PASSWORD, type BuiltProject,
 } from "./helpers.ts";
 
 const KEY = process.env.IMP_SECRET_N8N_TEST ?? "n8n-test-key";
@@ -246,6 +246,12 @@ describe("API tokens and CI", () => {
     const c2 = await ci("POST", `/api/v1/ci/projects/${stable}/drift/check`);
     expect(c2.body).toMatchObject({ checked: 0, throttled: true });
     expect((await q("SELECT last_used_at_UTC FROM api_token WHERE id = ?", [tokenRow.id]))[0]!.last_used_at_UTC).not.toBeNull();
+  });
+
+  test("the test-only cache reset (run by resetDb) clears the CI throttle", async () => {
+    await resetApiCaches();
+    const c3 = await ci("POST", `/api/v1/ci/projects/${stable}/drift/check`);
+    expect(c3.body).toMatchObject({ checked: 1, throttled: false });
   });
 
   test("drift fails CI; failOn=error ignores warnings", async () => {

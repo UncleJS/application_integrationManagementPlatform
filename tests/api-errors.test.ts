@@ -41,9 +41,11 @@ describe("Origin allow-list", () => {
     const after = await q("SELECT COUNT(*)::int AS n FROM project");
     expect(Number(after[0]!.n)).toBe(Number(before[0]!.n));
   });
-  test("allowed Origin and no Origin both pass", async () => {
+  test("allowed Origin passes; a cookie write with no Origin → 403 origin_required", async () => {
     expect((await c.call("POST", "/api/v1/projects", { name: "Same origin" }, { origin: ALLOWED_ORIGIN })).status).toBe(200);
-    expect((await c.call("POST", "/api/v1/projects", { name: "No origin" })).status).toBe(200);
+    const r = await c.call("POST", "/api/v1/projects", { name: "No origin" }, { origin: "" });
+    expect(r.status).toBe(403);
+    expect(r.body.error).toBe("origin_required");
   });
   test("safe methods are not blocked by Origin", async () => {
     expect((await c.call("GET", "/api/v1/projects", undefined, { origin: "https://evil.example" })).status).toBe(200);

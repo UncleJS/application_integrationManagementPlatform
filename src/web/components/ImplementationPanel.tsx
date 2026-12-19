@@ -3,11 +3,12 @@
 // Flow > Implementation: the workflow that implements this flow in each
 // environment (optional execution adapter, n8n). Runs shown here are observed
 // in the engine and cached by IMP; IMP never starts them.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api, errorMessage, isAbortError, withPage } from "../api.ts";
 import { Button, LinkButton, Card, CardBody, CardHeader, Empty, ErrorBox, Input, Loading, Notice, Pill, Select, type PillTone } from "./ui.tsx";
 import { formatUTCToLocal } from "./DateTimeInput.tsx";
 import { useProjectRole } from "../access.ts";
+import { safeHref } from "../safeHref.ts";
 
 interface ImplRow {
   id: number; environment_id: number; environment_code: string; environment_name: string;
@@ -104,9 +105,9 @@ export function ImplementationPanel({ flowId, projectId }: { flowId: number; pro
                 <>
                   <StatusPill status={i.last_execution_status} />
                   <span className="tabnum">{local(i.last_execution_started_at_UTC)}</span>
-                  {i.last_execution_url && (
-                    <a className="underline" href={i.last_execution_url} target="_blank" rel="noopener noreferrer">#{i.last_execution_id}</a>
-                  )}
+                  {safeHref(i.last_execution_url)
+                    ? <a className="underline" href={safeHref(i.last_execution_url)} target="_blank" rel="noopener noreferrer">#{i.last_execution_id}</a>
+                    : <span className="tabnum">#{i.last_execution_id}</span>}
                 </>
               ) : <span>none yet</span>}
               <span className="tabnum">· last 7 days: {i.success_count_7d} ok, {i.error_count_7d} failed</span>
@@ -120,8 +121,8 @@ export function ImplementationPanel({ flowId, projectId }: { flowId: number; pro
               {" "}· linked {local(i.linked_UTC)}{i.linked_by_name ? ` by ${i.linked_by_name}` : ""}
             </div>
             <div className="flex flex-wrap gap-2">
-              {i.external_url && (
-                <LinkButton href={i.external_url} target="_blank" rel="noopener noreferrer">Open in n8n</LinkButton>
+              {safeHref(i.external_url) && (
+                <LinkButton href={safeHref(i.external_url)} target="_blank" rel="noopener noreferrer">Open in n8n</LinkButton>
               )}
               <Button disabled={busy} onClick={() => setOpenRuns(openRuns === i.id ? null : i.id)}>
                 {openRuns === i.id ? "Hide runs" : "Show runs"}
@@ -174,7 +175,7 @@ function RunsList({ implId, tick }: { implId: number; tick: number }): JSX.Eleme
           {rows.map((r) => (
             <tr key={r.id} className="border-t border-border align-top">
               <td className="py-1 pr-3 tabnum">
-                {r.url ? <a className="underline" href={r.url} target="_blank" rel="noopener noreferrer">#{r.external_execution_id}</a> : `#${r.external_execution_id}`}
+                {safeHref(r.url) ? <a className="underline" href={safeHref(r.url)} target="_blank" rel="noopener noreferrer">#{r.external_execution_id}</a> : `#${r.external_execution_id}`}
               </td>
               <td className="pr-3"><StatusPill status={r.status} /></td>
               <td className="pr-3">{r.mode ?? "—"}</td>
@@ -212,21 +213,38 @@ function LinkForm({ flowId, projectId, envs, busy, act }: {
 
   useEffect(() => { if (!envs.some((e) => String(e.id) === envId)) setEnvId(String(envs[0]?.id ?? "")); }, [envs, envId]);
 
+  // Only the latest search may write results: a new search, a target change
+  // or unmount aborts the one in flight, and a stale answer is ignored.
+  const searchSeq = useRef(0);
+  const searchAc = useRef<AbortController | null>(null);
+  const cancelSearch = () => { searchSeq.current += 1; searchAc.current?.abort(); searchAc.current = null; };
+  useEffect(() => cancelSearch, []);
+
   // Search reads a few pages of the engine's workflows at a time; "More"
   // continues from where the last search stopped.
   const find = async (more = false) => {
+    cancelSearch();
+    const seq = searchSeq.current;
+    const ac = new AbortController();
+    searchAc.current = ac;
     setWfErr(null);
     if (!more) { setWorkflows(null); setWorkflowId(""); setNextCursor(null); }
     try {
       const cursor = more && nextCursor ? `&cursor=${encodeURIComponent(nextCursor)}` : "";
       const r = await api.get<{ items: WorkflowOpt[]; nextCursor: string | null }>(
-        `/api/v1/projects/${projectId}/execution-targets/${targetId}/workflows?search=${encodeURIComponent(search)}${cursor}`);
+        `/api/v1/projects/${projectId}/execution-targets/${targetId}/workflows?search=${encodeURIComponent(search)}${cursor}`,
+        { signal: ac.signal });
+      if (seq !== searchSeq.current) return;
       const all = more ? [...(workflows ?? []), ...r.items.filter((w) => !(workflows ?? []).some((x) => x.id === w.id))] : r.items;
       setWorkflows(all);
       setNextCursor(r.nextCursor);
       if (!more && r.items[0]) setWorkflowId(r.items[0].id);
       if (more && !workflowId && all[0]) setWorkflowId(all[0].id);
-    } catch (e) { setWfErr(errorMessage(e)); }
+    } catch (e) {
+      if (seq === searchSeq.current && !isAbortError(e)) setWfErr(errorMessage(e));
+    } finally {
+      if (searchAc.current === ac) searchAc.current = null;
+    }
   };
 
   if (!targets) return <Loading />;
@@ -246,7 +264,7 @@ function LinkForm({ flowId, projectId, envs, busy, act }: {
           </label>
           <label className="block space-y-1">
             <span className="text-xs text-foreground">Execution target</span>
-            <Select value={targetId} onChange={(e) => { setTargetId(e.target.value); setWorkflows(null); setWorkflowId(""); setNextCursor(null); }}>
+            <Select value={targetId} onChange={(e) => { cancelSearch(); setTargetId(e.target.value); setWorkflows(null); setWorkflowId(""); setNextCursor(null); setWfErr(null); }}>
               {targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           </label>

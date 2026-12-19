@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-// Thin fetch wrapper around the IMP API. Cookies are sent automatically (same
-// origin via the Vite proxy in dev, same host in prod).
+// Thin fetch wrapper around the IMP API. Cookies are sent automatically: the
+// API process serves the built UI, so every call is same-origin.
+import { useEffect, useState } from "react";
 
 export type Json = Record<string, unknown> | unknown[] | string | number | boolean | null;
 
@@ -89,4 +90,25 @@ export function safeNext(next: string | null | undefined): string {
   if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
   if (next.startsWith("/login")) return "/";
   return next;
+}
+
+// The interactive API docs (/docs) are switched on only with IMP_API_DOCS=1 on
+// the server. Probed once per page load (HEAD, no body) so the UI shows the
+// "API docs" links only when they lead somewhere.
+let docsProbe: Promise<boolean> | null = null;
+function probeApiDocs(): Promise<boolean> {
+  docsProbe ??= fetch("/docs", { method: "HEAD", credentials: "include" })
+    .then((r) => r.ok)
+    .catch(() => false);
+  return docsProbe;
+}
+
+export function useApiDocsAvailable(): boolean {
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void probeApiDocs().then((v) => { if (alive) setOk(v); });
+    return () => { alive = false; };
+  }, []);
+  return ok;
 }

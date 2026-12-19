@@ -183,7 +183,7 @@ export function Raci(): JSX.Element {
     for (const r of raci) columnIds.add(Number(r.user_id));
     const columns = [...columnIds]
       .map((id) => ({ id, name: people.get(id) ?? `Person #${id}` }))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id);
+      .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id - b.id);
 
     const order = (t: string) => { const i = TYPE_ORDER.indexOf(t); return i < 0 ? TYPE_ORDER.length : i; };
     const groups = new Map<string, MatrixRow[]>();
@@ -192,10 +192,10 @@ export function Raci(): JSX.Element {
       groups.get(row.type)!.push(row);
     }
     const sorted = [...groups.entries()]
-      .sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b))
+      .sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b, "en"))
       .map(([type, items]) => ({
         type,
-        items: items.sort((a, b) => (a.stableId ?? a.name).localeCompare(b.stableId ?? b.name, undefined, { numeric: true })),
+        items: items.sort((a, b) => (a.stableId ?? a.name).localeCompare(b.stableId ?? b.name, "en", { numeric: true })),
       }));
     return { columns, groups: sorted };
   }, [raci, project, lists, projectId]);

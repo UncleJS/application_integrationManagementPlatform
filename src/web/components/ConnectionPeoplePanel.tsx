@@ -99,7 +99,7 @@ export function ConnectionPeoplePanel({ connection, projectId }: { connection: C
   }, [load]);
 
   const sorted = useMemo(() => (links ?? []).slice().sort((a, b) =>
-    rank(a.responsibility) - rank(b.responsibility) || a.display_name.localeCompare(b.display_name)), [links]);
+    rank(a.responsibility) - rank(b.responsibility) || a.display_name.localeCompare(b.display_name, "en")), [links]);
 
   const summary = (
     <SummaryLinks title="People" emptyText="none yet"
@@ -161,7 +161,7 @@ function ManageBody({ connectionId, projectId, links, loaded, onReload, canWrite
       .then((r) => {
         if (ac.signal.aborted) return;
         setPeople(r.filter((p) => p.archived_at_UTC == null)
-          .sort((a, b) => a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" })));
+          .sort((a, b) => a.display_name.localeCompare(b.display_name, "en", { sensitivity: "base" })));
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();

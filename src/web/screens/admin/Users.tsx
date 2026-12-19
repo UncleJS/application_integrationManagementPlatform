@@ -115,7 +115,9 @@ export function Users(): JSX.Element {
     {
       key: "role", label: "Application role",
       render: (u) => u.archived_at_UTC != null ? roleLabel(u.role) : (
-        <Select aria-label={`Application role for ${u.email}`} value={u.role} className="w-44" disabled={busy === u.id}
+        <Select aria-label={`Application role for ${u.email}`} value={u.role} className="w-44"
+          disabled={busy === u.id || u.id === me.userId}
+          title={u.id === me.userId ? "You can't change your own application role" : undefined}
           onChange={(e) => {
             const v = e.target.value as GlobalRole;
             if (v !== u.role) void run(u, () => api.patch(`/api/v1/admin/users/${u.id}`, { role: v }), `${who(u)} is now ${roleLabel(v)}.`);
@@ -253,6 +255,7 @@ function UserForm({ user, self = false, onDone }: {
   const [loginEnabled, setLoginEnabled] = useState<boolean>(user?.login_enabled ?? false);
   const [channels, setChannels] = useState<ChannelValue[]>(toChannels(user));
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const id = useId();
@@ -336,8 +339,12 @@ function UserForm({ user, self = false, onDone }: {
       {!editing && (
         <div className="flex flex-col gap-1 md:col-span-2">
           <label htmlFor={`${id}-pw`} className="text-xs text-foreground">Password (optional)</label>
-          <Input id={`${id}-pw`} type="text" value={password} onChange={(e) => setPassword(e.target.value)}
-            autoComplete="new-password" minLength={MIN_PASSWORD} />
+          <div className="flex items-center gap-2">
+            <Input id={`${id}-pw`} className="flex-1" type={showPassword ? "text" : "password"} value={password}
+              onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={MIN_PASSWORD} />
+            <Button variant="secondary" aria-pressed={showPassword} aria-controls={`${id}-pw`}
+              onClick={() => setShowPassword((v) => !v)}>{showPassword ? "Hide" : "Show"}</Button>
+          </div>
           <span className="text-[11px] text-secondary">
             Leave empty to generate a random 50-character password (shown once). The user must change it at first sign-in.
           </span>

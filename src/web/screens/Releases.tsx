@@ -9,6 +9,7 @@ import { api, errorMessage, isAbortError } from "../api.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Input, Loading, Notice, Pill, ScreenHeader } from "../components/ui.tsx";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { useProjectRole } from "../access.ts";
+import { safeHref } from "../safeHref.ts";
 
 interface WorkflowEntry { flow: string; environment: string; target: string; workflowId: string; ok: boolean; error: string | null; file: string | null }
 interface ReleaseRow {
@@ -132,11 +133,11 @@ export function Releases(): JSX.Element {
                   <div className="text-sm text-foreground break-all">
                     {r.file_count} file(s) under <code>{r.path_prefix}/</code> in {r.target_name}, branch <code>{r.branch}</code>
                     {r.commit_sha && (
-                      <> · commit {r.commit_url
-                        ? <a className="underline" href={r.commit_url} target="_blank" rel="noreferrer"><code>{r.commit_sha.slice(0, 10)}</code></a>
+                      <> · commit {safeHref(r.commit_url)
+                        ? <a className="underline" href={safeHref(r.commit_url)} target="_blank" rel="noreferrer"><code>{r.commit_sha.slice(0, 10)}</code></a>
                         : <code>{r.commit_sha.slice(0, 10)}</code>}</>
                     )}
-                    {r.tag_url && <> · <a className="underline" href={r.tag_url} target="_blank" rel="noreferrer">tag</a></>}
+                    {safeHref(r.tag_url) && <> · <a className="underline" href={safeHref(r.tag_url)} target="_blank" rel="noreferrer">tag</a></>}
                   </div>
                   {r.push_message && r.push_status !== "pushed" && (
                     <div className="text-sm text-foreground">

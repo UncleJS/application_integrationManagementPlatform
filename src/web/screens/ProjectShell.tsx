@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 UncleJS
-import React, { useEffect, useState } from "react";
-import { NavLink, Outlet, useParams } from "react-router-dom";
+import React, { useEffect, useMemo, useState } from "react";
+import { NavLink, Outlet, useOutletContext, useParams } from "react-router-dom";
 import { api, errorMessage, isAbortError, statusOf } from "../api.ts";
 import { Button, ErrorBox, Input, Pill, navItemCls } from "../components/ui.tsx";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
@@ -41,12 +41,21 @@ const ORDERED_TABS: { to: string; label: string; end?: boolean }[] = [
   { to: "audit", label: "Audit" },
 ];
 
+/** Outlet context: tabs hand an updated project row (e.g. after editing its
+ *  name) to the shell so the header shows it without a remount. */
+export interface ProjectShellContext { onProjectUpdated: (project: any) => void }
+
+export function useProjectShell(): ProjectShellContext | undefined {
+  return useOutletContext<ProjectShellContext | undefined>();
+}
+
 export function ProjectShell(): JSX.Element {
   const { projectId } = useParams();
   const me = useMe();
   const [project, setProject] = useState<any | null>(null);
   const [err, setErr] = useState<{ status?: number; message: string } | null>(null);
   const [version, setVersion] = useState(0);
+  const shellCtx = useMemo<ProjectShellContext>(() => ({ onProjectUpdated: (p) => setProject(p) }), []);
   useEffect(() => {
     const ac = new AbortController();
     setProject(null); setErr(null);
@@ -105,7 +114,7 @@ export function ProjectShell(): JSX.Element {
         ))}
       </nav>
       {/* Remount the tab after a lock change so it re-reads the project. */}
-      <Outlet key={version} />
+      <Outlet key={version} context={shellCtx} />
     </div>
     </ProjectLockContext.Provider>
     </ProjectRoleContext.Provider>

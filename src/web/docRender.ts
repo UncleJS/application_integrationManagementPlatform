@@ -3,12 +3,17 @@
 // Renders a repo Markdown doc (docs/user-guide.md) for the in-app Documents
 // page. The page is for users: badges are dropped and links to other repo
 // files become plain text, so nothing points at GitHub or developer docs.
+// Raw HTML is escaped (shown as text), not rendered.
 import { Marked } from "marked";
 
 const LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.txt";
 
 function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function plainText(html: string): string {
@@ -39,6 +44,12 @@ export function renderUserDoc(md: string): string {
   const marked = new Marked({
     gfm: true,
     renderer: {
+      // Raw HTML in the Markdown is shown as text, never passed through: the
+      // result goes into innerHTML. Fenced code (```mermaid included) is a
+      // code token, not an html token, so diagrams are unaffected.
+      html({ text }) {
+        return escapeHtml(text);
+      },
       heading({ tokens, depth }) {
         const inner = this.parser.parseInline(tokens);
         const base = slugify(plainText(inner));

@@ -66,6 +66,8 @@ export function PrincipalPicker({
 
   const noun = type === "user" ? "user" : "group";
   const shown = (opts ?? []).slice(0, SHOW);
+  // Keep the highlight on a real row even when the list shrinks or is empty.
+  const hiAt = shown.length === 0 ? -1 : Math.min(Math.max(hi, 0), shown.length - 1);
 
   function choose(o: { id: number; label: string }) {
     setPicked(o.label);
@@ -89,14 +91,15 @@ export function PrincipalPicker({
     <div className="flex min-w-64 flex-1 flex-col gap-1">
       <label htmlFor={searchId} className="text-xs text-foreground">Search {noun}s</label>
       <Input id={searchId} value={q} disabled={disabled} autoComplete="off"
-        role="combobox" aria-expanded={shown.length > 0} aria-controls={listId}
-        aria-activedescendant={shown[hi] ? `${listId}-${shown[hi].id}` : undefined}
+        // The listbox below is always rendered, so the combobox is always expanded.
+        role="combobox" aria-expanded={true} aria-controls={listId} aria-autocomplete="list"
+        aria-activedescendant={hiAt >= 0 ? `${listId}-${shown[hiAt]!.id}` : undefined}
         placeholder={type === "user" ? "Type a name or email" : "Type a group name"}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { e.preventDefault(); setHi((h) => Math.min(h + 1, shown.length - 1)); }
-          else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
-          else if (e.key === "Enter") { e.preventDefault(); const o = shown[hi]; if (o) choose(o); }
+          if (e.key === "ArrowDown") { e.preventDefault(); setHi(Math.max(0, Math.min(hiAt + 1, shown.length - 1))); }
+          else if (e.key === "ArrowUp") { e.preventDefault(); setHi(Math.max(hiAt - 1, 0)); }
+          else if (e.key === "Enter") { e.preventDefault(); const o = hiAt >= 0 ? shown[hiAt] : undefined; if (o) choose(o); }
         }} />
       <ul id={listId} role="listbox" aria-label={`Matching ${noun}s`}
         className="max-h-56 overflow-y-auto rounded-md border border-border text-sm">
@@ -105,11 +108,11 @@ export function PrincipalPicker({
         ) : shown.length === 0 ? (
           <li className="px-2 py-1 text-foreground">No matching {noun}s{q.trim() ? ` for “${q.trim()}”` : ""}.</li>
         ) : shown.map((o, i) => (
-          <li key={o.id} id={`${listId}-${o.id}`} role="option" aria-selected={i === hi}
+          <li key={o.id} id={`${listId}-${o.id}`} role="option" aria-selected={i === hiAt}
             onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => setHi(i)}
             onClick={() => { if (!disabled) choose(o); }}
-            className={`cursor-pointer px-2 py-1 text-foreground ${i === hi ? "bg-elevated" : ""}`}>
+            className={`cursor-pointer px-2 py-1 text-foreground ${i === hiAt ? "bg-elevated" : ""}`}>
             {o.label}
           </li>
         ))}

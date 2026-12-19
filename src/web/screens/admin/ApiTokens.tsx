@@ -6,7 +6,7 @@
 import React, { useEffect, useState } from "react";
 import { api, errorMessage, isAbortError } from "../../api.ts";
 import { Button, Card, CardBody, CardHeader, Empty, ErrorBox, Input, Loading, Notice, Pill, ScreenHeader, Select, Textarea } from "../../components/ui.tsx";
-import { DateTimeInput, formatUTCToLocal, localToUTCISO, type DateTimeValue } from "../../components/DateTimeInput.tsx";
+import { DateTimeInput, formatUTCToLocal, localDateTimeError, localToUTCISO, type DateTimeValue } from "../../components/DateTimeInput.tsx";
 
 const SCOPES = [
   { key: "drift:read", label: "drift:read: read the stored drift report" },
@@ -57,7 +57,10 @@ export function ApiTokens(): JSX.Element {
     let expiresAtUTC: string | null = null;
     if (expires.date) {
       expiresAtUTC = localToUTCISO(expires.date, expires.time || "00:00:00");
-      if (!expiresAtUTC) throw new Error("Expiry must be a valid date (yyyy-MM-dd) and time.");
+      if (!expiresAtUTC) {
+        const why = localDateTimeError(expires.date, expires.time || "00:00:00");
+        throw new Error(why && !why.startsWith("must ") ? `Expiry: ${why}` : "Expiry must be a valid date (yyyy-MM-dd) and time.");
+      }
     }
     const r = await api.post<TokenRow & { token: string }>("/api/v1/admin/api-tokens", {
       name: name.trim(), scopes, clientId: clientId ? Number(clientId) : null, expiresAtUTC, notes: notes.trim() || null,

@@ -41,7 +41,7 @@ interface RaciRow {
 interface PersonRow { id: number; display_name: string; archived_at_UTC?: string | null }
 
 const byName = (a: PersonRow, b: PersonRow) =>
-  a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" });
+  a.display_name.localeCompare(b.display_name, "en", { sensitivity: "base" });
 
 export interface RaciPanelProps {
   projectId: string;
@@ -84,7 +84,7 @@ export function RaciPanel(props: RaciPanelProps): JSX.Element {
   }, [load]);
 
   const sorted = useMemo(() => (rows ?? []).slice().sort((a, b) =>
-    roleRank(a.role) - roleRank(b.role) || a.display_name.localeCompare(b.display_name)), [rows]);
+    roleRank(a.role) - roleRank(b.role) || a.display_name.localeCompare(b.display_name, "en")), [rows]);
   const hasAccountable = sorted.some((r) => r.role === "A");
   const missingA = rows != null && !hasAccountable;
 

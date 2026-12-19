@@ -56,7 +56,7 @@ export function ProjectList(): JSX.Element {
       m.get(key)!.rows.push(r);
     }
     return [...m.values()].sort((a, b) =>
-      (a.clientId == null ? 1 : 0) - (b.clientId == null ? 1 : 0) || a.name.localeCompare(b.name));
+      (a.clientId == null ? 1 : 0) - (b.clientId == null ? 1 : 0) || a.name.localeCompare(b.name, "en"));
   }, [visibleRows]);
 
   async function onArchive(id: number) {

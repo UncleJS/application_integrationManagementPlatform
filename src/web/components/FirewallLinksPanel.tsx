@@ -131,7 +131,7 @@ function LinkSection({ kind, ruleId, projectId, links, onReload, canWrite }: {
       .then((r) => {
         if (ac.signal.aborted) return;
         setCandidates(r.filter((c) => c.archived_at_UTC == null)
-          .sort((a, b) => String(a.stable_id).localeCompare(String(b.stable_id), undefined, { numeric: true })));
+          .sort((a, b) => String(a.stable_id).localeCompare(String(b.stable_id), "en", { numeric: true })));
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
     return () => ac.abort();

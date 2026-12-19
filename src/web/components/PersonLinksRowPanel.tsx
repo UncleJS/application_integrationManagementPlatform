@@ -130,7 +130,7 @@ export function PersonLinksRowPanel({ person, projectId }: { person: { id: numbe
     .sort((a, b) =>
       RACI_ROLE_ORDER.indexOf(a.role) - RACI_ROLE_ORDER.indexOf(b.role)
       || RACI_TYPE_ORDER.indexOf(a.workItemType) - RACI_TYPE_ORDER.indexOf(b.workItemType)
-      || named(a).localeCompare(named(b)))
+      || named(a).localeCompare(named(b), "en"))
     .map((r) => ({
       key: r.linkId, to: href(r.tab),
       label: `${r.role} · ${RACI_TYPE_LABEL[r.workItemType] ?? words(r.workItemType)}: ${named(r)}`,
@@ -203,7 +203,7 @@ function RolesBody({ projectId, userId, roles, loaded, onReload, canWrite, effec
   }
 
   const sorted = roles.slice().sort((a, b) =>
-    personRoleLabel(a.role, effective).localeCompare(personRoleLabel(b.role, effective)));
+    personRoleLabel(a.role, effective).localeCompare(personRoleLabel(b.role, effective), "en"));
 
   return (
     <div className="space-y-3 text-sm text-foreground">

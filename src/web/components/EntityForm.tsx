@@ -2,7 +2,7 @@
 // Copyright (C) 2026 UncleJS
 import React, { useId, useState } from "react";
 import { Button, Input, Select, Textarea } from "./ui.tsx";
-import { DateTimeInput, localToUTCISO, type DateTimeValue } from "./DateTimeInput.tsx";
+import { DateTimeInput, localDateTimeError, localToUTCISO, type DateTimeValue } from "./DateTimeInput.tsx";
 import { useFkOptions, type FkKind } from "../fk.ts";
 import { ChannelsEditor, cleanChannels, type ChannelValue } from "./ChannelsEditor.tsx";
 import { errorMessage } from "../api.ts";
@@ -55,7 +55,10 @@ function normalize(f: FieldDef, raw: unknown): unknown {
     const dt = (v ?? { date: "", time: "" }) as DateTimeValue;
     if (!dt.date && !dt.time) return undefined;
     const iso = localToUTCISO(dt.date, dt.time || "00:00:00");
-    if (!iso) throw new Error(`${f.label} must be a valid yyyy-MM-dd HH:mm:ss date/time`);
+    if (!iso) {
+      const why = localDateTimeError(dt.date, dt.time || "00:00:00") ?? "must be a valid yyyy-MM-dd HH:mm:ss date/time";
+      throw new Error(why.startsWith("must ") ? `${f.label} ${why}` : `${f.label}: ${why}`);
+    }
     return iso;
   }
   if (v === "" || v === undefined || v === null) return undefined;
@@ -219,7 +222,7 @@ function FkSelect({
   onChange: (v: string) => void;
   required?: boolean;
 }) {
-  const { options, loading, error } = useFkOptions(fkKind, projectId);
+  const { options, truncated, loading, error } = useFkOptions(fkKind, projectId);
   const v = value == null || value === "" ? "" : String(value);
 
   if (!fkKind) return <Input id={id} aria-describedby={describedBy} value={v} onChange={(e) => onChange(e.target.value)} placeholder="(no fkKind)" disabled />;
@@ -234,15 +237,30 @@ function FkSelect({
     } else { flat.push(o); }
   }
 
+  // Keep the stored value selectable even when it is not in the (possibly
+  // truncated) option list, so saving the form never clears it silently.
+  const missing = !loading && v !== "" && !options.some((o) => String(o.value) === v);
+
   return (
-    <Select id={id} aria-describedby={describedBy} value={v} onChange={(e) => onChange(e.target.value)} required={required} disabled={loading}>
-      <option value="">{loading ? "Loading…" : options.length === 0 ? `— no ${fkKind}s yet —` : "— select —"}</option>
-      {flat.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-      {[...groups.entries()].map(([g, list]) => (
-        <optgroup key={g} label={g}>
-          {list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </optgroup>
-      ))}
-    </Select>
+    <>
+      <Select id={id} aria-describedby={describedBy} value={v} onChange={(e) => onChange(e.target.value)} required={required}
+        // Only the first load disables the list: a background refresh (window
+        // focus, TTL) keeps the current options usable and the focus in place.
+        disabled={loading && options.length === 0}>
+        <option value="">{loading && options.length === 0 ? "Loading…" : options.length === 0 ? `— no ${fkKind}s yet —` : "— select —"}</option>
+        {missing && <option value={v}>#{v}</option>}
+        {flat.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        {[...groups.entries()].map(([g, list]) => (
+          <optgroup key={g} label={g}>
+            {list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </optgroup>
+        ))}
+      </Select>
+      {truncated && !loading && (
+        <p className="mt-1 text-xs text-warning" role="note">
+          List truncated: only the first 1000 {fkKind}s are offered here.
+        </p>
+      )}
+    </>
   );
 }

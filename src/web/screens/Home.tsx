@@ -4,7 +4,7 @@
 // most recently updated projects. Opened by the app name in the header.
 import React, { useContext, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, errorMessage, isAbortError, withPage } from "../api.ts";
+import { api, errorMessage, isAbortError, useApiDocsAvailable, withPage } from "../api.ts";
 import { LOCK_LABEL, MeContext } from "../access.ts";
 import { formatUTCToLocal } from "../components/DateTimeInput.tsx";
 import { Card, CardBody, CardHeader, Empty, ErrorBox, LinkButton, Loading, Pill, ScreenHeader } from "../components/ui.tsx";
@@ -41,6 +41,7 @@ const STEPS: { tab: string; label: string; what: string }[] = [
 
 export function Home(): JSX.Element {
   const me = useContext(MeContext);
+  const docsAvailable = useApiDocsAvailable();
   const [projects, setProjects] = useState<ProjectRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -51,7 +52,7 @@ export function Home(): JSX.Element {
         if (ac.signal.aborted) return;
         setProjects(rows
           .filter((p) => p.archived_at_UTC == null)
-          .sort((a, b) => String(b.updated_at_UTC).localeCompare(String(a.updated_at_UTC)))
+          .sort((a, b) => String(b.updated_at_UTC).localeCompare(String(a.updated_at_UTC), "en"))
           .slice(0, RECENT));
       })
       .catch((e) => { if (!ac.signal.aborted && !isAbortError(e)) setErr(errorMessage(e)); });
@@ -64,12 +65,12 @@ export function Home(): JSX.Element {
     <div className="w-full space-y-4">
       <ScreenHeader
         title="Home"
-        description="Your starting point: jump into projects or open the API docs."
+        description="Your starting point: jump into your projects."
         subtitle={me ? `Signed in as ${me.email} (${me.role})` : undefined}
         actions={
           <div className="flex gap-2">
             <LinkButton to="/projects">All projects</LinkButton>
-            <LinkButton href="/docs" target="_blank" rel="noreferrer">API docs</LinkButton>
+            {docsAvailable && <LinkButton href="/docs" target="_blank" rel="noreferrer">API docs</LinkButton>}
           </div>
         }
       />

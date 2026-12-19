@@ -61,7 +61,6 @@ export function Login(): JSX.Element {
               {err && <ErrorBox>{err}</ErrorBox>}
               <Button type="submit" className="w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
             </form>
-            <p className="text-xs text-foreground">First admin is bootstrapped from <code>IMP_BOOTSTRAP_ADMIN_EMAIL</code> / <code>_PASSWORD</code>.</p>
           </CardBody>
         </Card>
       </div>

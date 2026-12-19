@@ -99,6 +99,8 @@ function CandidatePicker({ projectId, value, onChange, disabled, refresh }: {
   }, [q, projectId, refresh]);
 
   const shown = (opts ?? []).slice(0, SHOW);
+  // Keep the highlight on a real row even when the list shrinks or is empty.
+  const hiAt = shown.length === 0 ? -1 : Math.min(Math.max(hi, 0), shown.length - 1);
   function choose(c: Candidate) { setQ(""); onChange(c); }
 
   if (value) {
@@ -121,14 +123,15 @@ function CandidatePicker({ projectId, value, onChange, disabled, refresh }: {
     <div className="flex min-w-64 flex-1 flex-col gap-1">
       <label htmlFor={searchId} className="text-xs text-foreground">Search users</label>
       <Input id={searchId} value={q} disabled={disabled} autoComplete="off" autoFocus
-        role="combobox" aria-expanded={shown.length > 0} aria-controls={listId}
-        aria-activedescendant={shown[hi] ? `${listId}-${shown[hi].id}` : undefined}
+        // The listbox below is always rendered, so the combobox is always expanded.
+        role="combobox" aria-expanded={true} aria-controls={listId} aria-autocomplete="list"
+        aria-activedescendant={hiAt >= 0 ? `${listId}-${shown[hiAt]!.id}` : undefined}
         placeholder="Type a name, email or organisation"
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { e.preventDefault(); setHi((h) => Math.min(h + 1, shown.length - 1)); }
-          else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
-          else if (e.key === "Enter") { e.preventDefault(); const o = shown[hi]; if (o) choose(o); }
+          if (e.key === "ArrowDown") { e.preventDefault(); setHi(Math.max(0, Math.min(hiAt + 1, shown.length - 1))); }
+          else if (e.key === "ArrowUp") { e.preventDefault(); setHi(Math.max(hiAt - 1, 0)); }
+          else if (e.key === "Enter") { e.preventDefault(); const o = hiAt >= 0 ? shown[hiAt] : undefined; if (o) choose(o); }
         }} />
       <ul id={listId} role="listbox" aria-label="Matching users"
         className="max-h-72 overflow-y-auto rounded-md border border-border text-sm">
@@ -137,11 +140,11 @@ function CandidatePicker({ projectId, value, onChange, disabled, refresh }: {
         ) : shown.length === 0 ? (
           <li className="px-2 py-1 text-foreground">No users{q.trim() ? ` match “${q.trim()}”` : ""} who aren't on this project yet. Use New to create one.</li>
         ) : shown.map((c, i) => (
-          <li key={c.id} id={`${listId}-${c.id}`} role="option" aria-selected={i === hi}
+          <li key={c.id} id={`${listId}-${c.id}`} role="option" aria-selected={i === hiAt}
             onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => setHi(i)}
             onClick={() => { if (!disabled) choose(c); }}
-            className={`flex cursor-pointer items-center gap-2 px-2 py-1 text-foreground ${i === hi ? "bg-elevated" : ""}`}>
+            className={`flex cursor-pointer items-center gap-2 px-2 py-1 text-foreground ${i === hiAt ? "bg-elevated" : ""}`}>
             <span className="min-w-0 flex-1">
               <span className="font-medium">{c.display_name}</span>
               <span className="block truncate text-xs text-foreground/80">{candSub(c)}</span>

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 UncleJS
 #
-# IMP dev image: Bun on UBI 10 minimal. Source is baked in at build time
-# (no bind mounts); rebuild with ./scripts/build.sh after code changes.
+# IMP dev image: Bun on UBI 10 minimal. Source is baked in and the web UI is
+# built at image build time (no bind mounts); rebuild with ./scripts/build.sh
+# (or ./scripts/restart.sh --build) after code changes.
 ARG UBI_IMAGE=registry.access.redhat.com/ubi10/ubi-minimal:10.3-1795196920
 FROM ${UBI_IMAGE}
 
@@ -55,5 +56,11 @@ COPY --chown=bun:bun scripts ./scripts
 COPY --chown=bun:bun tests ./tests
 COPY --chown=bun:bun docs ./docs
 COPY --chown=bun:bun src ./src
+
+# Build the web UI once, at image build time. The API process serves
+# src/web/dist (see src/api/server.ts); there is no Vite dev server in the
+# container. Rebuild the image (./scripts/restart.sh --build) after UI changes.
+RUN bun x vite build --config src/web/vite.config.ts \
+    && test -f src/web/dist/index.html
 
 CMD ["bash", "scripts/dev-entrypoint.sh"]

@@ -50,9 +50,13 @@ log "IMP is starting (migrations run in imp-dev on start; follow with ./scripts/
 log "Web: ${WEB_URL}"
 for ip in $(hostname -I 2>/dev/null); do
   [[ "${ip}" == *:* ]] && continue   # skip IPv6
-  log "Web (network): http://${ip}:${WEB_PORT}  (add it to IMP_CORS_ORIGINS in .env)"
+  log "Web (network): http://${ip}:${WEB_PORT}"
 done
-log "API: ${API_URL}  (docs: ${API_URL}/docs)"
+if [[ -f "${ENV_FILE}" && "$(env_get "${ENV_FILE}" IMP_API_DOCS)" == "1" ]]; then
+  log "API: ${API_URL}  (docs: ${API_URL}/docs)"
+else
+  log "API: ${API_URL}  (API docs off; set IMP_API_DOCS=1 in .env to enable /docs)"
+fi
 if n8n_installed; then
   log "n8n: ${N8N_URL}  (loopback only; first start creates the owner account in the UI)"
 fi
